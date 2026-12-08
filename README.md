@@ -72,57 +72,40 @@ Pick your operating system below. No coding experience needed — just follow th
 
 ### macOS (Apple Silicon M1/M2/M3/M4 & Intel)
 
-1. **Install a video player:**
-   - Download **[IINA](https://iina.io/)** (recommended Mac player, drag it to Applications) **or** install `mpv` via [Homebrew](https://brew.sh/):
-     ```bash
-     brew install mpv ffmpeg
-     ```
-2. **Download & install Kaidy:** Open the **Terminal** app (press `Cmd + Space`, type `Terminal`, hit Enter) and paste this:
+1. **Install a video player:** Download **[IINA](https://iina.io/)** (drag it to Applications) **or** install `mpv` with [Homebrew](https://brew.sh/):
    ```bash
-   curl -L https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-macos-universal -o /tmp/kaidy
-   chmod +x /tmp/kaidy
-   sudo mv /tmp/kaidy /usr/local/bin/kaidy
+   brew install mpv ffmpeg
    ```
-   *(Enter your Mac login password when asked — nothing shows while typing, that's normal!)*
-3. **Run Kaidy:** Type `kaidy` in Terminal and press **Enter**.
-   - *If macOS says the app is from an unidentified developer, run `xattr -d com.apple.quarantine /usr/local/bin/kaidy` once and try again.*
-   - *Tip: If you use IINA instead of `mpv`, run `kaidy -player iina` (or set `Player=iina` in your config).*
+2. **Install Kaidy (1 command):** Open **Terminal** (`Cmd + Space`, type `Terminal`, press Enter) and run:
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/install.sh | bash
+   ```
+3. **Start watching:** Type `kaidy` (or `kaidy -player iina` if you use IINA) and press **Enter**!
 
 ---
 
 ### Linux
 
-1. **Install `mpv`** (and optionally `ffmpeg` for MP4 downloads, plus `rofi` if you want Rofi mode):
-   - **Ubuntu / Debian / Mint / Pop!_OS:**
-     ```bash
-     sudo apt update && sudo apt install -y mpv ffmpeg
-     ```
-   - **Arch / Manjaro / EndeavourOS:**
-     ```bash
-     sudo pacman -S mpv ffmpeg
-     ```
-   - **Fedora:**
-     ```bash
-     sudo dnf install mpv ffmpeg
-     ```
-2. **Download & install Kaidy:** Open your terminal and paste:
+1. **Install `mpv`** (and optionally `ffmpeg` for MP4 downloads, plus `rofi` for Rofi mode):
+   - **Ubuntu / Debian / Mint / Pop!_OS:** `sudo apt update && sudo apt install -y mpv ffmpeg`
+   - **Arch / Manjaro / EndeavourOS:** `sudo pacman -S mpv ffmpeg`
+   - **Fedora:** `sudo dnf install mpv ffmpeg`
+2. **Install Kaidy (1 command):** Open your terminal and run:
    ```bash
-   curl -L https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-x86_64 -o /tmp/kaidy
-   chmod +x /tmp/kaidy
-   sudo mv /tmp/kaidy /usr/local/bin/kaidy
+   curl -fsSL https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/install.sh | bash
    ```
-   *(On ARM Linux like Raspberry Pi, replace `kaidy-linux-x86_64` with `kaidy-linux-arm64`.)*
-3. **Run Kaidy:** Type `kaidy` and press **Enter**!
+   *(Or clone and run `./install.sh` to build locally with Go — no manual moving needed!)*
+   ```bash
+   git clone https://github.com/v4vytsc-bit/kaidy.git && cd kaidy && ./install.sh
+   ```
+3. **Start watching:** Type `kaidy` and press **Enter**!
 
 ---
 
-### Updating Kaidy Later
+### Updating or Uninstalling Later
 
-Whenever a new version comes out, just open your terminal and run:
-
-```bash
-kaidy -u
-```
+- **Update:** `kaidy -u`
+- **Uninstall (Linux / macOS):** `./uninstall.sh` (or `curl -fsSL https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/uninstall.sh | bash`)
 
 ---
 
