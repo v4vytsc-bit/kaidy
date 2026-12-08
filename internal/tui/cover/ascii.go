@@ -13,7 +13,7 @@ func KaidyJapaneseASCII() string {
       ⢸⣿⣿⣿⣿⣿⣿⣷⣤⣤⣤⣤⣾⣿⣿⣿⣿⣿⣿⡇
       ⠈⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠁
              K A I D Y
-         curdy engine × kaizen ui`
+         curd engine × kaizen ui`
 }
 
 // SakuraASCII returns the blossom accent shown on the Downloads tab.

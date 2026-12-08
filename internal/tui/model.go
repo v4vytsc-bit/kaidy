@@ -1636,7 +1636,7 @@ func (m Model) renderSettingsTab() string {
 		m.styles.AsciiArt.Render(cover.KaidyJapaneseASCII()),
 		"",
 		m.styles.Accent.Render("Kaidy v" + m.backend.Version()),
-		m.styles.Foreground.Render("Curdy's 10-provider engine + Kaizen's multi-pane TUI"),
+		m.styles.Foreground.Render("Curd's 10-provider engine + Kaizen's multi-pane TUI"),
 		"",
 		m.styles.Muted.Render("Active Tracker:   " + m.settings.TrackingRemote),
 		m.styles.Muted.Render("Provider Stack:   " + m.settings.Provider),
