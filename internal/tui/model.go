@@ -1,0 +1,1703 @@
+package tui
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/charmbracelet/bubbles/progress"
+	"github.com/charmbracelet/bubbles/spinner"
+	"github.com/charmbracelet/bubbles/textinput"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+
+	"github.com/v4vytsc-bit/kaidy/internal/downloader"
+	"github.com/v4vytsc-bit/kaidy/internal/theme"
+	"github.com/v4vytsc-bit/kaidy/internal/tui/cover"
+)
+
+// Tab identifies the active top-level dashboard view.
+type Tab int
+
+const (
+	TabLibrary Tab = iota
+	TabBrowse
+	TabDownloads
+	TabSettings
+)
+
+var tabNames = []string{"Library", "Browse", "Downloads", "Settings"}
+
+var libraryCategories = []string{"Watching", "Planning", "Completed", "Paused", "Dropped", "Rewatching"}
+
+// BrowseFocus identifies which pane has focus inside the Browse tab.
+type BrowseFocus int
+
+const (
+	FocusSearch BrowseFocus = iota
+	FocusTable
+	FocusSubList
+	FocusDubList
+	FocusInfoBox
+)
+
+// Async Bubble Tea messages.
+type libraryRefreshedMsg struct{ snapshot LibrarySnapshot }
+type searchDoneMsg struct {
+	query     string
+	untracked bool
+	items     []AnimeItem
+	err       error
+}
+type episodesLoadedMsg struct {
+	animeID      string
+	sub          []EpisodeItem
+	dub          []EpisodeItem
+	providerID   string
+	providerName string
+	err          error
+}
+type detailsLoadedMsg struct {
+	item AnimeItem
+	err  error
+}
+type coverLoadedMsg struct {
+	rendered cover.RenderedCover
+	url      string
+	err      error
+}
+type downloadTickMsg struct{}
+type progressUpdatedMsg struct {
+	title       string
+	newProgress int
+	err         error
+}
+
+// Model is the root Bubble Tea model for Kaidy's Kaizen-inspired dashboard.
+type Model struct {
+	backend  Backend
+	styles   theme.Styles
+	settings SettingsState
+	proto    cover.Protocol
+
+	width  int
+	height int
+
+	activeTab Tab
+	showHelp  bool
+	statusMsg string
+	statusErr bool
+
+	spinner spinner.Model
+	loading bool
+	loadMsg string
+
+	// Library tab state
+	library      LibrarySnapshot
+	libCatIdx    int
+	libCursor    int
+	libScroll    int
+	libFilter    textinput.Model
+	libFiltering bool
+	libInfo      InfoBox
+	libInfoFocus bool
+
+	// Browse tab state (Kaizen 5-pane layout)
+	browseFocus    BrowseFocus
+	searchInput    textinput.Model
+	searchProvider bool // false = AniList tracked search, true = direct 10-provider stack
+	searchResults  []AnimeItem
+	tableCursor    int
+	tableScroll    int
+	selectedAnime  *AnimeItem
+	subEpisodes    []EpisodeItem
+	subCursor      int
+	subScroll      int
+	dubEpisodes    []EpisodeItem
+	dubCursor      int
+	dubScroll      int
+	browseInfo     InfoBox
+
+	// Downloads tab state
+	dlCursor   int
+	dlProgress progress.Model
+	dlTicking  bool
+
+	// Settings tab state
+	settingsCursor int
+
+	// Exit / handoff action
+	result ActionResult
+}
+
+// NewModel builds the dashboard model backed by b.
+func NewModel(b Backend) Model {
+	settings := b.LoadSettings()
+	styles := theme.Load(b.ThemeConfigDir(), settings.Theme)
+	proto := cover.DetectProtocol(settings.ImageProtocol, nil)
+
+	sp := spinner.New()
+	sp.Spinner = spinner.Dot
+	sp.Style = styles.Spinner
+
+	searchIn := textinput.New()
+	searchIn.Placeholder = "Search anime title... (Enter to search, Esc to navigate)"
+	searchIn.CharLimit = 180
+	searchIn.Width = 50
+
+	libFilter := textinput.New()
+	libFilter.Placeholder = "Filter library..."
+	libFilter.CharLimit = 80
+	libFilter.Width = 30
+
+	prog := progress.New(progress.WithDefaultGradient())
+	prog.Width = 40
+
+	lib := b.LoadLibrary()
+	// Start on Browse if Library Watching is empty and user has no tracked entries.
+	startTab := TabLibrary
+	if len(lib.Watching) == 0 && len(lib.Planning) == 0 && len(lib.Completed) == 0 && len(lib.Rewatching) == 0 {
+		startTab = TabBrowse
+		searchIn.Focus()
+	}
+
+	m := Model{
+		backend:     b,
+		styles:      styles,
+		settings:    settings,
+		proto:       proto,
+		width:       120,
+		height:      36,
+		activeTab:   startTab,
+		spinner:     sp,
+		library:     lib,
+		libFilter:   libFilter,
+		libInfo:     NewInfoBox(styles),
+		browseFocus: FocusSearch,
+		searchInput: searchIn,
+		browseInfo:  NewInfoBox(styles),
+		dlProgress:  prog,
+		result:      ActionResult{Kind: ActionQuit},
+	}
+
+	m.syncLibrarySelection()
+	return m
+}
+
+// Result returns the action selected when the Bubble Tea program exits.
+func (m Model) Result() ActionResult {
+	return m.result
+}
+
+// Run launches the interactive Bubble Tea dashboard and returns the chosen action.
+func Run(b Backend) (ActionResult, error) {
+	m := NewModel(b)
+	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
+	finalModel, err := p.Run()
+	if err != nil {
+		return ActionResult{Kind: ActionQuit}, err
+	}
+	if fm, ok := finalModel.(Model); ok {
+		return fm.Result(), nil
+	}
+	return ActionResult{Kind: ActionQuit}, nil
+}
+
+// Init wires initial async commands (spinner, library refresh listener, initial cover fetch).
+func (m Model) Init() tea.Cmd {
+	var cmds []tea.Cmd
+	if ch := m.backend.LibraryUpdates(); ch != nil {
+		cmds = append(cmds, waitForLibraryUpdate(ch))
+	}
+	if m.activeTab == TabLibrary {
+		if item, ok := m.currentLibraryItem(); ok {
+			cmds = append(cmds, m.fetchCoverCmd(item.CoverURL, &m.libInfo))
+		}
+	}
+	if dm := m.backend.DownloadManager(); dm != nil && len(dm.Snapshots()) > 0 {
+		cmds = append(cmds, downloadTickCmd())
+	}
+	return tea.Batch(cmds...)
+}
+
+func waitForLibraryUpdate(ch <-chan LibrarySnapshot) tea.Cmd {
+	return func() tea.Msg {
+		snap, ok := <-ch
+		if !ok {
+			return nil
+		}
+		return libraryRefreshedMsg{snapshot: snap}
+	}
+}
+
+func downloadTickCmd() tea.Cmd {
+	return tea.Tick(200*time.Millisecond, func(time.Time) tea.Msg {
+		return downloadTickMsg{}
+	})
+}
+
+func (m Model) isTyping() bool {
+	if m.activeTab == TabBrowse && m.browseFocus == FocusSearch && m.searchInput.Focused() {
+		return true
+	}
+	if m.activeTab == TabLibrary && m.libFiltering && m.libFilter.Focused() {
+		return true
+	}
+	return false
+}
+
+// Update handles all Bubble Tea messages cleanly without blocking the UI thread.
+func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width = msg.Width
+		m.height = msg.Height
+		if m.width < 40 {
+			m.width = 40
+		}
+		if m.height < 14 {
+			m.height = 14
+		}
+		m.resizeComponents()
+		return m, nil
+
+	case spinner.TickMsg:
+		if !m.loading {
+			return m, nil
+		}
+		var cmd tea.Cmd
+		m.spinner, cmd = m.spinner.Update(msg)
+		return m, cmd
+
+	case libraryRefreshedMsg:
+		m.library = msg.snapshot
+		m.syncLibrarySelection()
+		var cmds []tea.Cmd
+		if ch := m.backend.LibraryUpdates(); ch != nil {
+			cmds = append(cmds, waitForLibraryUpdate(ch))
+		}
+		if m.activeTab == TabLibrary {
+			if item, ok := m.currentLibraryItem(); ok {
+				cmds = append(cmds, m.fetchCoverCmd(item.CoverURL, &m.libInfo))
+			}
+		}
+		return m, tea.Batch(cmds...)
+
+	case searchDoneMsg:
+		m.loading = false
+		m.loadMsg = ""
+		if msg.err != nil {
+			m.setStatus("Search failed: "+msg.err.Error(), true)
+			return m, nil
+		}
+		m.searchResults = msg.items
+		m.tableCursor = 0
+		m.tableScroll = 0
+		m.subEpisodes = nil
+		m.dubEpisodes = nil
+		m.subCursor, m.dubCursor = 0, 0
+		m.selectedAnime = nil
+		m.browseInfo.SetAnime(nil)
+		if len(msg.items) == 0 {
+			m.setStatus(fmt.Sprintf("No results for %q", msg.query), false)
+			return m, nil
+		}
+		m.setStatus(fmt.Sprintf("Found %d results for %q", len(msg.items), msg.query), false)
+		m.searchInput.Blur()
+		m.browseFocus = FocusTable
+		return m, m.selectBrowseRowCmd()
+
+	case episodesLoadedMsg:
+		m.loading = false
+		m.loadMsg = ""
+		if m.selectedAnime == nil || m.selectedAnime.ID != msg.animeID {
+			return m, nil
+		}
+		if msg.err != nil {
+			m.setStatus("Episodes unavailable: "+msg.err.Error(), true)
+			return m, nil
+		}
+		if msg.providerID != "" {
+			m.selectedAnime.ProviderID = msg.providerID
+		}
+		if msg.providerName != "" {
+			m.selectedAnime.ProviderName = msg.providerName
+		}
+		m.subEpisodes = msg.sub
+		m.dubEpisodes = msg.dub
+		m.subCursor, m.subScroll = 0, 0
+		m.dubCursor, m.dubScroll = 0, 0
+		m.browseInfo.SetAnime(m.selectedAnime)
+		m.setStatus(fmt.Sprintf("Loaded %d sub / %d dub episodes", len(msg.sub), len(msg.dub)), false)
+		return m, nil
+
+	case detailsLoadedMsg:
+		if msg.err != nil {
+			return m, nil
+		}
+		if m.selectedAnime != nil && (m.selectedAnime.ID == msg.item.ID || (m.selectedAnime.AnilistID > 0 && m.selectedAnime.AnilistID == msg.item.AnilistID)) {
+			merged := mergeAnimeDetails(*m.selectedAnime, msg.item)
+			m.selectedAnime = &merged
+			m.browseInfo.SetAnime(m.selectedAnime)
+			if merged.CoverURL != "" {
+				return m, m.fetchCoverCmd(merged.CoverURL, &m.browseInfo)
+			}
+		}
+		if libItem, ok := m.currentLibraryItem(); ok && libItem.ID == msg.item.ID {
+			merged := mergeAnimeDetails(libItem, msg.item)
+			m.libInfo.SetAnime(&merged)
+		}
+		return m, nil
+
+	case coverLoadedMsg:
+		if msg.err != nil {
+			m.libInfo.SetCoverError(msg.url)
+			m.browseInfo.SetCoverError(msg.url)
+			return m, nil
+		}
+		m.libInfo.SetCover(msg.rendered)
+		m.browseInfo.SetCover(msg.rendered)
+		return m, nil
+
+	case downloadTickMsg:
+		dm := m.backend.DownloadManager()
+		if dm == nil {
+			m.dlTicking = false
+			return m, nil
+		}
+		hasRunning := false
+		for _, s := range dm.Snapshots() {
+			if s.Status == downloader.StatusQueued || s.Status == downloader.StatusResolving ||
+				s.Status == downloader.StatusDownloading || s.Status == downloader.StatusPaused {
+				hasRunning = true
+				break
+			}
+		}
+		m.dlTicking = hasRunning
+		if hasRunning {
+			return m, downloadTickCmd()
+		}
+		return m, nil
+
+	case progressUpdatedMsg:
+		if msg.err != nil {
+			m.setStatus("Progress update failed: "+msg.err.Error(), true)
+			return m, nil
+		}
+		m.setStatus(fmt.Sprintf("Updated %s -> Ep %d", msg.title, msg.newProgress), false)
+		return m, nil
+
+	case tea.KeyMsg:
+		return m.handleKey(msg)
+	}
+
+	return m, nil
+}
+
+func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	key := msg.String()
+
+	// Ctrl+C always exits cleanly.
+	if key == "ctrl+c" {
+		m.result = ActionResult{Kind: ActionQuit}
+		return m, tea.Quit
+	}
+
+	// Help overlay intercepts keys when visible.
+	if m.showHelp {
+		if key == "?" || key == "esc" || key == "q" {
+			m.showHelp = false
+		}
+		return m, nil
+	}
+
+	// While typing in a text input, NEVER hijack printable characters (?, !, @, #, $, %, 1-5, d, q, etc.).
+	if m.isTyping() {
+		return m.handleTypingKey(msg)
+	}
+
+	// Global non-typing shortcuts.
+	switch key {
+	case "?":
+		m.showHelp = true
+		return m, nil
+	case "q":
+		m.result = ActionResult{Kind: ActionQuit}
+		return m, tea.Quit
+	case "tab":
+		m.activeTab = Tab((int(m.activeTab) + 1) % len(tabNames))
+		return m, m.onTabEntered()
+	case "shift+tab":
+		m.activeTab = Tab((int(m.activeTab) + len(tabNames) - 1) % len(tabNames))
+		return m, m.onTabEntered()
+	case "ctrl+d":
+		m.activeTab = TabDownloads
+		return m, m.onTabEntered()
+	}
+
+	switch m.activeTab {
+	case TabLibrary:
+		return m.handleLibraryKey(msg)
+	case TabBrowse:
+		return m.handleBrowseKey(msg)
+	case TabDownloads:
+		return m.handleDownloadsKey(msg)
+	case TabSettings:
+		return m.handleSettingsKey(msg)
+	}
+
+	return m, nil
+}
+
+func (m Model) handleTypingKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	key := msg.String()
+	// Tab / Shift+Tab always switch dashboard tabs cleanly even from search/filter inputs.
+	if key == "tab" {
+		m.activeTab = Tab((int(m.activeTab) + 1) % len(tabNames))
+		return m, m.onTabEntered()
+	}
+	if key == "shift+tab" {
+		m.activeTab = Tab((int(m.activeTab) + len(tabNames) - 1) % len(tabNames))
+		return m, m.onTabEntered()
+	}
+
+	if m.activeTab == TabBrowse && m.browseFocus == FocusSearch {
+		switch key {
+		case "esc":
+			m.searchInput.Blur()
+			if len(m.searchResults) > 0 {
+				m.browseFocus = FocusTable
+			}
+			return m, nil
+		case "enter":
+			query := strings.TrimSpace(m.searchInput.Value())
+			if query == "" {
+				m.setStatus("Type an anime title to search", false)
+				return m, nil
+			}
+			m.loading = true
+			if m.searchProvider {
+				m.loadMsg = fmt.Sprintf("Searching 10-provider stack for %q...", query)
+			} else {
+				m.loadMsg = fmt.Sprintf("Searching AniList for %q...", query)
+			}
+			return m, tea.Batch(m.spinner.Tick, m.runSearchCmd(query, m.searchProvider))
+		}
+		var cmd tea.Cmd
+		m.searchInput, cmd = m.searchInput.Update(msg)
+		return m, cmd
+	}
+
+	if m.activeTab == TabLibrary && m.libFiltering {
+		switch key {
+		case "esc", "enter":
+			m.libFilter.Blur()
+			m.libFiltering = false
+			m.libCursor = 0
+			m.libScroll = 0
+			m.syncLibrarySelection()
+			if item, ok := m.currentLibraryItem(); ok {
+				return m, m.fetchCoverCmd(item.CoverURL, &m.libInfo)
+			}
+			return m, nil
+		}
+		var cmd tea.Cmd
+		m.libFilter, cmd = m.libFilter.Update(msg)
+		m.libCursor = 0
+		m.libScroll = 0
+		m.syncLibrarySelection()
+		return m, cmd
+	}
+	return m, nil
+}
+
+func (m Model) handleLibraryKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	key := msg.String()
+	items := m.filteredLibraryItems()
+
+	if m.libInfoFocus {
+		if key == "esc" || key == "h" || key == "left" {
+			m.libInfoFocus = false
+			m.libInfo.Blur()
+			return m, nil
+		}
+		return m, m.libInfo.Update(msg)
+	}
+
+	switch key {
+	case "/":
+		m.libFiltering = true
+		m.libFilter.Focus()
+		return m, textinput.Blink
+	case "esc":
+		if m.libFilter.Value() != "" {
+			m.libFilter.SetValue("")
+			m.libCursor = 0
+			m.libScroll = 0
+			m.syncLibrarySelection()
+		}
+		return m, nil
+	case "h", "[", "left":
+		m.libCatIdx = (m.libCatIdx + len(libraryCategories) - 1) % len(libraryCategories)
+		m.libCursor = 0
+		m.libScroll = 0
+		m.syncLibrarySelection()
+		if item, ok := m.currentLibraryItem(); ok {
+			return m, m.fetchCoverCmd(item.CoverURL, &m.libInfo)
+		}
+		return m, nil
+	case "l", "]", "right":
+		m.libCatIdx = (m.libCatIdx + 1) % len(libraryCategories)
+		m.libCursor = 0
+		m.libScroll = 0
+		m.syncLibrarySelection()
+		if item, ok := m.currentLibraryItem(); ok {
+			return m, m.fetchCoverCmd(item.CoverURL, &m.libInfo)
+		}
+		return m, nil
+	case "i":
+		m.libInfoFocus = true
+		m.libInfo.Focus()
+		return m, nil
+	case "up", "k":
+		if m.libCursor > 0 {
+			m.libCursor--
+			m.syncLibrarySelection()
+			if item, ok := m.currentLibraryItem(); ok {
+				return m, m.fetchCoverCmd(item.CoverURL, &m.libInfo)
+			}
+		}
+		return m, nil
+	case "down", "j":
+		if m.libCursor+1 < len(items) {
+			m.libCursor++
+			m.syncLibrarySelection()
+			if item, ok := m.currentLibraryItem(); ok {
+				return m, m.fetchCoverCmd(item.CoverURL, &m.libInfo)
+			}
+		}
+		return m, nil
+	case "enter":
+		item, ok := m.currentLibraryItem()
+		if !ok {
+			return m, nil
+		}
+		nextEp := item.Progress + 1
+		if item.TotalEpisodes > 0 && nextEp > item.TotalEpisodes {
+			nextEp = item.TotalEpisodes
+		}
+		if nextEp < 1 {
+			nextEp = 1
+		}
+		mode := m.settings.SubOrDub
+		if mode != "dub" {
+			mode = "sub"
+		}
+		m.result = ActionResult{
+			Kind: ActionPlay,
+			Playback: &PlaybackRequest{
+				Anime: item,
+				Episode: EpisodeItem{
+					Number: nextEp,
+					Label:  fmt.Sprintf("%d", nextEp),
+					Mode:   mode,
+				},
+				Resume: true,
+			},
+		}
+		return m, tea.Quit
+	case "e":
+		item, ok := m.currentLibraryItem()
+		if !ok {
+			return m, nil
+		}
+		m.activeTab = TabBrowse
+		m.searchResults = []AnimeItem{item}
+		m.tableCursor = 0
+		m.tableScroll = 0
+		m.browseFocus = FocusSubList
+		return m, m.selectBrowseRowCmd()
+	case "d":
+		item, ok := m.currentLibraryItem()
+		if !ok {
+			return m, nil
+		}
+		nextEp := item.Progress + 1
+		if nextEp < 1 {
+			nextEp = 1
+		}
+		mode := m.settings.SubOrDub
+		if mode != "dub" {
+			mode = "sub"
+		}
+		return m, m.enqueueDownload(item, EpisodeItem{Number: nextEp, Label: fmt.Sprintf("%d", nextEp), Mode: mode})
+	case "+":
+		item, ok := m.currentLibraryItem()
+		if !ok {
+			return m, nil
+		}
+		nextProg := item.Progress + 1
+		if item.TotalEpisodes > 0 && nextProg > item.TotalEpisodes {
+			nextProg = item.TotalEpisodes
+		}
+		return m, func() tea.Msg {
+			err := m.backend.UpdateProgress(context.Background(), item, nextProg)
+			return progressUpdatedMsg{title: item.DisplayTitle(), newProgress: nextProg, err: err}
+		}
+	case "c":
+		item, ep, ok := m.backend.ContinueLast()
+		if !ok || item == nil {
+			m.setStatus("No recently watched anime found in history", false)
+			return m, nil
+		}
+		mode := m.settings.SubOrDub
+		if mode != "dub" {
+			mode = "sub"
+		}
+		m.result = ActionResult{
+			Kind: ActionPlay,
+			Playback: &PlaybackRequest{
+				Anime:   *item,
+				Episode: EpisodeItem{Number: ep, Label: fmt.Sprintf("%d", ep), Mode: mode},
+				Resume:  true,
+			},
+		}
+		return m, tea.Quit
+	case "r":
+		item, ok := m.currentLibraryItem()
+		if !ok {
+			return m, nil
+		}
+		cp := item
+		m.result = ActionResult{Kind: ActionRemapProvider, Anime: &cp}
+		return m, tea.Quit
+	}
+	return m, nil
+}
+
+func (m Model) handleBrowseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	key := msg.String()
+
+	// Direct pane jump shortcuts (1-5 and Shift+1..5 from Kaizen, only active when NOT typing).
+	switch key {
+	case "/", "1", "!":
+		m.browseFocus = FocusSearch
+		m.browseInfo.Blur()
+		m.searchInput.Focus()
+		return m, textinput.Blink
+	case "2", "@":
+		m.browseFocus = FocusTable
+		m.searchInput.Blur()
+		m.browseInfo.Blur()
+		return m, nil
+	case "3", "#":
+		m.browseFocus = FocusSubList
+		m.searchInput.Blur()
+		m.browseInfo.Blur()
+		return m, nil
+	case "4", "$":
+		m.browseFocus = FocusDubList
+		m.searchInput.Blur()
+		m.browseInfo.Blur()
+		return m, nil
+	case "5", "%":
+		m.browseFocus = FocusInfoBox
+		m.searchInput.Blur()
+		m.browseInfo.Focus()
+		return m, nil
+	case "t":
+		m.searchProvider = !m.searchProvider
+		if m.searchProvider {
+			m.setStatus("Browse source: Direct 10-Provider Stack (Untracked)", false)
+		} else {
+			m.setStatus("Browse source: AniList Metadata (Tracked)", false)
+		}
+		return m, nil
+	}
+
+	switch m.browseFocus {
+	case FocusSearch:
+		if key == "enter" || key == "i" {
+			m.searchInput.Focus()
+			return m, textinput.Blink
+		}
+		if key == "down" || key == "j" {
+			m.browseFocus = FocusTable
+		}
+		return m, nil
+
+	case FocusTable:
+		switch key {
+		case "up", "k":
+			if m.tableCursor > 0 {
+				m.tableCursor--
+				return m, m.selectBrowseRowCmd()
+			}
+		case "down", "j":
+			if m.tableCursor+1 < len(m.searchResults) {
+				m.tableCursor++
+				return m, m.selectBrowseRowCmd()
+			}
+		case "enter", "right", "l":
+			if len(m.searchResults) > 0 {
+				m.browseFocus = FocusSubList
+				if len(m.subEpisodes) == 0 && len(m.dubEpisodes) == 0 {
+					return m, m.selectBrowseRowCmd()
+				}
+			}
+		}
+		return m, nil
+
+	case FocusSubList:
+		switch key {
+		case "up", "k":
+			if m.subCursor > 0 {
+				m.subCursor--
+			}
+		case "down", "j":
+			if m.subCursor+1 < len(m.subEpisodes) {
+				m.subCursor++
+			}
+		case "right", "l":
+			m.browseFocus = FocusDubList
+		case "left", "h":
+			m.browseFocus = FocusTable
+		case "enter":
+			if m.selectedAnime != nil && m.subCursor < len(m.subEpisodes) {
+				m.result = ActionResult{
+					Kind: ActionPlay,
+					Playback: &PlaybackRequest{
+						Anime:     *m.selectedAnime,
+						Episode:   m.subEpisodes[m.subCursor],
+						Untracked: m.searchProvider,
+					},
+				}
+				return m, tea.Quit
+			}
+		case "d":
+			if m.selectedAnime != nil && m.subCursor < len(m.subEpisodes) {
+				return m, m.enqueueDownload(*m.selectedAnime, m.subEpisodes[m.subCursor])
+			}
+		}
+		return m, nil
+
+	case FocusDubList:
+		switch key {
+		case "up", "k":
+			if m.dubCursor > 0 {
+				m.dubCursor--
+			}
+		case "down", "j":
+			if m.dubCursor+1 < len(m.dubEpisodes) {
+				m.dubCursor++
+			}
+		case "right", "l":
+			m.browseFocus = FocusInfoBox
+			m.browseInfo.Focus()
+		case "left", "h":
+			m.browseFocus = FocusSubList
+		case "enter":
+			if m.selectedAnime != nil && m.dubCursor < len(m.dubEpisodes) {
+				m.result = ActionResult{
+					Kind: ActionPlay,
+					Playback: &PlaybackRequest{
+						Anime:     *m.selectedAnime,
+						Episode:   m.dubEpisodes[m.dubCursor],
+						Untracked: m.searchProvider,
+					},
+				}
+				return m, tea.Quit
+			}
+		case "d":
+			if m.selectedAnime != nil && m.dubCursor < len(m.dubEpisodes) {
+				return m, m.enqueueDownload(*m.selectedAnime, m.dubEpisodes[m.dubCursor])
+			}
+		}
+		return m, nil
+
+	case FocusInfoBox:
+		if key == "left" || key == "h" || key == "esc" {
+			m.browseFocus = FocusDubList
+			m.browseInfo.Blur()
+			return m, nil
+		}
+		return m, m.browseInfo.Update(msg)
+	}
+	return m, nil
+}
+
+func (m Model) handleDownloadsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	dm := m.backend.DownloadManager()
+	if dm == nil {
+		return m, nil
+	}
+	snaps := dm.Snapshots()
+	switch msg.String() {
+	case "up", "k":
+		if m.dlCursor > 0 {
+			m.dlCursor--
+		}
+	case "down", "j":
+		if m.dlCursor+1 < len(snaps) {
+			m.dlCursor++
+		}
+	case "p", " ":
+		if m.dlCursor < len(snaps) {
+			if dm.PauseToggle(snaps[m.dlCursor].ID) {
+				m.setStatus("Toggled pause on download", false)
+			}
+		} else if active, ok := dm.ActiveSnapshot(); ok {
+			dm.PauseToggle(active.ID)
+		}
+	case "x":
+		if m.dlCursor < len(snaps) {
+			if dm.Cancel(snaps[m.dlCursor].ID) {
+				m.setStatus("Cancelled download", false)
+			}
+		}
+	case "c":
+		dm.ClearFinished()
+		m.dlCursor = 0
+		m.setStatus("Cleared finished downloads", false)
+	}
+	return m, nil
+}
+
+type settingRow struct {
+	label string
+	value func(SettingsState) string
+	apply func(*SettingsState)
+}
+
+var settingsRows = []settingRow{
+	{
+		label: "Theme Preset",
+		value: func(s SettingsState) string { return theme.NormalizePreset(s.Theme) },
+		apply: func(s *SettingsState) {
+			presets := theme.PresetNames()
+			cur := theme.NormalizePreset(s.Theme)
+			for i, p := range presets {
+				if p == cur {
+					s.Theme = presets[(i+1)%len(presets)]
+					return
+				}
+			}
+			s.Theme = presets[0]
+		},
+	},
+	{
+		label: "Cover Image Protocol",
+		value: func(s SettingsState) string { return string(cover.NormalizeProtocol(s.ImageProtocol)) },
+		apply: func(s *SettingsState) {
+			order := []string{"auto", "kitty", "sixel", "halfblock", "ascii", "off"}
+			cur := string(cover.NormalizeProtocol(s.ImageProtocol))
+			for i, v := range order {
+				if v == cur {
+					s.ImageProtocol = order[(i+1)%len(order)]
+					return
+				}
+			}
+			s.ImageProtocol = "auto"
+		},
+	},
+	{
+		label: "Preferred Audio (Sub/Dub)",
+		value: func(s SettingsState) string { return s.SubOrDub },
+		apply: func(s *SettingsState) {
+			if s.SubOrDub == "dub" {
+				s.SubOrDub = "sub"
+			} else {
+				s.SubOrDub = "dub"
+			}
+		},
+	},
+	{
+		label: "Subtitle Style",
+		value: func(s SettingsState) string { return s.SubStyle },
+		apply: func(s *SettingsState) {
+			switch s.SubStyle {
+			case "soft":
+				s.SubStyle = "hard"
+			case "hard":
+				s.SubStyle = "ask"
+			default:
+				s.SubStyle = "soft"
+			}
+		},
+	},
+	{
+		label: "Auto-Skip Openings (AniSkip)",
+		value: func(s SettingsState) string { return boolBadge(s.SkipOp) },
+		apply: func(s *SettingsState) { s.SkipOp = !s.SkipOp },
+	},
+	{
+		label: "Auto-Skip Endings (AniSkip)",
+		value: func(s SettingsState) string { return boolBadge(s.SkipEd) },
+		apply: func(s *SettingsState) { s.SkipEd = !s.SkipEd },
+	},
+	{
+		label: "Skip Filler Episodes (Jikan)",
+		value: func(s SettingsState) string { return boolBadge(s.SkipFiller) },
+		apply: func(s *SettingsState) { s.SkipFiller = !s.SkipFiller },
+	},
+	{
+		label: "Skip Recap Episodes (Jikan)",
+		value: func(s SettingsState) string { return boolBadge(s.SkipRecap) },
+		apply: func(s *SettingsState) { s.SkipRecap = !s.SkipRecap },
+	},
+	{
+		label: "In-MPV Episode Playlist",
+		value: func(s SettingsState) string { return boolBadge(s.MpvEpisodePlaylist) },
+		apply: func(s *SettingsState) { s.MpvEpisodePlaylist = !s.MpvEpisodePlaylist },
+	},
+	{
+		label: "Discord Rich Presence",
+		value: func(s SettingsState) string { return boolBadge(s.DiscordPresence) },
+		apply: func(s *SettingsState) { s.DiscordPresence = !s.DiscordPresence },
+	},
+	{
+		label: "Download to Working Dir",
+		value: func(s SettingsState) string { return boolBadge(s.DownloadToWorkingDirectory) },
+		apply: func(s *SettingsState) { s.DownloadToWorkingDirectory = !s.DownloadToWorkingDirectory },
+	},
+	{
+		label: "Vim Keys (Classic Menus)",
+		value: func(s SettingsState) string { return boolBadge(s.VimKeys) },
+		apply: func(s *SettingsState) { s.VimKeys = !s.VimKeys },
+	},
+}
+
+func boolBadge(b bool) string {
+	if b {
+		return "ON"
+	}
+	return "OFF"
+}
+
+func (m Model) handleSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "up", "k":
+		if m.settingsCursor > 0 {
+			m.settingsCursor--
+		}
+	case "down", "j":
+		if m.settingsCursor+1 < len(settingsRows) {
+			m.settingsCursor++
+		}
+	case "enter", " ":
+		if m.settingsCursor < len(settingsRows) {
+			settingsRows[m.settingsCursor].apply(&m.settings)
+			m.styles = theme.Load(m.backend.ThemeConfigDir(), m.settings.Theme)
+			m.proto = cover.DetectProtocol(m.settings.ImageProtocol, nil)
+			m.libInfo.SetStyles(m.styles)
+			m.browseInfo.SetStyles(m.styles)
+			m.spinner.Style = m.styles.Spinner
+			if err := m.backend.SaveSettings(m.settings); err != nil {
+				m.setStatus("Failed to save setting: "+err.Error(), true)
+			} else {
+				m.setStatus("Saved setting: "+settingsRows[m.settingsCursor].label, false)
+			}
+		}
+	case "T":
+		m.result = ActionResult{Kind: ActionChangeTracker}
+		return m, tea.Quit
+	case "C":
+		m.result = ActionResult{Kind: ActionSwitchClassic}
+		return m, tea.Quit
+	}
+	return m, nil
+}
+
+func (m *Model) onTabEntered() tea.Cmd {
+	m.searchInput.Blur()
+	m.libFilter.Blur()
+	m.libFiltering = false
+	m.libInfoFocus = false
+	m.libInfo.Blur()
+	m.browseInfo.Blur()
+
+	switch m.activeTab {
+	case TabLibrary:
+		if item, ok := m.currentLibraryItem(); ok {
+			return m.fetchCoverCmd(item.CoverURL, &m.libInfo)
+		}
+	case TabBrowse:
+		if len(m.searchResults) == 0 {
+			m.browseFocus = FocusSearch
+			m.searchInput.Focus()
+			return textinput.Blink
+		}
+		if m.selectedAnime != nil {
+			return m.fetchCoverCmd(m.selectedAnime.CoverURL, &m.browseInfo)
+		}
+	case TabDownloads:
+		if !m.dlTicking {
+			m.dlTicking = true
+			return downloadTickCmd()
+		}
+	}
+	return nil
+}
+
+func (m *Model) setStatus(msg string, isErr bool) {
+	m.statusMsg = msg
+	m.statusErr = isErr
+}
+
+func (m *Model) enqueueDownload(item AnimeItem, ep EpisodeItem) tea.Cmd {
+	dm := m.backend.DownloadManager()
+	if dm == nil {
+		m.setStatus("Download manager unavailable", true)
+		return nil
+	}
+	dm.Enqueue(downloader.JobRequest{
+		AnimeTitle:    item.DisplayTitle(),
+		ProviderID:    item.ProviderID,
+		ProviderName:  item.ProviderName,
+		MalID:         item.MalID,
+		AnilistID:     item.AnilistID,
+		EpisodeNumber: ep.Number,
+		EpisodeLabel:  ep.Label,
+		Mode:          ep.Mode,
+	})
+	m.setStatus(fmt.Sprintf("Queued download: %s Ep %s (%s)", item.DisplayTitle(), ep.Label, strings.ToUpper(ep.Mode)), false)
+	if !m.dlTicking {
+		m.dlTicking = true
+		return downloadTickCmd()
+	}
+	return nil
+}
+
+func (m *Model) runSearchCmd(query string, untracked bool) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		var items []AnimeItem
+		var err error
+		if untracked {
+			items, err = m.backend.SearchProviders(ctx, query, m.settings.SubOrDub)
+		} else {
+			items, err = m.backend.SearchTracked(ctx, query)
+		}
+		return searchDoneMsg{query: query, untracked: untracked, items: items, err: err}
+	}
+}
+
+func (m *Model) selectBrowseRowCmd() tea.Cmd {
+	if m.tableCursor < 0 || m.tableCursor >= len(m.searchResults) {
+		return nil
+	}
+	cp := m.searchResults[m.tableCursor]
+	m.selectedAnime = &cp
+	m.browseInfo.SetAnime(m.selectedAnime)
+	m.subEpisodes = nil
+	m.dubEpisodes = nil
+	m.subCursor, m.dubCursor = 0, 0
+	m.loading = true
+	m.loadMsg = fmt.Sprintf("Loading episodes for %s...", cp.DisplayTitle())
+
+	epCmd := func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		defer cancel()
+		sub, dub, pid, pname, err := m.backend.FetchEpisodes(ctx, cp)
+		return episodesLoadedMsg{
+			animeID:      cp.ID,
+			sub:          sub,
+			dub:          dub,
+			providerID:   pid,
+			providerName: pname,
+			err:          err,
+		}
+	}
+	detailCmd := func() tea.Msg {
+		if cp.Description != "" && len(cp.Genres) > 0 && cp.CoverURL != "" {
+			return nil
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		item, err := m.backend.FetchDetails(ctx, cp)
+		return detailsLoadedMsg{item: item, err: err}
+	}
+	return tea.Batch(m.spinner.Tick, epCmd, detailCmd, m.fetchCoverCmd(cp.CoverURL, &m.browseInfo))
+}
+
+func (m *Model) fetchCoverCmd(imgURL string, box *InfoBox) tea.Cmd {
+	imgURL = strings.TrimSpace(imgURL)
+	if imgURL == "" || m.proto == cover.ProtocolOff || m.proto == cover.ProtocolASCII {
+		return nil
+	}
+	renderer := m.backend.CoverRenderer()
+	if renderer == nil {
+		return nil
+	}
+	cols, rows := box.CoverDimensions()
+	proto := m.proto
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		rendered, err := renderer.RenderURL(ctx, imgURL, proto, cols, rows)
+		return coverLoadedMsg{rendered: rendered, url: imgURL, err: err}
+	}
+}
+
+func (m *Model) filteredLibraryItems() []AnimeItem {
+	cat := libraryCategories[m.libCatIdx]
+	raw := m.library.CategoryList(cat)
+	q := strings.ToLower(strings.TrimSpace(m.libFilter.Value()))
+	if q == "" {
+		return raw
+	}
+	filtered := make([]AnimeItem, 0, len(raw))
+	for _, it := range raw {
+		if strings.Contains(strings.ToLower(it.DisplayTitle()), q) ||
+			strings.Contains(strings.ToLower(it.RomajiTitle), q) ||
+			strings.Contains(strings.ToLower(it.EnglishTitle), q) {
+			filtered = append(filtered, it)
+		}
+	}
+	return filtered
+}
+
+func (m *Model) currentLibraryItem() (AnimeItem, bool) {
+	items := m.filteredLibraryItems()
+	if len(items) == 0 {
+		return AnimeItem{}, false
+	}
+	if m.libCursor >= len(items) {
+		m.libCursor = len(items) - 1
+	}
+	if m.libCursor < 0 {
+		m.libCursor = 0
+	}
+	return items[m.libCursor], true
+}
+
+func (m *Model) syncLibrarySelection() {
+	if item, ok := m.currentLibraryItem(); ok {
+		m.libInfo.SetAnime(&item)
+	} else {
+		m.libInfo.SetAnime(nil)
+	}
+}
+
+func (m *Model) resizeComponents() {
+	bodyH := m.height - 5
+	if bodyH < 10 {
+		bodyH = 10
+	}
+	m.searchInput.Width = maxInt(20, m.width-34)
+	m.libFilter.Width = maxInt(16, m.width/3)
+	m.dlProgress.Width = maxInt(20, m.width/2-8)
+
+	// Library InfoBox dimensions.
+	libInfoW := m.width / 2
+	if m.width < 95 {
+		libInfoW = m.width - 2
+	}
+	m.libInfo.SetSize(libInfoW, bodyH-2)
+
+	// Browse bottom-right InfoBox dimensions.
+	epCols := 22
+	if m.width < 110 {
+		epCols = 18
+	}
+	browseInfoW := m.width - epCols*2 - 4
+	if m.width < 95 {
+		browseInfoW = m.width - 2
+	}
+	bottomH := bodyH / 2
+	if bottomH < 10 {
+		bottomH = 10
+	}
+	m.browseInfo.SetSize(browseInfoW, bottomH)
+}
+
+// View renders the active dashboard tab, status bar, and optional help modal.
+func (m Model) View() string {
+	var prefix string
+	if m.proto == cover.ProtocolKitty && (m.showHelp || m.activeTab == TabDownloads || m.activeTab == TabSettings) {
+		prefix = cover.ClearKitty(cover.DefaultKittyImageID)
+	}
+
+	if m.showHelp {
+		return prefix + renderHelpOverlay(m.styles, m.width, m.height)
+	}
+
+	header := m.renderHeader()
+	var body string
+	switch m.activeTab {
+	case TabLibrary:
+		body = m.renderLibraryTab()
+	case TabBrowse:
+		body = m.renderBrowseTab()
+	case TabDownloads:
+		body = m.renderDownloadsTab()
+	case TabSettings:
+		body = m.renderSettingsTab()
+	}
+	footer := m.renderStatusBar()
+
+	return prefix + lipgloss.JoinVertical(lipgloss.Left, header, body, footer)
+}
+
+func (m Model) renderHeader() string {
+	tabs := make([]string, 0, len(tabNames))
+	for i, name := range tabNames {
+		label := name
+		if Tab(i) == TabDownloads {
+			if dm := m.backend.DownloadManager(); dm != nil {
+				if n := len(dm.Snapshots()); n > 0 {
+					label = fmt.Sprintf("%s (%d)", name, n)
+				}
+			}
+		}
+		if Tab(i) == m.activeTab {
+			tabs = append(tabs, m.styles.TabActive.Render(label))
+		} else {
+			tabs = append(tabs, m.styles.TabInactive.Render(label))
+		}
+	}
+	brand := m.styles.TitleBanner.Render("KAIDY")
+	rightMeta := m.styles.Muted.Render(fmt.Sprintf("v%s · %s · %s", m.backend.Version(), m.settings.SubOrDub, string(m.proto)))
+	left := lipgloss.JoinHorizontal(lipgloss.Center, append([]string{brand, " "}, tabs...)...)
+
+	gap := m.width - lipgloss.Width(left) - lipgloss.Width(rightMeta) - 1
+	if gap < 1 {
+		gap = 1
+	}
+	bar := left + strings.Repeat(" ", gap) + rightMeta
+	return m.styles.TabBar.Width(m.width).Render(bar)
+}
+
+func (m Model) renderStatusBar() string {
+	left := "Tab: tabs  •  ?: help  •  q: quit"
+	switch m.activeTab {
+	case TabLibrary:
+		left = "h/l: category  •  Enter: watch  •  e: episodes  •  d: download  •  c: continue  •  /: filter  •  ?: help"
+	case TabBrowse:
+		left = "/: search  •  1-5: panes  •  t: AniList/Providers  •  Enter: watch  •  d: download  •  ?: help"
+	case TabDownloads:
+		left = "j/k: select  •  p: pause/resume  •  x: cancel  •  c: clear finished  •  ?: help"
+	case TabSettings:
+		left = "j/k: navigate  •  Enter/Space: toggle  •  T: tracker  •  C: classic TUI  •  ?: help"
+	}
+
+	status := m.statusMsg
+	if m.loading {
+		status = m.spinner.View() + " " + m.loadMsg
+	}
+
+	styledStatus := m.styles.Foreground.Render(status)
+	if m.statusErr && !m.loading {
+		styledStatus = m.styles.Error.Render(status)
+	}
+
+	if status == "" {
+		return m.styles.StatusBar.Width(m.width).Render(truncateRunes(left, m.width-2))
+	}
+	gap := m.width - lipgloss.Width(left) - lipgloss.Width(status) - 4
+	if gap < 2 {
+		return m.styles.StatusBar.Width(m.width).Render(truncateRunes(status, m.width-2))
+	}
+	return m.styles.StatusBar.Width(m.width).Render(left + strings.Repeat(" ", gap) + styledStatus)
+}
+
+func (m Model) renderLibraryTab() string {
+	bodyH := maxInt(10, m.height-5)
+
+	// Category pills row
+	pills := make([]string, 0, len(libraryCategories))
+	for i, cat := range libraryCategories {
+		cnt := len(m.library.CategoryList(cat))
+		lbl := fmt.Sprintf("%s (%d)", cat, cnt)
+		if i == m.libCatIdx {
+			pills = append(pills, m.styles.PillActive.Render(lbl))
+		} else {
+			pills = append(pills, m.styles.PillInactive.Render(lbl))
+		}
+	}
+	pillBar := lipgloss.JoinHorizontal(lipgloss.Center, pills...)
+	if m.libFiltering || m.libFilter.Value() != "" {
+		pillBar = lipgloss.JoinHorizontal(lipgloss.Center, pillBar, "  ", m.libFilter.View())
+	}
+
+	items := m.filteredLibraryItems()
+	listPaneH := maxInt(8, bodyH-3)
+	narrow := m.width < 95
+	leftW := m.width / 2
+	if narrow {
+		leftW = m.width
+	}
+	rightW := m.width - leftW
+
+	rowsVisible := maxInt(3, listPaneH-4)
+	start := scrollWindow(m.libCursor, rowsVisible, len(items))
+	end := minInt(len(items), start+rowsVisible)
+
+	titleW := maxInt(14, leftW-24)
+	headerLine := m.styles.TableHeader.Width(leftW - 4).Render(
+		fmt.Sprintf("%-3s %-*s %7s %5s", "#", titleW, "Title", "Prog", "Score"),
+	)
+
+	var lines []string
+	lines = append(lines, headerLine)
+	if len(items) == 0 {
+		lines = append(lines, "", m.styles.Muted.Render("  No entries in "+libraryCategories[m.libCatIdx]+". Press Tab to Browse & search!"))
+	} else {
+		for idx := start; idx < end; idx++ {
+			it := items[idx]
+			epStr := "?"
+			if it.TotalEpisodes > 0 {
+				epStr = fmt.Sprintf("%d", it.TotalEpisodes)
+			}
+			prog := fmt.Sprintf("%d/%s", it.Progress, epStr)
+			score := "-"
+			if it.Score > 0 {
+				score = fmt.Sprintf("%.1f", it.Score)
+			}
+			title := it.DisplayTitle()
+			if it.HasNewEpisodes {
+				title = "[NEW] " + title
+			}
+			rowStr := fmt.Sprintf("%-3d %-*s %7s %5s", idx+1, titleW, truncateRunes(title, titleW), prog, score)
+			if idx == m.libCursor {
+				lines = append(lines, m.styles.TableSelected.Width(leftW-4).Render(rowStr))
+			} else {
+				lines = append(lines, m.styles.Foreground.Render(rowStr))
+			}
+		}
+	}
+
+	leftBorder := m.styles.PaneActive
+	if m.libInfoFocus {
+		leftBorder = m.styles.PaneInactive
+	}
+	leftPane := leftBorder.Width(leftW - 2).Height(listPaneH - 2).Render(strings.Join(lines, "\n"))
+
+	if narrow {
+		return lipgloss.JoinVertical(lipgloss.Left, pillBar, leftPane)
+	}
+	m.libInfo.SetSize(rightW, listPaneH)
+	rightPane := m.libInfo.View(m.proto)
+	return lipgloss.JoinVertical(lipgloss.Left, pillBar, lipgloss.JoinHorizontal(lipgloss.Top, leftPane, rightPane))
+}
+
+func (m Model) renderBrowseTab() string {
+	bodyH := maxInt(12, m.height-5)
+
+	// Pane 1: Search bar
+	sourceBadge := m.styles.BadgeSub.Render("[AniList]")
+	if m.searchProvider {
+		sourceBadge = m.styles.BadgeDub.Render("[10-Providers]")
+	}
+	searchBorder := m.styles.PaneInactive
+	if m.browseFocus == FocusSearch {
+		searchBorder = m.styles.PaneActive
+	}
+	searchRow := lipgloss.JoinHorizontal(lipgloss.Center, m.styles.PaneTitle.Render("1 "), m.searchInput.View(), " ", sourceBadge)
+	searchPane := searchBorder.Width(m.width - 2).Render(searchRow)
+
+	// Pane 2: Results Table
+	tableH := maxInt(6, (bodyH-4)/2)
+	tableRowsVisible := maxInt(2, tableH-4)
+	tStart := scrollWindow(m.tableCursor, tableRowsVisible, len(m.searchResults))
+	tEnd := minInt(len(m.searchResults), tStart+tableRowsVisible)
+
+	titleW := maxInt(18, m.width-44)
+	tHeader := m.styles.TableHeader.Width(m.width - 4).Render(
+		fmt.Sprintf("%-3s %-*s %6s %6s %-8s %-10s", "#", titleW, "2 Anime Title", "Eps", "Score", "Type", "Status"),
+	)
+	var tLines []string
+	tLines = append(tLines, tHeader)
+	if len(m.searchResults) == 0 {
+		tLines = append(tLines, m.styles.Muted.Render("  Press / to search anime (Enter submits, t toggles AniList vs direct 10-provider stack)"))
+	} else {
+		for idx := tStart; idx < tEnd; idx++ {
+			it := m.searchResults[idx]
+			eps := "?"
+			if it.TotalEpisodes > 0 {
+				eps = fmt.Sprintf("%d", it.TotalEpisodes)
+			}
+			sc := "-"
+			if it.Score > 0 {
+				sc = fmt.Sprintf("%.1f", it.Score)
+			}
+			row := fmt.Sprintf("%-3d %-*s %6s %6s %-8s %-10s",
+				idx+1, titleW, truncateRunes(it.DisplayTitle(), titleW),
+				eps, sc, truncateRunes(it.Format, 8), truncateRunes(it.Status, 10))
+			if idx == m.tableCursor {
+				tLines = append(tLines, m.styles.TableSelected.Width(m.width-4).Render(row))
+			} else {
+				tLines = append(tLines, m.styles.Foreground.Render(row))
+			}
+		}
+	}
+	tableBorder := m.styles.PaneInactive
+	if m.browseFocus == FocusTable {
+		tableBorder = m.styles.PaneActive
+	}
+	tablePane := tableBorder.Width(m.width - 2).Height(tableH - 2).Render(strings.Join(tLines, "\n"))
+
+	// Bottom row: Pane 3 (Sub) | Pane 4 (Dub) | Pane 5 (InfoBox)
+	bottomH := maxInt(8, bodyH-tableH-3)
+	epW := 22
+	if m.width < 110 {
+		epW = 18
+	}
+	if m.width < 80 {
+		epW = m.width / 2
+	}
+	subPane := m.renderEpisodePane("3 Sub Episodes", m.subEpisodes, m.subCursor, m.browseFocus == FocusSubList, epW, bottomH, m.styles.BadgeSub)
+	dubPane := m.renderEpisodePane("4 Dub Episodes", m.dubEpisodes, m.dubCursor, m.browseFocus == FocusDubList, epW, bottomH, m.styles.BadgeDub)
+
+	if m.width < 80 {
+		bottomRow := lipgloss.JoinHorizontal(lipgloss.Top, subPane, dubPane)
+		return lipgloss.JoinVertical(lipgloss.Left, searchPane, tablePane, bottomRow)
+	}
+
+	infoW := maxInt(30, m.width-epW*2)
+	m.browseInfo.SetSize(infoW, bottomH)
+	infoPane := m.browseInfo.View(m.proto)
+	bottomRow := lipgloss.JoinHorizontal(lipgloss.Top, subPane, dubPane, infoPane)
+	return lipgloss.JoinVertical(lipgloss.Left, searchPane, tablePane, bottomRow)
+}
+
+func (m Model) renderEpisodePane(title string, eps []EpisodeItem, cursor int, active bool, width, height int, badgeStyle lipgloss.Style) string {
+	border := m.styles.PaneInactive
+	if active {
+		border = m.styles.PaneActive
+	}
+	innerW := maxInt(10, width-4)
+	rowsVisible := maxInt(2, height-4)
+	start := scrollWindow(cursor, rowsVisible, len(eps))
+	end := minInt(len(eps), start+rowsVisible)
+
+	lines := []string{badgeStyle.Render(fmt.Sprintf("%s (%d)", truncateRunes(title, innerW-5), len(eps)))}
+	if len(eps) == 0 {
+		lines = append(lines, m.styles.Muted.Render("No episodes"))
+	} else {
+		for i := start; i < end; i++ {
+			lbl := truncateRunes(eps[i].DisplayLabel(), innerW)
+			if i == cursor && active {
+				lines = append(lines, m.styles.TableSelected.Width(innerW).Render(lbl))
+			} else if i == cursor {
+				lines = append(lines, m.styles.Accent.Render("▸ "+lbl))
+			} else {
+				lines = append(lines, m.styles.Foreground.Render("  "+lbl))
+			}
+		}
+	}
+	return border.Width(width - 2).Height(height - 2).Render(strings.Join(lines, "\n"))
+}
+
+func (m Model) renderDownloadsTab() string {
+	bodyH := maxInt(10, m.height-5)
+	dm := m.backend.DownloadManager()
+	var snaps []downloader.JobSnapshot
+	var active downloader.JobSnapshot
+	hasActive := false
+	if dm != nil {
+		snaps = dm.Snapshots()
+		active, hasActive = dm.ActiveSnapshot()
+	}
+
+	leftW := m.width * 2 / 3
+	if m.width < 95 {
+		leftW = m.width
+	}
+	rightW := m.width - leftW
+
+	// Active progress card
+	var activeLines []string
+	activeLines = append(activeLines, m.styles.Download.Render("Active Download"))
+	if hasActive {
+		activeLines = append(activeLines,
+			fmt.Sprintf("%s — Ep %s (%s) [%s]", active.AnimeTitle, active.EpisodeLabel, strings.ToUpper(active.Mode), active.ProviderName),
+			m.dlProgress.ViewAs(active.Percent),
+			fmt.Sprintf("Status: %s   Downloaded: %s   Speed: %s",
+				active.Status, formatBytes(active.BytesDone), formatSpeed(active.SpeedBPS)),
+		)
+	} else {
+		activeLines = append(activeLines, m.styles.Muted.Render("No active download. Press 'd' on any anime or episode in Library or Browse to queue."))
+	}
+	activeCard := m.styles.PaneActive.Width(leftW - 2).Render(strings.Join(activeLines, "\n"))
+
+	// Queue table
+	queueH := maxInt(6, bodyH-7)
+	var qLines []string
+	qLines = append(qLines, m.styles.PaneTitle.Render(fmt.Sprintf("Download Queue (%d)", len(snaps))))
+	if len(snaps) == 0 {
+		qLines = append(qLines, m.styles.Muted.Render("Queue is empty."))
+	} else {
+		visible := maxInt(2, queueH-4)
+		start := scrollWindow(m.dlCursor, visible, len(snaps))
+		end := minInt(len(snaps), start+visible)
+		titleW := maxInt(14, leftW-38)
+		for i := start; i < end; i++ {
+			j := snaps[i]
+			line := fmt.Sprintf("#%-2d %-*s Ep%-4s %-3s %-11s %3.0f%%",
+				j.ID, titleW, truncateRunes(j.AnimeTitle, titleW), j.EpisodeLabel,
+				strings.ToUpper(j.Mode), j.Status, j.Percent*100)
+			if i == m.dlCursor {
+				qLines = append(qLines, m.styles.TableSelected.Width(leftW-4).Render(line))
+			} else {
+				qLines = append(qLines, m.styles.Foreground.Render(line))
+			}
+			if j.Error != "" && i == m.dlCursor {
+				qLines = append(qLines, m.styles.Error.Render("    └ "+truncateRunes(j.Error, leftW-10)))
+			} else if j.OutputPath != "" && j.Status == downloader.StatusDone && i == m.dlCursor {
+				qLines = append(qLines, m.styles.Success.Render("    └ "+truncateRunes(j.OutputPath, leftW-10)))
+			}
+		}
+	}
+	queueCard := m.styles.PaneInactive.Width(leftW - 2).Height(queueH - 2).Render(strings.Join(qLines, "\n"))
+	leftCol := lipgloss.JoinVertical(lipgloss.Left, activeCard, queueCard)
+
+	if m.width < 95 {
+		return leftCol
+	}
+
+	dest := m.settings.DownloadDir
+	if m.settings.DownloadToWorkingDirectory {
+		dest = "(Current Working Directory)"
+	}
+	rightContent := lipgloss.JoinVertical(lipgloss.Center,
+		m.styles.Download.Render(cover.SakuraASCII()),
+		"",
+		m.styles.PaneTitle.Render("Save Location"),
+		m.styles.Muted.Render(truncateRunes(dest, rightW-6)),
+		"",
+		m.styles.Muted.Render("Supports MP4 + HLS (.m3u8)"),
+		m.styles.Muted.Render("Auto-remuxes via ffmpeg"),
+	)
+	rightCard := m.styles.PaneInactive.Width(rightW - 2).Height(bodyH - 2).Render(
+		lipgloss.Place(rightW-4, bodyH-4, lipgloss.Center, lipgloss.Center, rightContent),
+	)
+	return lipgloss.JoinHorizontal(lipgloss.Top, leftCol, rightCard)
+}
+
+func (m Model) renderSettingsTab() string {
+	bodyH := maxInt(10, m.height-5)
+	leftW := m.width / 2
+	if m.width < 90 {
+		leftW = m.width
+	}
+	rightW := m.width - leftW
+
+	lines := []string{m.styles.PaneTitle.Render("Settings (Enter/Space to toggle, saved to kaidy.conf)"), ""}
+	for i, row := range settingsRows {
+		val := row.value(m.settings)
+		line := fmt.Sprintf("  %-32s  %s", row.label, val)
+		if i == m.settingsCursor {
+			lines = append(lines, m.styles.TableSelected.Width(leftW-4).Render(line))
+		} else {
+			lines = append(lines, m.styles.Foreground.Render(line))
+		}
+	}
+	lines = append(lines, "", m.styles.Muted.Render("  Shift+T: Configure Tracker   •   Shift+C: Switch to Classic List TUI"))
+	leftPane := m.styles.PaneActive.Width(leftW - 2).Height(bodyH - 2).Render(strings.Join(lines, "\n"))
+
+	if m.width < 90 {
+		return leftPane
+	}
+
+	aboutLines := []string{
+		m.styles.AsciiArt.Render(cover.KaidyJapaneseASCII()),
+		"",
+		m.styles.Accent.Render("Kaidy v" + m.backend.Version()),
+		m.styles.Foreground.Render("Curdy's 10-provider engine + Kaizen's multi-pane TUI"),
+		"",
+		m.styles.Muted.Render("Active Tracker:   " + m.settings.TrackingRemote),
+		m.styles.Muted.Render("Provider Stack:   " + m.settings.Provider),
+		m.styles.Muted.Render("Detected Images:  " + string(m.proto)),
+		m.styles.Muted.Render("Theme File:       " + theme.ThemeFilePath(m.backend.ThemeConfigDir())),
+	}
+	rightPane := m.styles.PaneInactive.Width(rightW - 2).Height(bodyH - 2).Render(
+		lipgloss.Place(rightW-4, bodyH-4, lipgloss.Center, lipgloss.Center, strings.Join(aboutLines, "\n")),
+	)
+	return lipgloss.JoinHorizontal(lipgloss.Top, leftPane, rightPane)
+}
+
+func mergeAnimeDetails(base, extra AnimeItem) AnimeItem {
+	out := base
+	if out.CoverURL == "" {
+		out.CoverURL = extra.CoverURL
+	}
+	if out.Description == "" {
+		out.Description = extra.Description
+	}
+	if len(out.Genres) == 0 {
+		out.Genres = extra.Genres
+	}
+	if out.Score == 0 {
+		out.Score = extra.Score
+	}
+	if out.Format == "" {
+		out.Format = extra.Format
+	}
+	if out.Status == "" {
+		out.Status = extra.Status
+	}
+	if out.TotalEpisodes == 0 {
+		out.TotalEpisodes = extra.TotalEpisodes
+	}
+	if out.AnilistID == 0 {
+		out.AnilistID = extra.AnilistID
+	}
+	if out.MalID == 0 {
+		out.MalID = extra.MalID
+	}
+	if out.Year == 0 {
+		out.Year = extra.Year
+	}
+	return out
+}
+
+func scrollWindow(cursor, visible, total int) int {
+	if total <= visible || cursor < visible/2 {
+		return 0
+	}
+	start := cursor - visible/2
+	if start+visible > total {
+		start = total - visible
+	}
+	if start < 0 {
+		return 0
+	}
+	return start
+}
+
+func formatBytes(b int64) string {
+	switch {
+	case b >= 1<<30:
+		return fmt.Sprintf("%.2f GiB", float64(b)/(1<<30))
+	case b >= 1<<20:
+		return fmt.Sprintf("%.1f MiB", float64(b)/(1<<20))
+	case b >= 1<<10:
+		return fmt.Sprintf("%.1f KiB", float64(b)/(1<<10))
+	default:
+		return fmt.Sprintf("%d B", b)
+	}
+}
+
+func formatSpeed(bps float64) string {
+	if bps <= 0 {
+		return "--"
+	}
+	return formatBytes(int64(bps)) + "/s"
+}
+
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}

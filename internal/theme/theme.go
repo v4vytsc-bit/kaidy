@@ -1,0 +1,387 @@
+package theme
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/charmbracelet/lipgloss"
+	"gopkg.in/yaml.v3"
+)
+
+// Palette defines the customizable colors used throughout Kaidy's TUI.
+type Palette struct {
+	Preset          string `yaml:"preset,omitempty"`
+	Foreground      string `yaml:"foreground,omitempty"`
+	Muted           string `yaml:"muted,omitempty"`
+	BorderActive    string `yaml:"border_active,omitempty"`
+	BorderInactive  string `yaml:"border_inactive,omitempty"`
+	Accent          string `yaml:"accent,omitempty"`
+	AccentSecondary string `yaml:"accent_secondary,omitempty"`
+	TableSelectedFg string `yaml:"table_selected_fg,omitempty"`
+	TableSelectedBg string `yaml:"table_selected_bg,omitempty"`
+	Spinner         string `yaml:"spinner,omitempty"`
+	BadgeNew        string `yaml:"badge_new,omitempty"`
+	BadgeSub        string `yaml:"badge_sub,omitempty"`
+	BadgeDub        string `yaml:"badge_dub,omitempty"`
+	Success         string `yaml:"success,omitempty"`
+	Warning         string `yaml:"warning,omitempty"`
+	Error           string `yaml:"error,omitempty"`
+	AsciiArt        string `yaml:"ascii_art,omitempty"`
+	DownloadAccent  string `yaml:"download_accent,omitempty"`
+	StatusBarBg     string `yaml:"status_bar_bg,omitempty"`
+	StatusBarFg     string `yaml:"status_bar_fg,omitempty"`
+}
+
+// Styles holds precomputed Lipgloss styles derived from a Palette.
+type Styles struct {
+	Palette Palette
+
+	TabActive      lipgloss.Style
+	TabInactive    lipgloss.Style
+	TabBar         lipgloss.Style
+	TitleBanner    lipgloss.Style
+	PaneActive     lipgloss.Style
+	PaneInactive   lipgloss.Style
+	PaneTitle      lipgloss.Style
+	PaneTitleMuted lipgloss.Style
+
+	TableHeader   lipgloss.Style
+	TableSelected lipgloss.Style
+
+	PillActive   lipgloss.Style
+	PillInactive lipgloss.Style
+
+	BadgeNew lipgloss.Style
+	BadgeSub lipgloss.Style
+	BadgeDub lipgloss.Style
+
+	Foreground lipgloss.Style
+	Muted      lipgloss.Style
+	Accent     lipgloss.Style
+	Success    lipgloss.Style
+	Warning    lipgloss.Style
+	Error      lipgloss.Style
+	Spinner    lipgloss.Style
+	AsciiArt   lipgloss.Style
+	Download   lipgloss.Style
+
+	StatusBar    lipgloss.Style
+	Footer       lipgloss.Style
+	ModalBox     lipgloss.Style
+	NowPlayingBg lipgloss.Style
+}
+
+var builtinPresets = map[string]Palette{
+	"kaizen": {
+		Preset:          "kaizen",
+		Foreground:      "#f8f8f2",
+		Muted:           "#8b8fa8",
+		BorderActive:    "#9b6dff",
+		BorderInactive:  "#44475a",
+		Accent:          "#ff6699",
+		AccentSecondary: "#00d2d3",
+		TableSelectedFg: "#11121a",
+		TableSelectedBg: "#9b6dff",
+		Spinner:         "#ff6699",
+		BadgeNew:        "#50fa7b",
+		BadgeSub:        "#00d2d3",
+		BadgeDub:        "#ffb86c",
+		Success:         "#50fa7b",
+		Warning:         "#f1fa8c",
+		Error:           "#ff5555",
+		AsciiArt:        "#9b6dff",
+		DownloadAccent:  "#ff6699",
+		StatusBarBg:     "#232536",
+		StatusBarFg:     "#f8f8f2",
+	},
+	"catppuccin": {
+		Preset:          "catppuccin",
+		Foreground:      "#cdd6f4",
+		Muted:           "#9399b2",
+		BorderActive:    "#cba6f7",
+		BorderInactive:  "#45475a",
+		Accent:          "#f5c2e7",
+		AccentSecondary: "#89b4fa",
+		TableSelectedFg: "#1e1e2e",
+		TableSelectedBg: "#cba6f7",
+		Spinner:         "#f5c2e7",
+		BadgeNew:        "#a6e3a1",
+		BadgeSub:        "#89dceb",
+		BadgeDub:        "#fab387",
+		Success:         "#a6e3a1",
+		Warning:         "#f9e2af",
+		Error:           "#f38ba8",
+		AsciiArt:        "#cba6f7",
+		DownloadAccent:  "#f5c2e7",
+		StatusBarBg:     "#313244",
+		StatusBarFg:     "#cdd6f4",
+	},
+	"tokyo-night": {
+		Preset:          "tokyo-night",
+		Foreground:      "#c0caf5",
+		Muted:           "#7982a9",
+		BorderActive:    "#7aa2f7",
+		BorderInactive:  "#3b4261",
+		Accent:          "#bb9af7",
+		AccentSecondary: "#7dcfff",
+		TableSelectedFg: "#1a1b26",
+		TableSelectedBg: "#7aa2f7",
+		Spinner:         "#bb9af7",
+		BadgeNew:        "#9ece6a",
+		BadgeSub:        "#7dcfff",
+		BadgeDub:        "#e0af68",
+		Success:         "#9ece6a",
+		Warning:         "#e0af68",
+		Error:           "#f7768e",
+		AsciiArt:        "#7aa2f7",
+		DownloadAccent:  "#f7768e",
+		StatusBarBg:     "#24283b",
+		StatusBarFg:     "#c0caf5",
+	},
+	"nord": {
+		Preset:          "nord",
+		Foreground:      "#eceff4",
+		Muted:           "#81a1c1",
+		BorderActive:    "#88c0d0",
+		BorderInactive:  "#4c566a",
+		Accent:          "#8fbcbb",
+		AccentSecondary: "#81a1c1",
+		TableSelectedFg: "#2e3440",
+		TableSelectedBg: "#88c0d0",
+		Spinner:         "#88c0d0",
+		BadgeNew:        "#a3be8c",
+		BadgeSub:        "#88c0d0",
+		BadgeDub:        "#ebcb8b",
+		Success:         "#a3be8c",
+		Warning:         "#ebcb8b",
+		Error:           "#bf616a",
+		AsciiArt:        "#88c0d0",
+		DownloadAccent:  "#b48ead",
+		StatusBarBg:     "#3b4252",
+		StatusBarFg:     "#eceff4",
+	},
+	"dracula": {
+		Preset:          "dracula",
+		Foreground:      "#f8f8f2",
+		Muted:           "#6272a4",
+		BorderActive:    "#bd93f9",
+		BorderInactive:  "#44475a",
+		Accent:          "#ff79c6",
+		AccentSecondary: "#8be9fd",
+		TableSelectedFg: "#282a36",
+		TableSelectedBg: "#bd93f9",
+		Spinner:         "#ff79c6",
+		BadgeNew:        "#50fa7b",
+		BadgeSub:        "#8be9fd",
+		BadgeDub:        "#ffb86c",
+		Success:         "#50fa7b",
+		Warning:         "#f1fa8c",
+		Error:           "#ff5555",
+		AsciiArt:        "#bd93f9",
+		DownloadAccent:  "#ff79c6",
+		StatusBarBg:     "#343746",
+		StatusBarFg:     "#f8f8f2",
+	},
+}
+
+// PresetNames returns all built-in preset names in deterministic sorted order.
+func PresetNames() []string {
+	names := make([]string, 0, len(builtinPresets))
+	for name := range builtinPresets {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// NormalizePreset canonicalizes a preset name, falling back to "kaizen".
+func NormalizePreset(name string) string {
+	key := strings.ToLower(strings.TrimSpace(name))
+	if _, ok := builtinPresets[key]; ok {
+		return key
+	}
+	return "kaizen"
+}
+
+// Preset returns the built-in Palette for name (or "kaizen" if unknown).
+func Preset(name string) Palette {
+	return builtinPresets[NormalizePreset(name)]
+}
+
+// Merge overlays non-empty fields from override onto base.
+func Merge(base, override Palette) Palette {
+	out := base
+	set := func(dst *string, val string) {
+		if v := strings.TrimSpace(val); v != "" {
+			*dst = v
+		}
+	}
+	set(&out.Preset, override.Preset)
+	set(&out.Foreground, override.Foreground)
+	set(&out.Muted, override.Muted)
+	set(&out.BorderActive, override.BorderActive)
+	set(&out.BorderInactive, override.BorderInactive)
+	set(&out.Accent, override.Accent)
+	set(&out.AccentSecondary, override.AccentSecondary)
+	set(&out.TableSelectedFg, override.TableSelectedFg)
+	set(&out.TableSelectedBg, override.TableSelectedBg)
+	set(&out.Spinner, override.Spinner)
+	set(&out.BadgeNew, override.BadgeNew)
+	set(&out.BadgeSub, override.BadgeSub)
+	set(&out.BadgeDub, override.BadgeDub)
+	set(&out.Success, override.Success)
+	set(&out.Warning, override.Warning)
+	set(&out.Error, override.Error)
+	set(&out.AsciiArt, override.AsciiArt)
+	set(&out.DownloadAccent, override.DownloadAccent)
+	set(&out.StatusBarBg, override.StatusBarBg)
+	set(&out.StatusBarFg, override.StatusBarFg)
+	return out
+}
+
+// ThemeFilePath returns the path to theme.yaml inside configDir.
+func ThemeFilePath(configDir string) string {
+	return filepath.Join(configDir, "theme.yaml")
+}
+
+// Load reads <configDir>/theme.yaml if present and applies it over presetName.
+// Missing or malformed theme files degrade gracefully to the built-in preset.
+func Load(configDir, presetName string) Styles {
+	baseName := NormalizePreset(presetName)
+	base := Preset(baseName)
+
+	if strings.TrimSpace(configDir) != "" {
+		raw, err := os.ReadFile(ThemeFilePath(configDir))
+		if err == nil && len(raw) > 0 {
+			var filePalette Palette
+			if yamlErr := yaml.Unmarshal(raw, &filePalette); yamlErr == nil {
+				if strings.TrimSpace(presetName) == "" && strings.TrimSpace(filePalette.Preset) != "" {
+					base = Preset(filePalette.Preset)
+				}
+				base = Merge(base, filePalette)
+			}
+		}
+	}
+
+	return BuildStyles(base)
+}
+
+// EnsureDefaultFile writes a commented starter theme.yaml when absent.
+func EnsureDefaultFile(configDir string) error {
+	if strings.TrimSpace(configDir) == "" {
+		return nil
+	}
+	path := ThemeFilePath(configDir)
+	if _, err := os.Stat(path); err == nil {
+		return nil
+	}
+	if err := os.MkdirAll(configDir, 0o755); err != nil {
+		return fmt.Errorf("create theme directory: %w", err)
+	}
+	sample := `# Kaidy TUI theme overrides
+# Built-in presets: kaizen, catppuccin, tokyo-night, nord, dracula
+# Uncomment any field below to override the active preset.
+preset: kaizen
+# border_active: "#9b6dff"
+# border_inactive: "#44475a"
+# accent: "#ff6699"
+# accent_secondary: "#00d2d3"
+# table_selected_fg: "#11121a"
+# table_selected_bg: "#9b6dff"
+# download_accent: "#ff6699"
+`
+	return os.WriteFile(path, []byte(sample), 0o644)
+}
+
+// BuildStyles constructs all Lipgloss styles for a Palette.
+func BuildStyles(p Palette) Styles {
+	c := func(hex string) lipgloss.Color { return lipgloss.Color(hex) }
+
+	return Styles{
+		Palette: p,
+
+		TabActive: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(c(p.TableSelectedFg)).
+			Background(c(p.BorderActive)).
+			Padding(0, 2),
+		TabInactive: lipgloss.NewStyle().
+			Foreground(c(p.Muted)).
+			Padding(0, 2),
+		TabBar: lipgloss.NewStyle().
+			BorderStyle(lipgloss.NormalBorder()).
+			BorderBottom(true).
+			BorderForeground(c(p.BorderInactive)),
+		TitleBanner: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(c(p.Accent)).
+			Padding(0, 1),
+
+		PaneActive: lipgloss.NewStyle().
+			BorderStyle(lipgloss.RoundedBorder()).
+			BorderForeground(c(p.BorderActive)).
+			Padding(0, 1),
+		PaneInactive: lipgloss.NewStyle().
+			BorderStyle(lipgloss.RoundedBorder()).
+			BorderForeground(c(p.BorderInactive)).
+			Padding(0, 1),
+		PaneTitle: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(c(p.BorderActive)),
+		PaneTitleMuted: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(c(p.Muted)),
+
+		TableHeader: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(c(p.AccentSecondary)).
+			BorderStyle(lipgloss.NormalBorder()).
+			BorderBottom(true).
+			BorderForeground(c(p.BorderInactive)),
+		TableSelected: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(c(p.TableSelectedFg)).
+			Background(c(p.TableSelectedBg)),
+
+		PillActive: lipgloss.NewStyle().
+			Bold(true).
+			Foreground(c(p.TableSelectedFg)).
+			Background(c(p.AccentSecondary)).
+			Padding(0, 1),
+		PillInactive: lipgloss.NewStyle().
+			Foreground(c(p.Muted)).
+			Padding(0, 1),
+
+		BadgeNew: lipgloss.NewStyle().Bold(true).Foreground(c(p.BadgeNew)),
+		BadgeSub: lipgloss.NewStyle().Bold(true).Foreground(c(p.BadgeSub)),
+		BadgeDub: lipgloss.NewStyle().Bold(true).Foreground(c(p.BadgeDub)),
+
+		Foreground: lipgloss.NewStyle().Foreground(c(p.Foreground)),
+		Muted:      lipgloss.NewStyle().Foreground(c(p.Muted)),
+		Accent:     lipgloss.NewStyle().Bold(true).Foreground(c(p.Accent)),
+		Success:    lipgloss.NewStyle().Bold(true).Foreground(c(p.Success)),
+		Warning:    lipgloss.NewStyle().Bold(true).Foreground(c(p.Warning)),
+		Error:      lipgloss.NewStyle().Bold(true).Foreground(c(p.Error)),
+		Spinner:    lipgloss.NewStyle().Foreground(c(p.Spinner)),
+		AsciiArt:   lipgloss.NewStyle().Foreground(c(p.AsciiArt)),
+		Download:   lipgloss.NewStyle().Bold(true).Foreground(c(p.DownloadAccent)),
+
+		StatusBar: lipgloss.NewStyle().
+			Foreground(c(p.StatusBarFg)).
+			Background(c(p.StatusBarBg)).
+			Padding(0, 1),
+		Footer: lipgloss.NewStyle().
+			Foreground(c(p.Muted)),
+		ModalBox: lipgloss.NewStyle().
+			BorderStyle(lipgloss.DoubleBorder()).
+			BorderForeground(c(p.Accent)).
+			Padding(1, 2),
+		NowPlayingBg: lipgloss.NewStyle().
+			BorderStyle(lipgloss.RoundedBorder()).
+			BorderForeground(c(p.Success)).
+			Padding(1, 2),
+	}
+}

@@ -1,0 +1,5 @@
+/kaidy
+/kaidy-*
+*.exe
+*.part
+debug.log
