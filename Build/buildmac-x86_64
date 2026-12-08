@@ -1,2 +1,4 @@
-VERSION=$(cat VERSION.txt)
-CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -o kaidy-macos-x86_64 -ldflags="-X main.version=${VERSION}" -trimpath cmd/kaidy/main.go
+#!/usr/bin/env bash
+set -euo pipefail
+VERSION=$(tr -d '[:space:]' < VERSION.txt)
+CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -o kaidy-macos-x86_64 -ldflags="-X main.version=${VERSION} -s -w" -trimpath ./cmd/kaidy
