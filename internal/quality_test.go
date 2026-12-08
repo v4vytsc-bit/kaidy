@@ -8,7 +8,7 @@ import (
 
 func TestNormalizeStreamQuality(t *testing.T) {
 	cases := map[string]string{
-		"":        "1080p",
+		"":        "best",
 		"1080":    "1080p",
 		"1080p":   "1080p",
 		"720":     "720p",
@@ -19,7 +19,7 @@ func TestNormalizeStreamQuality(t *testing.T) {
 		"best":    "best",
 		"max":     "best",
 		"worst":   "worst",
-		"unknown": "1080p",
+		"unknown": "best",
 	}
 	for in, want := range cases {
 		if got := NormalizeStreamQuality(in); got != want {

@@ -246,7 +246,9 @@ type hlsVariant struct {
 
 func targetQualityHeight(quality string) int {
 	switch strings.ToLower(strings.TrimSpace(quality)) {
-	case "", "1080", "1080p", "fhd":
+	case "", "best", "max", "highest", "auto":
+		return 0
+	case "1080", "1080p", "fhd":
 		return 1080
 	case "720", "720p", "hd":
 		return 720
@@ -256,10 +258,8 @@ func targetQualityHeight(quality string) int {
 		return 360
 	case "worst", "min", "lowest":
 		return -1
-	case "best", "max", "highest", "auto":
-		return 0
 	default:
-		return 1080
+		return 0
 	}
 }
 
