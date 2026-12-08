@@ -14,6 +14,10 @@ for path in "${HOME}/.local/bin/kaidy" "/usr/local/bin/kaidy" "/usr/bin/kaidy"; 
   fi
 done
 
+rm -f "${HOME}/.local/share/applications/kaidy.desktop" \
+      "${HOME}/.local/share/icons/hicolor/256x256/apps/kaidy.png"
+rm -rf "${HOME}/Applications/Kaidy.app"
+
 if [[ "$removed" -eq 0 ]]; then
   echo "No installed kaidy binary found."
 else

@@ -110,6 +110,7 @@ type SettingsState struct {
 	DiscordPresence            bool
 	DownloadDir                string
 	DownloadToWorkingDirectory bool
+	StartMenuIcon              bool
 }
 
 // ActionKind identifies what host action the TUI exited to perform.

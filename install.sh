@@ -3,6 +3,13 @@ set -euo pipefail
 
 REPO="v4vytsc-bit/kaidy"
 BIN_NAME="kaidy"
+INSTALL_ICON=0
+
+for arg in "$@"; do
+  case "$arg" in
+    --icon|--desktop|--start-menu) INSTALL_ICON=1 ;;
+  esac
+done
 
 info() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33mWarning:\033[0m %s\n' "$*"; }
@@ -72,4 +79,9 @@ if ! command -v mpv >/dev/null 2>&1 && [[ ! -d "/Applications/IINA.app" ]]; then
   warn "mpv was not found. Install mpv (or IINA on macOS) so Kaidy can play episodes."
 fi
 
-info "Done! Run 'kaidy' to start."
+if [[ "$INSTALL_ICON" -eq 1 ]]; then
+  info "Creating App Launcher / Start Menu icon..."
+  "${INSTALL_DIR}/${BIN_NAME}" -install-icon || warn "Could not create app launcher icon automatically."
+fi
+
+info "Done! Run 'kaidy' to start (or 'kaidy -install-icon' to add it to your App Launcher)."

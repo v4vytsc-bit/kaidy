@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/v4vytsc-bit/kaidy/internal"
+	"github.com/v4vytsc-bit/kaidy/internal/desktop"
 	"github.com/v4vytsc-bit/kaidy/internal/theme"
 	"github.com/v4vytsc-bit/kaidy/internal/tui"
 )
@@ -102,6 +103,8 @@ func main() {
 	softSubFlag := flag.Bool("softsub", false, "Prefer soft subtitles when available (anineko)")
 	hardSubFlag := flag.Bool("hardsub", false, "Prefer hard subtitles when available (anineko)")
 	versionFlag := flag.Bool("v", false, "Print version information")
+	installIconFlag := flag.Bool("install-icon", false, "Create a Start Menu / App Launcher icon for Kaidy and exit")
+	removeIconFlag := flag.Bool("remove-icon", false, "Remove Kaidy's Start Menu / App Launcher icon and exit")
 
 	// Custom help/usage function
 	flag.Usage = func() {
@@ -124,6 +127,25 @@ func main() {
 	// Check version before screen clearing
 	if *versionFlag {
 		fmt.Printf("Kaidy version: %s\n", resolvedVersion())
+		os.Exit(0)
+	}
+	if *installIconFlag {
+		path, iconErr := desktop.Install(desktop.InstallOptions{
+			CustomIconDir: os.ExpandEnv(userKaidyConfig.StoragePath),
+		})
+		if iconErr != nil {
+			fmt.Fprintf(os.Stderr, "Error installing Start Menu / App Launcher icon: %v\n", iconErr)
+			os.Exit(1)
+		}
+		fmt.Printf("Installed Kaidy icon: %s\n", path)
+		os.Exit(0)
+	}
+	if *removeIconFlag {
+		if iconErr := desktop.Remove(""); iconErr != nil {
+			fmt.Fprintf(os.Stderr, "Error removing Start Menu / App Launcher icon: %v\n", iconErr)
+			os.Exit(1)
+		}
+		fmt.Println("Removed Kaidy Start Menu / App Launcher icon.")
 		os.Exit(0)
 	}
 
