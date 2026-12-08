@@ -304,6 +304,12 @@ func StartVideo(link string, args []string, title string, anime *Anime) (string,
 	if referrer != "" && shouldSetDefaultReferrer {
 		args = append(args, fmt.Sprintf("--referrer=%s", referrer))
 	}
+	if resolvedLink, fallbackBitrate := ResolveHLSLinkForQuality(link, referrer, userConfig.StreamQuality); resolvedLink != "" {
+		link = resolvedLink
+		if fallbackBitrate != "" {
+			args = append(args, fmt.Sprintf("--hls-bitrate=%s", fallbackBitrate))
+		}
+	}
 	subtitleURL := strings.TrimSpace(anime.Ep.SubtitleURL)
 	if subtitleURL != "" && !callerHasSubtitleArg {
 		args = append(args, fmt.Sprintf("--sub-file=%s", subtitleURL))

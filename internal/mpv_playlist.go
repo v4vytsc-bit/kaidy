@@ -1257,6 +1257,11 @@ func (c *MPVPlaylistController) playSlot(slot playlistSlot) error {
 	anime.Ep.Links = result.Links
 	applyStreamPlaybackHints(anime, result.Links, result.LinkHints)
 	link := PrioritizeLink(result.Links)
+	if link != "" {
+		if resolvedLink, _ := ResolveHLSLinkForQuality(link, anime.Ep.StreamReferrer, cfg.StreamQuality); resolvedLink != "" {
+			link = resolvedLink
+		}
+	}
 	if link == "" {
 		anime.Ep.Number = prevEp
 		return fmt.Errorf("empty stream link for episode %d", targetEp)

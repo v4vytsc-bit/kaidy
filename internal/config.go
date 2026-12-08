@@ -45,6 +45,7 @@ type KaidyConfig struct {
 	SubsLanguage               string   `config:"SubsLanguage"`
 	SubOrDub                   string   `config:"SubOrDub"`
 	SubStyle                   string   `config:"SubStyle"`
+	StreamQuality              string   `config:"StreamQuality"`
 	StoragePath                string   `config:"StoragePath"`
 	AnimeNameLanguage          string   `config:"AnimeNameLanguage"`
 	MenuOrder                  string   `config:"MenuOrder"`
@@ -116,6 +117,7 @@ func defaultConfigMap() map[string]string {
 		"MenuOrder":                  "CURRENT,ALL,UNTRACKED,UPDATE,REMAP_PROVIDER,CONTINUE_LAST,TRACKER,PROVIDER",
 		"SubOrDub":                   "sub",
 		"SubStyle":                   "ask",
+		"StreamQuality":              "1080p",
 		"PercentageToMarkComplete":   "85",
 		"NextEpisodePrompt":          "false",
 		"SkipOp":                     "true",
