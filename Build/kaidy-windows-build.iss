@@ -12,7 +12,7 @@ Compression=lzma2
 SolidCompression=yes
 
 [Tasks]
-Name: "startmenuicon"; Description: "Create a &Start Menu icon"; GroupDescription: "Additional Options:"
+Name: "startmenuicon"; Description: "Create a &Start Menu icon"; GroupDescription: "Additional Options:"; Flags: unchecked
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Additional Options:"; Flags: unchecked
 
 [Files]
