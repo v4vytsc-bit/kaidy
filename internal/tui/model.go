@@ -905,12 +905,12 @@ var settingsRows = []settingRow{
 		label: "Stream Quality",
 		value: func(s SettingsState) string {
 			if strings.TrimSpace(s.StreamQuality) == "" {
-				return "1080p"
+				return "best"
 			}
 			return s.StreamQuality
 		},
 		apply: func(s *SettingsState) {
-			order := []string{"1080p", "720p", "480p", "360p", "best", "worst"}
+			order := []string{"best", "1080p", "720p", "480p", "360p", "worst"}
 			cur := strings.ToLower(strings.TrimSpace(s.StreamQuality))
 			for i, v := range order {
 				if v == cur {
@@ -918,7 +918,7 @@ var settingsRows = []settingRow{
 					return
 				}
 			}
-			s.StreamQuality = "720p"
+			s.StreamQuality = "1080p"
 		},
 	},
 	{
@@ -1282,7 +1282,7 @@ func (m Model) renderHeader() string {
 	brand := m.styles.TitleBanner.Render("KAIDY")
 	qual := m.settings.StreamQuality
 	if qual == "" {
-		qual = "1080p"
+		qual = "best"
 	}
 	rightMeta := m.styles.Muted.Render(fmt.Sprintf("v%s · %s · %s · %s", m.backend.Version(), m.settings.SubOrDub, qual, string(m.proto)))
 	left := lipgloss.JoinHorizontal(lipgloss.Center, append([]string{brand, " "}, tabs...)...)

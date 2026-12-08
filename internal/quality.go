@@ -15,16 +15,19 @@ var (
 	qualityHLSResolutionRE = regexp.MustCompile(`RESOLUTION=(\d+)x(\d+)`)
 )
 
-// DefaultStreamQuality is the base default resolution when unspecified.
-const DefaultStreamQuality = "1080p"
+// DefaultStreamQuality is the base default resolution when unspecified ("best"
+// picks 1080p/highest available without failing on 720p-only streams).
+const DefaultStreamQuality = "best"
 
 // ValidStreamQualities lists supported quality presets in cycling order.
-var ValidStreamQualities = []string{"1080p", "720p", "480p", "360p", "best", "worst"}
+var ValidStreamQualities = []string{"best", "1080p", "720p", "480p", "360p", "worst"}
 
 // NormalizeStreamQuality canonicalizes user input into one of ValidStreamQualities.
 func NormalizeStreamQuality(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "", "1080", "1080p", "fhd":
+	case "", "best", "max", "highest", "auto":
+		return "best"
+	case "1080", "1080p", "fhd":
 		return "1080p"
 	case "720", "720p", "hd":
 		return "720p"
@@ -32,8 +35,6 @@ func NormalizeStreamQuality(raw string) string {
 		return "480p"
 	case "360", "360p":
 		return "360p"
-	case "best", "max", "highest", "auto":
-		return "best"
 	case "worst", "min", "lowest":
 		return "worst"
 	default:

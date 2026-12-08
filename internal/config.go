@@ -117,7 +117,7 @@ func defaultConfigMap() map[string]string {
 		"MenuOrder":                  "CURRENT,ALL,UNTRACKED,UPDATE,REMAP_PROVIDER,CONTINUE_LAST,TRACKER,PROVIDER",
 		"SubOrDub":                   "sub",
 		"SubStyle":                   "ask",
-		"StreamQuality":              "1080p",
+		"StreamQuality":              "best",
 		"PercentageToMarkComplete":   "85",
 		"NextEpisodePrompt":          "false",
 		"SkipOp":                     "true",
