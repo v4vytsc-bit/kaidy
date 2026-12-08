@@ -902,6 +902,26 @@ var settingsRows = []settingRow{
 		},
 	},
 	{
+		label: "Stream Quality",
+		value: func(s SettingsState) string {
+			if strings.TrimSpace(s.StreamQuality) == "" {
+				return "1080p"
+			}
+			return s.StreamQuality
+		},
+		apply: func(s *SettingsState) {
+			order := []string{"1080p", "720p", "480p", "360p", "best", "worst"}
+			cur := strings.ToLower(strings.TrimSpace(s.StreamQuality))
+			for i, v := range order {
+				if v == cur {
+					s.StreamQuality = order[(i+1)%len(order)]
+					return
+				}
+			}
+			s.StreamQuality = "720p"
+		},
+	},
+	{
 		label: "Preferred Audio (Sub/Dub)",
 		value: func(s SettingsState) string { return s.SubOrDub },
 		apply: func(s *SettingsState) {
@@ -1060,6 +1080,7 @@ func (m *Model) enqueueDownload(item AnimeItem, ep EpisodeItem) tea.Cmd {
 		EpisodeNumber: ep.Number,
 		EpisodeLabel:  ep.Label,
 		Mode:          ep.Mode,
+		Quality:       m.settings.StreamQuality,
 	})
 	m.setStatus(fmt.Sprintf("Queued download: %s Ep %s (%s)", item.DisplayTitle(), ep.Label, strings.ToUpper(ep.Mode)), false)
 	if !m.dlTicking {
@@ -1259,7 +1280,11 @@ func (m Model) renderHeader() string {
 		}
 	}
 	brand := m.styles.TitleBanner.Render("KAIDY")
-	rightMeta := m.styles.Muted.Render(fmt.Sprintf("v%s · %s · %s", m.backend.Version(), m.settings.SubOrDub, string(m.proto)))
+	qual := m.settings.StreamQuality
+	if qual == "" {
+		qual = "1080p"
+	}
+	rightMeta := m.styles.Muted.Render(fmt.Sprintf("v%s · %s · %s · %s", m.backend.Version(), m.settings.SubOrDub, qual, string(m.proto)))
 	left := lipgloss.JoinHorizontal(lipgloss.Center, append([]string{brand, " "}, tabs...)...)
 
 	gap := m.width - lipgloss.Width(left) - lipgloss.Width(rightMeta) - 1

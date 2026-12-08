@@ -521,7 +521,11 @@ func (b *TUIBridge) resolveStreamForDownload(ctx context.Context, req downloader
 		return downloader.ResolvedStream{}, fmt.Errorf("no stream links found for %s ep %d", req.AnimeTitle, req.EpisodeNumber)
 	}
 
-	bestLink := PrioritizeLink(res.Links)
+	qual := req.Quality
+	if strings.TrimSpace(qual) == "" {
+		qual = cfg.StreamQuality
+	}
+	bestLink := PrioritizeLinkForQuality(res.Links, qual)
 	ref := animeObj.Ep.StreamReferrer
 	subURL := animeObj.Ep.SubtitleURL
 	if hint, ok := res.LinkHints[bestLink]; ok {
@@ -615,6 +619,7 @@ func (b *TUIBridge) LoadSettings() tui.SettingsState {
 	return tui.SettingsState{
 		SubOrDub:                   b.config.SubOrDub,
 		SubStyle:                   b.config.SubStyle,
+		StreamQuality:              NormalizeStreamQuality(b.config.StreamQuality),
 		SkipOp:                     b.config.SkipOp,
 		SkipEd:                     b.config.SkipEd,
 		SkipFiller:                 b.config.SkipFiller,
@@ -634,6 +639,7 @@ func (b *TUIBridge) LoadSettings() tui.SettingsState {
 func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 	b.config.SubOrDub = s.SubOrDub
 	b.config.SubStyle = s.SubStyle
+	b.config.StreamQuality = NormalizeStreamQuality(s.StreamQuality)
 	b.config.SkipOp = s.SkipOp
 	b.config.SkipEd = s.SkipEd
 	b.config.SkipFiller = s.SkipFiller
@@ -655,6 +661,7 @@ func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 	}
 	cfgMap["SubOrDub"] = s.SubOrDub
 	cfgMap["SubStyle"] = s.SubStyle
+	cfgMap["StreamQuality"] = NormalizeStreamQuality(s.StreamQuality)
 	cfgMap["SkipOp"] = strconv.FormatBool(s.SkipOp)
 	cfgMap["SkipEd"] = strconv.FormatBool(s.SkipEd)
 	cfgMap["SkipFiller"] = strconv.FormatBool(s.SkipFiller)

@@ -165,6 +165,7 @@ kaidy -c                      # Continue last watched anime
 kaidy -new                    # Add a new anime to your tracker list
 kaidy -current                # Jump straight into your Watching list
 kaidy -theme catppuccin       # Override dashboard color theme
+kaidy -quality 720p           # Set stream/download quality (default: 1080p)
 kaidy -image-protocol kitty   # Force cover art protocol
 kaidy -e                      # Edit kaidy.conf in $EDITOR
 kaidy -change-token           # Re-authenticate AniList / MyAnimeList
@@ -180,6 +181,7 @@ kaidy -v                      # Print version
 | `-theme` | `kaizen` | Theme preset: `kaizen`, `catppuccin`, `tokyo-night`, `nord`, `dracula` |
 | `-image-protocol` | `auto` | Inline cover protocol: `auto`, `kitty`, `sixel`, `halfblock`, `ascii`, `off` |
 | `-download-dir` | `$HOME/Videos/kaidy` | Base folder for downloaded episodes |
+| `-quality` | `1080p` | Preferred stream & download quality: `1080p`, `720p`, `480p`, `360p`, `best`, `worst` |
 | `-sub` / `-dub` | `sub` | Preferred audio track |
 | `-softsub` / `-hardsub` | `ask` | Preferred subtitle style when both exist |
 | `-player` | `mpv` | Media player binary (`mpv`, `iina`) |

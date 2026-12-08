@@ -32,6 +32,7 @@ type JobRequest struct {
 	EpisodeNumber int
 	EpisodeLabel  string
 	Mode          string // "sub" or "dub"
+	Quality       string // "1080p", "720p", "480p", "360p", "best", "worst"
 }
 
 // ResolvedStream contains the stream URL and playback/download hints from a provider.
@@ -369,7 +370,7 @@ func (m *Manager) runJob(j *job) {
 
 	finalPath := dstPath
 	if isHLSURL(stream.URL) {
-		finalPath, err = downloadHLS(jobCtx, m.client, stream, dstPath, useFFmpeg, waitIfPaused, onProgress)
+		finalPath, err = downloadHLS(jobCtx, m.client, stream, dstPath, j.req.Quality, useFFmpeg, waitIfPaused, onProgress)
 	} else {
 		err = downloadDirect(jobCtx, m.client, stream, dstPath, waitIfPaused, onProgress)
 	}

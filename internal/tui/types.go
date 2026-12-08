@@ -96,6 +96,7 @@ func (l LibrarySnapshot) CategoryList(cat string) []AnimeItem {
 type SettingsState struct {
 	SubOrDub                   string
 	SubStyle                   string
+	StreamQuality              string
 	SkipOp                     bool
 	SkipEd                     bool
 	SkipFiller                 bool

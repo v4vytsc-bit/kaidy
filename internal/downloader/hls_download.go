@@ -20,10 +20,11 @@ import (
 )
 
 var (
-	hlsBandwidthRE = regexp.MustCompile(`BANDWIDTH=(\d+)`)
-	hlsKeyMethodRE = regexp.MustCompile(`METHOD=([A-Za-z0-9-]+)`)
-	hlsKeyURIRE    = regexp.MustCompile(`URI="([^"]+)"`)
-	hlsKeyIVRE     = regexp.MustCompile(`IV=0[xX]([0-9a-fA-F]+)`)
+	hlsBandwidthRE  = regexp.MustCompile(`BANDWIDTH=(\d+)`)
+	hlsResolutionRE = regexp.MustCompile(`RESOLUTION=(\d+)x(\d+)`)
+	hlsKeyMethodRE  = regexp.MustCompile(`METHOD=([A-Za-z0-9-]+)`)
+	hlsKeyURIRE     = regexp.MustCompile(`URI="([^"]+)"`)
+	hlsKeyIVRE      = regexp.MustCompile(`IV=0[xX]([0-9a-fA-F]+)`)
 )
 
 func isHLSURL(rawURL string) bool {
@@ -52,6 +53,7 @@ func downloadHLS(
 	client *http.Client,
 	stream ResolvedStream,
 	dstMP4Path string,
+	quality string,
 	useFFmpeg bool,
 	waitIfPaused func(context.Context) error,
 	onProgress func(progressUpdate),
@@ -67,7 +69,7 @@ func downloadHLS(
 	mediaURL := finalMasterURL
 	mediaBody := masterBody
 	if strings.Contains(masterBody, "#EXT-X-STREAM-INF") {
-		variantURL, err := selectBestHLSVariant(finalMasterURL, masterBody)
+		variantURL, err := selectHLSVariantForQuality(finalMasterURL, masterBody, quality)
 		if err != nil {
 			return "", err
 		}
@@ -236,11 +238,35 @@ func resolveHLSRelative(baseRaw, refRaw string) (string, error) {
 	return base.ResolveReference(ref).String(), nil
 }
 
-func selectBestHLSVariant(masterURL, body string) (string, error) {
+type hlsVariant struct {
+	uri       string
+	height    int
+	bandwidth int
+}
+
+func targetQualityHeight(quality string) int {
+	switch strings.ToLower(strings.TrimSpace(quality)) {
+	case "", "1080", "1080p", "fhd":
+		return 1080
+	case "720", "720p", "hd":
+		return 720
+	case "480", "480p", "sd":
+		return 480
+	case "360", "360p":
+		return 360
+	case "worst", "min", "lowest":
+		return -1
+	case "best", "max", "highest", "auto":
+		return 0
+	default:
+		return 1080
+	}
+}
+
+func selectHLSVariantForQuality(masterURL, body, quality string) (string, error) {
 	lines := strings.Split(body, "\n")
-	bestBW := -1
-	bestURI := ""
-	pendingBW := -1
+	var variants []hlsVariant
+	var pending *hlsVariant
 
 	for _, raw := range lines {
 		line := strings.TrimSpace(raw)
@@ -248,29 +274,75 @@ func selectBestHLSVariant(masterURL, body string) (string, error) {
 			continue
 		}
 		if strings.HasPrefix(line, "#EXT-X-STREAM-INF:") {
-			pendingBW = 0
+			v := &hlsVariant{}
 			if m := hlsBandwidthRE.FindStringSubmatch(line); len(m) == 2 {
-				if bw, err := strconv.Atoi(m[1]); err == nil {
-					pendingBW = bw
-				}
+				v.bandwidth, _ = strconv.Atoi(m[1])
 			}
+			if m := hlsResolutionRE.FindStringSubmatch(line); len(m) == 3 {
+				v.height, _ = strconv.Atoi(m[2])
+			}
+			pending = v
 			continue
 		}
 		if strings.HasPrefix(line, "#") {
 			continue
 		}
-		if pendingBW >= 0 {
-			if pendingBW > bestBW || bestURI == "" {
-				bestBW = pendingBW
-				bestURI = line
-			}
-			pendingBW = -1
+		if pending != nil {
+			pending.uri = line
+			variants = append(variants, *pending)
+			pending = nil
 		}
 	}
-	if bestURI == "" {
+	if len(variants) == 0 {
 		return "", fmt.Errorf("no variant stream found in HLS master playlist")
 	}
-	return resolveHLSRelative(masterURL, bestURI)
+
+	target := targetQualityHeight(quality)
+	best := variants[0]
+	for _, v := range variants[1:] {
+		if hlsVariantBetter(v, best, target) {
+			best = v
+		}
+	}
+	return resolveHLSRelative(masterURL, best.uri)
+}
+
+func hlsVariantBetter(a, b hlsVariant, target int) bool {
+	switch target {
+	case 0: // best
+		if a.height != b.height {
+			return a.height > b.height
+		}
+		return a.bandwidth > b.bandwidth
+	case -1: // worst
+		if a.height > 0 && b.height > 0 && a.height != b.height {
+			return a.height < b.height
+		}
+		if a.bandwidth > 0 && b.bandwidth > 0 && a.bandwidth != b.bandwidth {
+			return a.bandwidth < b.bandwidth
+		}
+		return false
+	default:
+		sa := scoreHLSHeight(a.height, target)
+		sb := scoreHLSHeight(b.height, target)
+		if sa != sb {
+			return sa > sb
+		}
+		return a.bandwidth > b.bandwidth
+	}
+}
+
+func scoreHLSHeight(h, target int) int {
+	if h <= 0 {
+		return 0
+	}
+	if h == target {
+		return 100000
+	}
+	if h < target {
+		return 50000 - (target - h)
+	}
+	return 10000 - (h - target)
 }
 
 func parseHLSSegments(mediaURL, body string) ([]hlsSegment, error) {
