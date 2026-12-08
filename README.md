@@ -3,7 +3,7 @@
 > **Curdy's streaming & tracking engine × Kaizen's multi-pane terminal UI**
 
 [![Go](https://img.shields.io/badge/Go-1.23+-00ADD8?style=flat&logo=go)](https://go.dev/)
-[![Version](https://img.shields.io/badge/Version-1.0.0-9b6dff?style=flat)](./VERSION.txt)
+[![Version](https://img.shields.io/badge/Version-1.0.1-9b6dff?style=flat)](./VERSION.txt)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](./LICENSE)
 
 **Kaidy** is a cross-platform Go CLI & TUI anime streaming, downloading, and tracking client. It unites **Curdy's** 10-provider streaming stack, MPV JSON IPC + in-player playlist controller, AniList/MyAnimeList dual-sync, AniSkip, Jikan filler skipping, Discord Rich Presence, and Rofi mode with an async, responsive **Kaizen-inspired** multi-pane Bubble Tea dashboard, auto-detected inline cover art, and a built-in HLS/MP4 Download Manager.
@@ -65,7 +65,7 @@ Pick your operating system below. No coding experience needed — just follow th
 
 #### Portable Option (No Installer)
 1. Install `mpv` first (open PowerShell and run `winget install mpv.net` or download from [mpv.io](https://mpv.io/installation/)).
-2. Download **`kaidy-windows-x86_64.exe`** from the [Releases Page](https://github.com/v4vytsc-bit/kaidy/releases/latest).
+2. Download **`kaidy-windows-x86_64.exe`** (or **`kaidy-windows-x86_64.zip`**) from the [Releases Page](https://github.com/v4vytsc-bit/kaidy/releases/latest).
 3. Double-click it (or run it from Terminal).
 
 ---
@@ -76,10 +76,12 @@ Pick your operating system below. No coding experience needed — just follow th
    ```bash
    brew install mpv ffmpeg
    ```
-2. **Install Kaidy (1 command):** Open **Terminal** (`Cmd + Space`, type `Terminal`, press Enter) and run:
-   ```bash
-   curl -fsSL https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/install.sh | bash
-   ```
+2. **Install Kaidy:**
+   - **Option A — Installer / Disk Image (No terminal install steps):** Download **`kaidy-macos-universal.pkg`** (standard Mac installer) or **`kaidy-macos-universal.dmg`** from the [**Releases Page**](https://github.com/v4vytsc-bit/kaidy/releases/latest) (also available as `.zip` / `.tar.gz`).
+   - **Option B — 1-line Terminal install:** Open **Terminal** (`Cmd + Space`, type `Terminal`, press Enter) and run:
+     ```bash
+     curl -fsSL https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/install.sh | bash
+     ```
 3. **Start watching:** Type `kaidy` (or `kaidy -player iina` if you use IINA) and press **Enter**!
 
 ---
@@ -90,14 +92,20 @@ Pick your operating system below. No coding experience needed — just follow th
    - **Ubuntu / Debian / Mint / Pop!_OS:** `sudo apt update && sudo apt install -y mpv ffmpeg`
    - **Arch / Manjaro / EndeavourOS:** `sudo pacman -S mpv ffmpeg`
    - **Fedora:** `sudo dnf install mpv ffmpeg`
-2. **Install Kaidy (1 command):** Open your terminal and run:
-   ```bash
-   curl -fsSL https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/install.sh | bash
-   ```
-   *(Or clone and run `./install.sh` to build locally with Go — no manual moving needed!)*
-   ```bash
-   git clone https://github.com/v4vytsc-bit/kaidy.git && cd kaidy && ./install.sh
-   ```
+2. **Install Kaidy:**
+   - **Option A — 1-line Terminal install (works on all distros):**
+     ```bash
+     curl -fsSL https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/install.sh | bash
+     ```
+   - **Option B — Packaged downloads from the [Releases Page](https://github.com/v4vytsc-bit/kaidy/releases/latest):**
+     - **Ubuntu / Debian:** Download **`kaidy-linux-x86_64.deb`** (or `arm64.deb`) and run `sudo apt install ./kaidy-linux-x86_64.deb`
+     - **Fedora / RHEL:** Download **`kaidy-linux-x86_64.rpm`** (or `arm64.rpm`) and run `sudo dnf install ./kaidy-linux-x86_64.rpm`
+     - **Universal AppImage:** Download **`kaidy-linux-x86_64.AppImage`**, mark executable, and run it anywhere
+     - **Archives / Disk Image:** Also available as **`.tar.gz`** and portable **`.img`**
+   - **Option C — Clone & build locally with Go:**
+     ```bash
+     git clone https://github.com/v4vytsc-bit/kaidy.git && cd kaidy && ./install.sh
+     ```
 3. **Start watching:** Type `kaidy` and press **Enter**!
 
 ---

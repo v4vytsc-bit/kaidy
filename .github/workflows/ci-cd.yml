@@ -29,6 +29,11 @@ jobs:
           go vet ./...
           go test -count=1 ./...
 
+      - name: Install Packaging Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y llvm rpm dosfstools mtools zip
+
       - name: Build Linux binaries
         run: |
           chmod +x ./Build/build*
@@ -41,10 +46,6 @@ jobs:
         run: |
           ./Build/buildmac-x86_64
           ./Build/buildmac-arm64
-
-      - name: Create Universal macOS binary
-        run: |
-          sudo apt-get update && sudo apt-get install -y llvm
           LIPO_CMD=$(find /usr/bin -name "llvm-lipo*" | head -n 1)
           "${LIPO_CMD}" -create "kaidy-macos-x86_64" "kaidy-macos-arm64" -output "kaidy-macos-universal"
           mkdir -p release/macos
@@ -58,23 +59,237 @@ jobs:
           mkdir -p release/windows
           mv kaidy-windows-x86_64.exe release/windows/kaidy-windows-x86_64.exe
 
+      - name: Package Archives (.tar.gz & .zip)
+        run: |
+          # Linux x86_64 tar.gz
+          mkdir -p pkg_tmp/lx64
+          cp release/linux/kaidy-linux-x86_64 pkg_tmp/lx64/kaidy
+          cp README.md LICENSE pkg_tmp/lx64/
+          tar -czf release/linux/kaidy-linux-x86_64.tar.gz -C pkg_tmp/lx64 .
+
+          # Linux arm64 tar.gz
+          mkdir -p pkg_tmp/la64
+          cp release/linux/kaidy-linux-arm64 pkg_tmp/la64/kaidy
+          cp README.md LICENSE pkg_tmp/la64/
+          tar -czf release/linux/kaidy-linux-arm64.tar.gz -C pkg_tmp/la64 .
+
+          # macOS universal tar.gz & zip
+          mkdir -p pkg_tmp/mac
+          cp release/macos/kaidy-macos-universal pkg_tmp/mac/kaidy
+          cp README.md LICENSE pkg_tmp/mac/
+          tar -czf release/macos/kaidy-macos-universal.tar.gz -C pkg_tmp/mac .
+          (cd pkg_tmp/mac && zip -q ../../release/macos/kaidy-macos-universal.zip kaidy README.md LICENSE)
+
+          # Windows x86_64 zip
+          mkdir -p pkg_tmp/win
+          cp release/windows/kaidy-windows-x86_64.exe pkg_tmp/win/kaidy.exe
+          cp README.md LICENSE pkg_tmp/win/
+          (cd pkg_tmp/win && zip -q ../../release/windows/kaidy-windows-x86_64.zip kaidy.exe README.md LICENSE)
+
+          rm -rf pkg_tmp
+
+      - name: Package Linux .deb (amd64 & arm64)
+        run: |
+          VERSION=$(tr -d '[:space:]' < VERSION.txt)
+          build_deb() {
+            local deb_arch="$1"
+            local src_bin="$2"
+            local out_deb="$3"
+            local root="deb_${deb_arch}"
+            mkdir -p "${root}/DEBIAN" "${root}/usr/bin" "${root}/usr/share/icons/hicolor/256x256/apps"
+            install -m 755 "$src_bin" "${root}/usr/bin/kaidy"
+            install -m 644 assets/kaidy.png "${root}/usr/share/icons/hicolor/256x256/apps/kaidy.png"
+            cat > "${root}/DEBIAN/control" <<EOF
+          Package: kaidy
+          Version: ${VERSION}
+          Section: video
+          Priority: optional
+          Architecture: ${deb_arch}
+          Depends: mpv
+          Recommends: ffmpeg
+          Maintainer: v4vytsc-bit
+          Description: Watch, download, and track anime from the terminal
+          EOF
+            dpkg-deb --build --root-owner-group "$root" "$out_deb"
+            rm -rf "$root"
+          }
+          build_deb amd64 release/linux/kaidy-linux-x86_64 release/linux/kaidy-linux-x86_64.deb
+          build_deb arm64 release/linux/kaidy-linux-arm64 release/linux/kaidy-linux-arm64.deb
+
+      - name: Package Linux .rpm (x86_64 & aarch64)
+        run: |
+          VERSION=$(tr -d '[:space:]' < VERSION.txt)
+          mkdir -p rpmbuild/SPECS rpmbuild/RPMS rpmbuild/BUILD rpmbuild/SRPMS
+          cat > rpmbuild/SPECS/kaidy.spec <<'EOF'
+          Name:           kaidy
+          Version:        %{pkg_version}
+          Release:        1
+          Summary:        Watch, download, and track anime from the terminal
+          License:        GPL-3.0
+          Requires:       mpv
+          BuildArch:      %{pkg_arch}
+
+          %define __strip /bin/true
+          %define _build_id_links none
+          %define debug_package %{nil}
+
+          %description
+          Kaidy is a cross-platform CLI and multi-pane TUI anime streaming, downloading, and tracking client.
+
+          %install
+          mkdir -p %{buildroot}/usr/bin
+          mkdir -p %{buildroot}/usr/share/icons/hicolor/256x256/apps
+          install -m 755 %{src_bin} %{buildroot}/usr/bin/kaidy
+          install -m 644 %{src_icon} %{buildroot}/usr/share/icons/hicolor/256x256/apps/kaidy.png
+
+          %files
+          /usr/bin/kaidy
+          /usr/share/icons/hicolor/256x256/apps/kaidy.png
+          EOF
+
+          rpmbuild -bb rpmbuild/SPECS/kaidy.spec \
+            --target x86_64 \
+            --define "_topdir $PWD/rpmbuild" \
+            --define "pkg_version ${VERSION}" \
+            --define "pkg_arch x86_64" \
+            --define "src_bin $PWD/release/linux/kaidy-linux-x86_64" \
+            --define "src_icon $PWD/assets/kaidy.png"
+          cp rpmbuild/RPMS/x86_64/*.rpm release/linux/kaidy-linux-x86_64.rpm
+
+          rpmbuild -bb rpmbuild/SPECS/kaidy.spec \
+            --target aarch64 \
+            --define "_topdir $PWD/rpmbuild" \
+            --define "pkg_version ${VERSION}" \
+            --define "pkg_arch aarch64" \
+            --define "src_bin $PWD/release/linux/kaidy-linux-arm64" \
+            --define "src_icon $PWD/assets/kaidy.png"
+          cp rpmbuild/RPMS/aarch64/*.rpm release/linux/kaidy-linux-arm64.rpm
+
+          rm -rf rpmbuild
+
+      - name: Package Linux .AppImage (x86_64)
+        run: |
+          mkdir -p AppDir/usr/bin
+          install -m 755 release/linux/kaidy-linux-x86_64 AppDir/usr/bin/kaidy
+          install -m 644 assets/kaidy.png AppDir/kaidy.png
+          install -m 644 assets/kaidy.png AppDir/.DirIcon
+          cat > AppDir/AppRun <<'EOF'
+          #!/bin/sh
+          HERE="$(dirname "$(readlink -f "$0")")"
+          exec "${HERE}/usr/bin/kaidy" "$@"
+          EOF
+          chmod +x AppDir/AppRun
+          cat > AppDir/kaidy.desktop <<'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=Kaidy
+          Exec=kaidy
+          Icon=kaidy
+          Terminal=true
+          Categories=AudioVideo;Video;
+          EOF
+          curl -fsSL https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage -o appimagetool
+          chmod +x appimagetool
+          ARCH=x86_64 ./appimagetool --appimage-extract-and-run AppDir release/linux/kaidy-linux-x86_64.AppImage
+          rm -rf AppDir appimagetool
+
+      - name: Package Portable .img (x86_64)
+        run: |
+          truncate -s 24M release/linux/kaidy-linux-x86_64.img
+          mkfs.vfat -n KAIDY release/linux/kaidy-linux-x86_64.img
+          mcopy -i release/linux/kaidy-linux-x86_64.img release/linux/kaidy-linux-x86_64 ::kaidy
+          mcopy -i release/linux/kaidy-linux-x86_64.img install.sh README.md LICENSE assets/kaidy.png ::/
+
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: kaidy-binaries
           path: |
-            release/linux/kaidy-linux-x86_64
-            release/linux/kaidy-linux-arm64
-            release/macos/kaidy-macos-x86_64
-            release/macos/kaidy-macos-arm64
-            release/macos/kaidy-macos-universal
-            release/windows/kaidy-windows-x86_64.exe
+            release/linux/*
+            release/macos/*
+            release/windows/*
+          retention-days: 1
+          if-no-files-found: error
+
+  package-macos:
+    runs-on: macos-latest
+    needs: build
+    if: |
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'push' &&
+      contains(github.event.head_commit.message, 'release:')
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Download Binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: kaidy-binaries
+          path: Build
+
+      - name: Build macOS .pkg and .dmg
+        run: |
+          VERSION=$(tr -d '[:space:]' < VERSION.txt)
+          mkdir -p release-macos
+
+          # .pkg installer (/usr/local/bin/kaidy)
+          mkdir -p pkgroot/usr/local/bin
+          install -m 755 Build/macos/kaidy-macos-universal pkgroot/usr/local/bin/kaidy
+          pkgbuild \
+            --root pkgroot \
+            --identifier io.github.v4vytscbit.kaidy \
+            --version "${VERSION}" \
+            --install-location / \
+            release-macos/kaidy-macos-universal.pkg
+          rm -rf pkgroot
+
+          # .dmg disk image
+          mkdir -p dmgroot/Kaidy.app/Contents/MacOS dmgroot/Kaidy.app/Contents/Resources
+          install -m 755 Build/macos/kaidy-macos-universal dmgroot/kaidy
+          cp install.sh README.md LICENSE dmgroot/
+          cp assets/kaidy.png dmgroot/Kaidy.app/Contents/Resources/kaidy.png
+          cat > dmgroot/Kaidy.app/Contents/MacOS/Kaidy <<'EOF'
+          #!/usr/bin/env bash
+          APP_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
+          DMG_DIR="$(dirname "$APP_DIR")"
+          BIN="${DMG_DIR}/kaidy"
+          if command -v kaidy >/dev/null 2>&1; then
+            BIN="$(command -v kaidy)"
+          fi
+          osascript -e "tell application \"Terminal\" to do script \"\\\"${BIN}\\\"\"" -e 'tell application "Terminal" to activate'
+          EOF
+          chmod +x dmgroot/Kaidy.app/Contents/MacOS/Kaidy
+          cat > dmgroot/Kaidy.app/Contents/Info.plist <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>Kaidy</string>
+            <key>CFBundleDisplayName</key><string>Kaidy</string>
+            <key>CFBundleIdentifier</key><string>io.github.v4vytscbit.kaidy</string>
+            <key>CFBundleVersion</key><string>${VERSION}</string>
+            <key>CFBundleExecutable</key><string>Kaidy</string>
+            <key>CFBundleIconFile</key><string>kaidy.png</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+          </dict>
+          </plist>
+          EOF
+          hdiutil create -volname "Kaidy ${VERSION}" -srcfolder dmgroot -ov -format UDZO release-macos/kaidy-macos-universal.dmg
+          rm -rf dmgroot
+
+      - name: Upload macOS Packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: kaidy-macos-packages
+          path: release-macos/*
           retention-days: 1
           if-no-files-found: error
 
   release:
     runs-on: windows-latest
-    needs: build
+    needs: [build, package-macos]
     permissions:
       contents: write
       actions: read
@@ -102,11 +317,17 @@ jobs:
             Write-Warning "Could not download bundled mpv.exe: $($_.Exception.Message). Installer will still build without bundled mpv."
           }
 
-      - name: Download Artifacts
+      - name: Download Binaries
         uses: actions/download-artifact@v4
         with:
           name: kaidy-binaries
           path: Build
+
+      - name: Download macOS Packages
+        uses: actions/download-artifact@v4
+        with:
+          name: kaidy-macos-packages
+          path: Build/macos-packages
 
       - name: Organize Release Files
         shell: pwsh
@@ -119,12 +340,10 @@ jobs:
           New-Item -ItemType Directory -Force -Path "$release_dir/macos" | Out-Null
           New-Item -ItemType Directory -Force -Path "$release_dir/linux" | Out-Null
 
-          Move-Item "Build/windows/kaidy-windows-x86_64.exe" "$release_dir/windows/"
-          Move-Item "Build/macos/kaidy-macos-universal" "$release_dir/macos/"
-          Move-Item "Build/macos/kaidy-macos-x86_64" "$release_dir/macos/"
-          Move-Item "Build/macos/kaidy-macos-arm64" "$release_dir/macos/"
-          Move-Item "Build/linux/kaidy-linux-x86_64" "$release_dir/linux/"
-          Move-Item "Build/linux/kaidy-linux-arm64" "$release_dir/linux/"
+          Move-Item "Build/windows/*" "$release_dir/windows/"
+          Move-Item "Build/macos/*" "$release_dir/macos/"
+          Move-Item "Build/macos-packages/*" "$release_dir/macos/"
+          Move-Item "Build/linux/*" "$release_dir/linux/"
 
       - name: Update Inno Setup Script with Version
         shell: pwsh
@@ -149,12 +368,9 @@ jobs:
           prerelease: false
           generate_release_notes: true
           files: |
-            releases/kaidy-${{ env.KAIDY_VERSION }}/linux/kaidy-linux-x86_64
-            releases/kaidy-${{ env.KAIDY_VERSION }}/linux/kaidy-linux-arm64
-            releases/kaidy-${{ env.KAIDY_VERSION }}/macos/kaidy-macos-x86_64
-            releases/kaidy-${{ env.KAIDY_VERSION }}/macos/kaidy-macos-arm64
-            releases/kaidy-${{ env.KAIDY_VERSION }}/macos/kaidy-macos-universal
-            releases/kaidy-${{ env.KAIDY_VERSION }}/windows/kaidy-windows-x86_64.exe
+            releases/kaidy-${{ env.KAIDY_VERSION }}/linux/*
+            releases/kaidy-${{ env.KAIDY_VERSION }}/macos/*
+            releases/kaidy-${{ env.KAIDY_VERSION }}/windows/*
             Build/Output/kaidy-windows-installer.exe
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
