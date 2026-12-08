@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/v4vytsc-bit/kaidy/internal/desktop"
 	"github.com/v4vytsc-bit/kaidy/internal/downloader"
 	"github.com/v4vytsc-bit/kaidy/internal/providers"
 	"github.com/v4vytsc-bit/kaidy/internal/tui"
@@ -633,6 +634,7 @@ func (b *TUIBridge) LoadSettings() tui.SettingsState {
 		DiscordPresence:            b.config.DiscordPresence,
 		DownloadDir:                b.config.DownloadDir,
 		DownloadToWorkingDirectory: b.config.DownloadToWorkingDirectory,
+		StartMenuIcon:              desktop.IsInstalled(""),
 	}
 }
 
@@ -651,6 +653,21 @@ func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 	b.config.DiscordPresence = s.DiscordPresence
 	b.config.DownloadToWorkingDirectory = s.DownloadToWorkingDirectory
 	SetGlobalConfig(b.config)
+
+	// Sync Start Menu / App Launcher icon if its state changed.
+	if s.StartMenuIcon != desktop.IsInstalled("") {
+		if s.StartMenuIcon {
+			if _, iconErr := desktop.Install(desktop.InstallOptions{
+				CustomIconDir: os.ExpandEnv(b.config.StoragePath),
+			}); iconErr != nil {
+				return iconErr
+			}
+		} else {
+			if iconErr := desktop.Remove(""); iconErr != nil {
+				return iconErr
+			}
+		}
+	}
 
 	if b.configPath == "" {
 		return nil

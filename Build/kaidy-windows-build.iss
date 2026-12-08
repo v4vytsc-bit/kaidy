@@ -1,25 +1,25 @@
 [Setup]
-AppName=Kaidy Installer
-AppVersion=2.0.5
+AppName=Kaidy
+AppVersion=1.0.0
 DefaultDirName={userappdata}\Kaidy
+DefaultGroupName=Kaidy
 PrivilegesRequired=lowest
 AllowNoIcons=yes
+SetupIconFile=kaidy.ico
 OutputBaseFilename=kaidy-windows-installer
 UsePreviousAppDir=yes
 Compression=lzma2
 SolidCompression=yes
 
 [Tasks]
-; Define a task for creating a desktop shortcut
-Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Additional Options";
+Name: "startmenuicon"; Description: "Create a &Start Menu icon"; GroupDescription: "Additional Options:"
+Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Additional Options:"; Flags: unchecked
 
 [Files]
-; Copy the Kaidy executable to the install directory
 Source: "..\releases\kaidy-{#SetupSetting("AppVersion")}\windows\kaidy-windows-x86_64.exe"; DestDir: "{app}"; DestName: "kaidy.exe"; Flags: ignoreversion
+Source: "kaidy.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "mpv\mpv.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
 
 [Icons]
-; Create the application icon in the Start Menu
-Name: "{group}\Kaidy"; Filename: "{app}\kaidy.exe"
-; Create a desktop shortcut if the user checked the option
-Name: "{userdesktop}\Kaidy"; Filename: "{app}\kaidy.exe"; Tasks: desktopicon
+Name: "{group}\Kaidy"; Filename: "{app}\kaidy.exe"; IconFilename: "{app}\kaidy.ico"; Tasks: startmenuicon
+Name: "{userdesktop}\Kaidy"; Filename: "{app}\kaidy.exe"; IconFilename: "{app}\kaidy.ico"; Tasks: desktopicon

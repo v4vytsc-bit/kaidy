@@ -102,8 +102,14 @@ Pick your operating system below. No coding experience needed — just follow th
 
 ---
 
-### Updating or Uninstalling Later
+### Updating, App Icon & Uninstalling
 
+- **Add / Remove Start Menu or App Launcher Icon:** Toggle **Start Menu / App Icon** inside the **Settings** tab, or run:
+  ```bash
+  kaidy -install-icon    # Adds Kaidy to Windows Start Menu, macOS ~/Applications, or Linux App Launcher
+  kaidy -remove-icon     # Removes it cleanly
+  ```
+  *(Want your own custom icon? Drop `kaidy.png` on Linux/macOS or `kaidy.ico` on Windows into `~/.local/share/kaidy/` and re-run `kaidy -install-icon`.)*
 - **Update:** `kaidy -u`
 - **Uninstall (Linux / macOS):** `./uninstall.sh` (or `curl -fsSL https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/uninstall.sh | bash`)
 
@@ -173,6 +179,7 @@ kaidy -v                      # Print version
 | `-percentage-to-mark-complete` | `85` | Watch percentage (`0`–`100`) to mark episode completed |
 | `-discord-presence` | `true` | Enable Discord Rich Presence |
 | `-vim-keys` | `false` | Enable Vim motions (`j`/`k`/`h`/`l`, `/`) in classic selection menus |
+| `-install-icon` / `-remove-icon` | `false` | Add or remove Kaidy's Start Menu / App Launcher icon |
 | `-storage-path` | `$HOME/.local/share/kaidy` | Data, history, and cache directory |
 
 ---

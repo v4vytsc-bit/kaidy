@@ -982,6 +982,11 @@ var settingsRows = []settingRow{
 		apply: func(s *SettingsState) { s.DownloadToWorkingDirectory = !s.DownloadToWorkingDirectory },
 	},
 	{
+		label: "Start Menu / App Icon",
+		value: func(s SettingsState) string { return boolBadge(s.StartMenuIcon) },
+		apply: func(s *SettingsState) { s.StartMenuIcon = !s.StartMenuIcon },
+	},
+	{
 		label: "Vim Keys (Classic Menus)",
 		value: func(s SettingsState) string { return boolBadge(s.VimKeys) },
 		apply: func(s *SettingsState) { s.VimKeys = !s.VimKeys },
