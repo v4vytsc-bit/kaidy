@@ -43,45 +43,114 @@
 
 ---
 
-## Requirements
+## Download & Install
 
-- **Required:** [mpv](https://mpv.io/) (or [IINA](https://iina.io/) on macOS)
-- **Recommended:** [ffmpeg](https://ffmpeg.org/) (lossless `.ts` → `.mp4` remuxing for HLS downloads)
-- **Optional (Linux Rofi mode):** `rofi`, `notify-send`
+Pick your operating system below. No coding experience needed — just follow the numbered steps.
+
+> **What is `mpv`?** Kaidy is the menu and tracker; **`mpv`** is the lightweight video player that pops open to play your episodes. (On Windows, the installer includes it automatically!)
 
 ---
 
-## Installation
+### Windows
 
-### Build from Source (Go 1.23+)
+#### Easiest Way (Recommended Installer)
+1. Open the [**Releases Page**](https://github.com/v4vytsc-bit/kaidy/releases/latest) and download **`kaidy-windows-installer.exe`**.
+2. Double-click the downloaded file to run the installer (`mpv` is bundled inside — you don't need to install anything else).
+   - *If Windows shows "Windows protected your PC", click **More info** → **Run anyway**.*
+3. Open **Windows Terminal** (or **Command Prompt** from the Start menu), type:
+   ```powershell
+   kaidy
+   ```
+   and press **Enter**!
 
-Dependencies are vendored in `vendor/`, so building works offline out of the box:
+#### Portable Option (No Installer)
+1. Install `mpv` first (open PowerShell and run `winget install mpv.net` or download from [mpv.io](https://mpv.io/installation/)).
+2. Download **`kaidy-windows-x86_64.exe`** from the [Releases Page](https://github.com/v4vytsc-bit/kaidy/releases/latest).
+3. Double-click it (or run it from Terminal).
+
+---
+
+### macOS (Apple Silicon M1/M2/M3/M4 & Intel)
+
+1. **Install a video player:**
+   - Download **[IINA](https://iina.io/)** (recommended Mac player, drag it to Applications) **or** install `mpv` via [Homebrew](https://brew.sh/):
+     ```bash
+     brew install mpv ffmpeg
+     ```
+2. **Download & install Kaidy:** Open the **Terminal** app (press `Cmd + Space`, type `Terminal`, hit Enter) and paste this:
+   ```bash
+   curl -L https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-macos-universal -o /tmp/kaidy
+   chmod +x /tmp/kaidy
+   sudo mv /tmp/kaidy /usr/local/bin/kaidy
+   ```
+   *(Enter your Mac login password when asked — nothing shows while typing, that's normal!)*
+3. **Run Kaidy:** Type `kaidy` in Terminal and press **Enter**.
+   - *If macOS says the app is from an unidentified developer, run `xattr -d com.apple.quarantine /usr/local/bin/kaidy` once and try again.*
+   - *Tip: If you use IINA instead of `mpv`, run `kaidy -player iina` (or set `Player=iina` in your config).*
+
+---
+
+### Linux
+
+1. **Install `mpv`** (and optionally `ffmpeg` for MP4 downloads, plus `rofi` if you want Rofi mode):
+   - **Ubuntu / Debian / Mint / Pop!_OS:**
+     ```bash
+     sudo apt update && sudo apt install -y mpv ffmpeg
+     ```
+   - **Arch / Manjaro / EndeavourOS:**
+     ```bash
+     sudo pacman -S mpv ffmpeg
+     ```
+   - **Fedora:**
+     ```bash
+     sudo dnf install mpv ffmpeg
+     ```
+2. **Download & install Kaidy:** Open your terminal and paste:
+   ```bash
+   curl -L https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-x86_64 -o /tmp/kaidy
+   chmod +x /tmp/kaidy
+   sudo mv /tmp/kaidy /usr/local/bin/kaidy
+   ```
+   *(On ARM Linux like Raspberry Pi, replace `kaidy-linux-x86_64` with `kaidy-linux-arm64`.)*
+3. **Run Kaidy:** Type `kaidy` and press **Enter**!
+
+---
+
+### Updating Kaidy Later
+
+Whenever a new version comes out, just open your terminal and run:
+
+```bash
+kaidy -u
+```
+
+---
+
+<details>
+<summary><strong>For Developers: Build from Source or Install via Nix</strong></summary>
+
+Dependencies are vendored in `vendor/`, so building with **Go 1.23+** works completely offline:
 
 ```bash
 git clone https://github.com/v4vytsc-bit/kaidy.git
 cd kaidy
 go build -ldflags="-X main.version=$(cat VERSION.txt) -s -w" -trimpath -o kaidy ./cmd/kaidy
-```
-
-Install system-wide (Linux/macOS):
-
-```bash
 sudo install -m 755 kaidy /usr/local/bin/kaidy
 ```
 
-### Cross-Platform Build Scripts
-
+Cross-platform release scripts:
 ```bash
 ./Build/buildlinux     # Linux x86_64 & arm64
 ./Build/buildmac       # macOS x86_64 & arm64
 ./Build/buildwindows   # Windows x86_64
 ```
 
-### Nix Flake
-
+Nix Flake:
 ```bash
 nix run github:v4vytsc-bit/kaidy
 ```
+
+</details>
 
 ---
 
