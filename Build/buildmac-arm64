@@ -1,0 +1,2 @@
+VERSION=$(cat VERSION.txt)
+CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -o kaidy-macos-arm64 -ldflags="-X main.version=${VERSION}" cmd/kaidy/main.go

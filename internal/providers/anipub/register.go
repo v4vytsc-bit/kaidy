@@ -1,0 +1,13 @@
+package anipub
+
+import "github.com/v4vytsc-bit/kaidy/internal/providers"
+
+func init() {
+	providers.Register(providers.Meta{
+		Name:     "anipub",
+		Aliases:  []string{"anipub.org"},
+		Referrer: "https://megaplay.buzz/",
+	}, func() providers.Provider {
+		return &Provider{}
+	})
+}
