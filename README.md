@@ -304,7 +304,7 @@ Kaidy is standing on the shoulders of awesome open-source anime CLI & TUI projec
 - **[curd](https://github.com/Wraient/curd)** by **Wraient** — core Go streaming engine, 10-provider stack, MPV JSON IPC & playlist controller, AniList/MyAnimeList dual-sync, AniSkip, Jikan filler skipping, Discord RPC, and Rofi mode.
 - **[Kaizen](https://github.com/serene-brew/Kaizen)** by **Serene Brew** — inspiration for the multi-pane Bubble Tea dashboard layout, `InfoBox` + inline cover art UX, Sakura ASCII aesthetics, and built-in Download Manager.
 - **[jerry](https://github.com/justchokingaround/jerry)** by **justchokingaround** — the classic shell predecessor that pioneered AniList-tracked CLI anime streaming, Rofi cover previews, and MPV progress syncing.
-- **[ani-cli](https://github.com/pystardust/ani-cli)** — foundational inspiration for terminal-first anime streaming.
+- **[ani-cli](https://github.com/pystardust/ani-cli)** by **pystardust** — foundational inspiration for terminal-first anime streaming.
 
 <div align="center">
 
