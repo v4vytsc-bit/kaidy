@@ -1,54 +1,228 @@
 # Kaidy
 
-**Kaidy** merges **Curdy's** full anime streaming, tracking, and playback engine with a rebuilt, async **Kaizen-inspired** multi-pane Bubble Tea TUI.
+> **Curdy's streaming & tracking engine × Kaizen's multi-pane terminal UI**
 
-## Features
+[![Go](https://img.shields.io/badge/Go-1.23+-00ADD8?style=flat&logo=go)](https://go.dev/)
+[![Version](https://img.shields.io/badge/Version-1.0.0-9b6dff?style=flat)](./VERSION.txt)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](./LICENSE)
 
-- **Three UI Modes over One Shared Engine:**
-  - **Multi-Pane Dashboard (default `kaidy`):** 4 tabs (`Library`, `Browse`, `Downloads`, `Settings/About`) with search bar, results table, Sub & Dub episode lists, scrollable `InfoBox` with inline cover art, and live theme switching.
-  - **Rofi Mode (`kaidy -rofi`, `-image-preview`):** Full Rofi `-show-icons` 8-column cover art grid and `notify-send` alerts.
-  - **Classic List TUI (`kaidy -classic`):** Compact single-list fuzzy Bubble Tea menu.
-- **Auto-Detected Inline Cover Art (`-image-protocol auto|kitty|sixel|halfblock|ascii|off`):**
-  - Automatically picks **Kitty Graphics Protocol** (Kitty, Ghostty, WezTerm), **Sixel** (Foot, mlterm, iTerm2, Contour), **24-bit TrueColor Half-Block** (Alacritty, tmux, Konsole, GNOME Terminal, Windows Terminal), or **Braille/ASCII** fallback.
-  - Shared disk cache (`~/.cache/kaidy/images/`) + bounded in-memory LRU cache rendered asynchronously off the UI thread.
-- **10-Provider Concurrent Streaming Engine:**
-  - Default enabled stack: `anipm`, `anikoto`, `anilight`, `animex`, `aniwaves`, `anipub` (plus opt-in `senshi`, `anineko`, `allanime`, `animepahe`).
-  - Concurrent stack-order resolution, HLS ad-decoy verifier (`hlsverify`), local decryption/PNG-strip proxies, and strict identity-only matching.
-- **Provider-Backed Download Manager (`Downloads` tab / `d` key):**
-  - Resolves streams through the 10-provider stack with proper `Referer`/`User-Agent` headers and subtitle sidecars.
-  - Supports both progressive **MP4** and **HLS `.m3u8`** (including AES-128 decryption + lossless `ffmpeg -c copy` remux to `.mp4`), with pause, resume, cancel, and automatic `.part` cleanup.
-- **Playback & Tracking:**
-  - **MPV JSON IPC** (Unix sockets / Windows named pipes), **in-MPV Episode Playlist Controller**, **AniSkip** OP/ED auto-skip & chapters, **Jikan** filler/recap skip (disk-cached + circuit breaker), saved playback speed, and **Discord Rich Presence**.
-  - **AniList**, **MyAnimeList**, **Dual-Sync (`anilist+myanimelist`)**, and **Local History** (`kaidy_history.txt`).
-- **Customizable Themes (`-theme` & `~/.config/kaidy/theme.yaml`):**
-  - Built-in presets: `kaizen`, `catppuccin`, `tokyo-night`, `nord`, `dracula` with per-color YAML overrides.
+**Kaidy** is a cross-platform Go CLI & TUI anime streaming, downloading, and tracking client. It unites **Curdy's** 10-provider streaming stack, MPV JSON IPC + in-player playlist controller, AniList/MyAnimeList dual-sync, AniSkip, Jikan filler skipping, Discord Rich Presence, and Rofi mode with an async, responsive **Kaizen-inspired** multi-pane Bubble Tea dashboard, auto-detected inline cover art, and a built-in HLS/MP4 Download Manager.
 
-## Quick Start
+---
+
+## Highlights
+
+- **Three UI Modes over One Shared Engine**
+  - **Multi-Pane Dashboard (`kaidy` — default):** 4 tabs (`Library`, `Browse`, `Downloads`, `Settings`) with a Kaizen-inspired 5-pane Browse workspace (Search bar, Results table, Sub & Dub episode lists, scrollable `InfoBox` with cover art & synopsis).
+  - **Rofi Mode (`kaidy -rofi`, `-image-preview`):** Full Rofi `-show-icons` 8-column cover grid, `notify-send` alerts, and Pango release notes.
+  - **Classic Fuzzy List (`kaidy -classic`):** Compact single-list Bubble Tea picker (also accessible from Settings via `Shift+C`).
+- **Auto-Detected Inline Terminal Cover Art (`-image-protocol`)**
+  - Automatically chooses the best protocol for your terminal:
+    - **Kitty Graphics Protocol** — Kitty, Ghostty, WezTerm
+    - **Sixel** — Foot, mlterm, iTerm2, Contour, mintty
+    - **24-bit TrueColor Half-Block (`▀`)** — Alacritty, tmux, Konsole, GNOME Terminal, Windows Terminal
+    - **Braille/ASCII** — Fallback for minimal terminals
+  - Async rendering off the UI thread with a bounded LRU cache and disk cache (`~/.cache/kaidy/images/`) shared with Rofi.
+- **10-Provider Concurrent Streaming Stack**
+  - Default enabled stack (priority order): `anipm` → `anikoto` → `anilight` → `animex` → `aniwaves` → `anipub`
+  - Additional opt-in providers: `senshi`, `anineko`, `allanime`, `animepahe`
+  - Concurrent stack-order resolution, HLS ad-decoy verification (`hlsverify`), local decryption & PNG-stripping proxies, and strict identity-only show matching. See [docs/providers.md](./docs/providers.md) for provider details.
+- **Provider-Backed Download Manager (`Downloads` tab / `d` key)**
+  - Resolves streams via the full 10-provider stack with proper `Referer` / `User-Agent` headers and automatic subtitle sidecars (`.ass` / `.vtt` / `.srt`).
+  - Supports both progressive **MP4** and **HLS `.m3u8`** (including AES-128-CBC segment decryption + lossless `ffmpeg -c copy` remux to `.mp4`, with `.ts` fallback if `ffmpeg` is absent).
+  - Queue management with real-time progress bar, transfer speed, pause/resume (`p`), cancel (`x`), and atomic `.part` cleanup.
+- **Smart Playback & Tracking**
+  - **MPV JSON IPC** (Unix sockets / Windows named pipes) + **IINA** (macOS) + Android intent support.
+  - **In-MPV Episode Playlist Controller** — switch episodes directly inside MPV with lazy stream resolution and automatic progress sync.
+  - **AniSkip** OP/ED auto-skipping & MPV chapters (`skipType`-aware).
+  - **Jikan** filler & recap skipping with a 7-day disk cache and 10-minute host circuit breaker.
+  - **AniList**, **MyAnimeList**, **Dual-Sync (`anilist+myanimelist`)** with automatic backups, and **Local History** (`kaidy_history.txt`).
+  - **Discord Rich Presence** with cover artwork, live elapsed/remaining timestamps, and AniList/MAL buttons.
+- **Customizable Themes (`-theme` & `~/.config/kaidy/theme.yaml`)**
+  - Built-in presets: `kaizen`, `catppuccin`, `tokyo-night`, `nord`, `dracula` (live-switchable in Settings) plus per-field YAML hex overrides.
+
+---
+
+## Requirements
+
+- **Required:** [mpv](https://mpv.io/) (or [IINA](https://iina.io/) on macOS)
+- **Recommended:** [ffmpeg](https://ffmpeg.org/) (lossless `.ts` → `.mp4` remuxing for HLS downloads)
+- **Optional (Linux Rofi mode):** `rofi`, `notify-send`
+
+---
+
+## Installation
+
+### Build from Source (Go 1.23+)
+
+Dependencies are vendored in `vendor/`, so building works offline out of the box:
 
 ```bash
-go build -ldflags="-X main.version=$(cat VERSION.txt)" -o kaidy ./cmd/kaidy
-./kaidy                   # Multi-pane dashboard TUI
-./kaidy -rofi             # Rofi mode
-./kaidy -classic          # Classic compact list TUI
-./kaidy -theme catppuccin # Launch with a theme preset
-./kaidy -v                # Print version
+git clone https://github.com/v4vytsc-bit/kaidy.git
+cd kaidy
+go build -ldflags="-X main.version=$(cat VERSION.txt) -s -w" -trimpath -o kaidy ./cmd/kaidy
 ```
 
-## Keybindings (Dashboard)
+Install system-wide (Linux/macOS):
 
-- `Tab` / `Shift+Tab` — Switch tabs (`Library`, `Browse`, `Downloads`, `Settings`)
-- `?` — Toggle full keyboard shortcut overlay
-- `1`–`5` (in Browse, when not typing) — Focus Search, Table, Sub list, Dub list, or InfoBox
-- `/` — Focus Search / Filter (`Esc` blurs; all printable keys type normally while focused)
-- `Enter` — Watch selected anime/episode in MPV
-- `d` — Queue selected anime/episode to the Download Manager
-- `t` (in Browse) — Toggle between AniList search and direct 10-provider search
-- `p` / `x` / `c` (in Downloads) — Pause/Resume, Cancel, Clear finished
+```bash
+sudo install -m 755 kaidy /usr/local/bin/kaidy
+```
 
-## Testing
+### Cross-Platform Build Scripts
+
+```bash
+./Build/buildlinux     # Linux x86_64 & arm64
+./Build/buildmac       # macOS x86_64 & arm64
+./Build/buildwindows   # Windows x86_64
+```
+
+### Nix Flake
+
+```bash
+nix run github:v4vytsc-bit/kaidy
+```
+
+---
+
+## Usage & CLI Flags
+
+```bash
+kaidy                         # Launch multi-pane dashboard TUI
+kaidy -rofi                   # Launch in Rofi mode
+kaidy -rofi -image-preview    # Rofi mode with cover art icon grid
+kaidy -classic                # Launch compact classic fuzzy-list TUI
+kaidy -c                      # Continue last watched anime
+kaidy -new                    # Add a new anime to your tracker list
+kaidy -current                # Jump straight into your Watching list
+kaidy -theme catppuccin       # Override dashboard color theme
+kaidy -image-protocol kitty   # Force cover art protocol
+kaidy -e                      # Edit kaidy.conf in $EDITOR
+kaidy -change-token           # Re-authenticate AniList / MyAnimeList
+kaidy -u                      # Self-update binary from GitHub Releases
+kaidy -v                      # Print version
+```
+
+| Flag | Default | Description |
+| :--- | :--- | :--- |
+| `-classic` | `false` | Use compact classic fuzzy-list TUI instead of the multi-pane dashboard |
+| `-rofi` / `-no-rofi` | `false` | Enable / disable Rofi menu frontend |
+| `-image-preview` / `-no-image-preview` | `false` | Enable / disable Rofi cover art previews |
+| `-theme` | `kaizen` | Theme preset: `kaizen`, `catppuccin`, `tokyo-night`, `nord`, `dracula` |
+| `-image-protocol` | `auto` | Inline cover protocol: `auto`, `kitty`, `sixel`, `halfblock`, `ascii`, `off` |
+| `-download-dir` | `$HOME/Videos/kaidy` | Base folder for downloaded episodes |
+| `-sub` / `-dub` | `sub` | Preferred audio track |
+| `-softsub` / `-hardsub` | `ask` | Preferred subtitle style when both exist |
+| `-player` | `mpv` | Media player binary (`mpv`, `iina`) |
+| `-skip-op` / `-skip-ed` | `true` | Auto-skip openings / endings via AniSkip |
+| `-skip-filler` / `-skip-recap` | `true` | Skip filler / recap episodes via Jikan |
+| `-percentage-to-mark-complete` | `85` | Watch percentage (`0`–`100`) to mark episode completed |
+| `-discord-presence` | `true` | Enable Discord Rich Presence |
+| `-vim-keys` | `false` | Enable Vim motions (`j`/`k`/`h`/`l`, `/`) in classic selection menus |
+| `-storage-path` | `$HOME/.local/share/kaidy` | Data, history, and cache directory |
+
+---
+
+## Dashboard Keybindings
+
+### Global (when not typing in Search / Filter)
+| Key | Action |
+| :--- | :--- |
+| `Tab` / `Shift+Tab` | Switch tabs (`Library` · `Browse` · `Downloads` · `Settings`) — works even from Search |
+| `Ctrl+D` | Jump straight to Downloads tab |
+| `?` | Toggle keyboard shortcuts overlay |
+| `Esc` | Close help / blur search input / step back |
+| `q` / `Ctrl+C` | Quit Kaidy |
+
+### Library Tab
+| Key | Action |
+| :--- | :--- |
+| `h` / `l` or `[` / `]` | Switch tracker category (`Watching`, `Planning`, `Completed`, `Paused`, `Dropped`, `Rewatching`) |
+| `↑` / `↓` or `j` / `k` | Navigate entries |
+| `/` | Live-filter the current category |
+| `i` | Focus InfoBox to scroll synopsis (`Esc` returns to list) |
+| `Enter` | Play next episode in MPV |
+| `e` | Open anime's Sub & Dub episode lists in Browse tab |
+| `d` | Queue next episode to Download Manager |
+| `+` | Increment tracked episode progress by 1 |
+| `c` | Continue last watched anime |
+| `r` | Remap streaming provider |
+
+### Browse Tab (Kaizen 5-Pane Layout)
+| Key | Action |
+| :--- | :--- |
+| `/` or `1` | Focus Search bar (all characters including `? ! @ # $ %` type normally; `Enter` searches, `Esc` blurs) |
+| `2` / `3` / `4` / `5` | Jump focus to Results Table / Sub Episodes / Dub Episodes / InfoBox (`Shift+1..5` also supported) |
+| `t` | Toggle search source: **AniList (Tracked)** vs **10-Provider Stack (Untracked)** |
+| `Enter` | Search / Select anime / Watch selected episode |
+| `d` | Queue selected Sub or Dub episode to Download Manager |
+
+### Downloads Tab
+| Key | Action |
+| :--- | :--- |
+| `↑` / `↓` or `j` / `k` | Select job in queue |
+| `p` / `Space` | Pause / Resume active download |
+| `x` | Cancel selected download (cleans up `.part` files) |
+| `c` | Clear completed, failed, and cancelled jobs |
+
+### Settings Tab
+| Key | Action |
+| :--- | :--- |
+| `↑` / `↓` or `j` / `k` | Select setting |
+| `Enter` / `Space` | Toggle or cycle value (saved immediately to `kaidy.conf`; Theme applies live) |
+| `Shift+T` | Reconfigure tracker (AniList / MyAnimeList / Dual-Sync / Local) |
+| `Shift+C` | Switch to Classic List TUI |
+
+---
+
+## Configuration & Themes
+
+### Config Locations
+- **Main config:** `~/.config/kaidy/kaidy.conf` (macOS: `~/Library/Application Support/kaidy/kaidy.conf`, Windows: `%APPDATA%\kaidy\kaidy.conf`)
+- **Theme overrides:** `~/.config/kaidy/theme.yaml`
+- **Data & history:** `~/.local/share/kaidy/` (`kaidy_history.txt`, tokens, tracker & Jikan caches, tracking backups)
+- **Cover art cache:** `~/.cache/kaidy/images/` (shared between TUI and Rofi)
+
+### Customizing `theme.yaml`
+
+Kaidy creates `~/.config/kaidy/theme.yaml` on first dashboard launch. Pick any preset and override individual hex colors:
+
+```yaml
+preset: kaizen # kaizen, catppuccin, tokyo-night, nord, dracula
+border_active: "#9b6dff"
+border_inactive: "#44475a"
+accent: "#ff6699"
+accent_secondary: "#00d2d3"
+table_selected_fg: "#11121a"
+table_selected_bg: "#9b6dff"
+download_accent: "#ff6699"
+```
+
+---
+
+## Development & Testing
 
 ```bash
 go vet ./...
 go test -race -count=1 ./internal/theme ./internal/tui/... ./internal/downloader
 go test -count=1 ./...
 ```
+
+Live provider integration suites are opt-in via environment variables (see [AGENTS.md](./AGENTS.md) and [docs/providers.md](./docs/providers.md)).
+
+---
+
+## Acknowledgments & Lineage
+
+Kaidy stands on the shoulders of great open-source anime CLI/TUI projects:
+
+- **[curd](https://github.com/Wraient/curd)** by **Wraient** (and its `curdy` fork) — core Go streaming engine, 10-provider stack, MPV JSON IPC & playlist controller, AniList/MyAnimeList dual-sync, AniSkip, Jikan filler skipping, Discord RPC, and Rofi mode.
+- **[Kaizen](https://github.com/serene-brew/Kaizen)** by **Serene Brew** — inspiration for the multi-pane Bubble Tea dashboard layout, InfoBox + inline cover art UX, Sakura ASCII aesthetics, and built-in Download Manager.
+- **[jerry](https://github.com/justchokingaround/jerry)** by **justchokingaround** — the original shell predecessor that pioneered AniList-tracked anime CLI streaming, Rofi cover previews, and MPV progress syncing and inspired `curd`.
+- **[ani-cli](https://github.com/pystardust/ani-cli)** — foundational inspiration for terminal-first anime streaming and AllAnime scraping.
+
+---
+
+## License
+
+Licensed under the [GNU General Public License v3.0](./LICENSE).
