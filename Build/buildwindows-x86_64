@@ -1,5 +1,7 @@
-VERSION=$(cat VERSION.txt)
-CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o kaidy-windows-x86_64.exe -ldflags="-X main.version=${VERSION}" cmd/kaidy/main.go
-if [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF" == "refs/heads/main" && "$GITHUB_EVENT_HEAD_COMMIT_MESSAGE" == *"release:"* ]] || [[ "$COMPRESS" == "true" ]]; then
-    upx --best --ultra-brute kaidy-windows-x86_64.exe
+#!/usr/bin/env bash
+set -euo pipefail
+VERSION=$(tr -d '[:space:]' < VERSION.txt)
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o kaidy-windows-x86_64.exe -ldflags="-X main.version=${VERSION} -s -w" -trimpath ./cmd/kaidy
+if [[ "${COMPRESS:-false}" == "true" ]] && command -v upx >/dev/null 2>&1; then
+    upx --best kaidy-windows-x86_64.exe || true
 fi

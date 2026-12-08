@@ -18,7 +18,7 @@ Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription
 [Files]
 Source: "..\releases\kaidy-{#SetupSetting("AppVersion")}\windows\kaidy-windows-x86_64.exe"; DestDir: "{app}"; DestName: "kaidy.exe"; Flags: ignoreversion
 Source: "kaidy.ico"; DestDir: "{app}"; Flags: ignoreversion
-Source: "mpv\mpv.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
+Source: "mpv\mpv.exe"; DestDir: "{app}\bin"; Flags: ignoreversion skipifsourcedoesntexist
 
 [Icons]
 Name: "{group}\Kaidy"; Filename: "{app}\kaidy.exe"; IconFilename: "{app}\kaidy.ico"; Tasks: startmenuicon
