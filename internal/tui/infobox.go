@@ -53,11 +53,12 @@ func (b *InfoBox) SetSize(width, height int) {
 	}
 	b.width = width
 	b.height = height
+	_, coverRows := b.CoverDimensions()
 	innerW := width - 4
 	if innerW < 10 {
 		innerW = 10
 	}
-	vpH := height - 17
+	vpH := height - coverRows - 4
 	if vpH < 3 {
 		vpH = 3
 	}
@@ -124,11 +125,24 @@ func (b *InfoBox) SetCoverError(url string) {
 	b.coverStatus = ""
 }
 
+// ClearCover resets the rendered cover image so it can be re-fetched on protocol change.
+func (b *InfoBox) ClearCover() {
+	b.cover = nil
+	if b.item != nil && strings.TrimSpace(b.item.CoverURL) != "" {
+		b.coverStatus = "Loading cover..."
+	} else {
+		b.coverStatus = ""
+	}
+}
+
 // CoverDimensions returns portrait 2:3 cell dimensions for the cover pane.
 func (b *InfoBox) CoverDimensions() (cols, rows int) {
 	cols = 22
 	rows = 14
-	if b.width < 52 || b.height < 18 {
+	if b.width >= 66 && b.height >= 22 {
+		cols = 28
+		rows = 16
+	} else if b.width < 52 || b.height < 18 {
 		cols = 16
 		rows = 10
 	}
@@ -278,6 +292,9 @@ func (b *InfoBox) View(proto cover.Protocol) string {
 	if showCover {
 		var coverView string
 		switch {
+		case b.cover != nil && b.cover.Protocol == cover.ProtocolUeberzug && b.cover.FilePath != "":
+			// Reserve blank cell rectangle for external ueberzugpp layer placement.
+			coverView = lipgloss.NewStyle().Width(coverCols).Height(coverRows).Render("")
 		case b.cover != nil && b.cover.Output != "":
 			if b.cover.Protocol == cover.ProtocolKitty || b.cover.Protocol == cover.ProtocolSixel {
 				// Reserve exact blank cell box so Lipgloss layout never collapses under graphics overlay.

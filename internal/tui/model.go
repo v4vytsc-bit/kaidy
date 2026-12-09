@@ -88,6 +88,7 @@ type Model struct {
 	styles   theme.Styles
 	settings SettingsState
 	proto    cover.Protocol
+	ueberzug *cover.UeberzugLayer
 
 	width  int
 	height int
@@ -198,6 +199,7 @@ func NewModel(b Backend) Model {
 		styles:           styles,
 		settings:         settings,
 		proto:            proto,
+		ueberzug:         cover.NewUeberzugLayer(cover.UeberzugOutputMode(nil)),
 		width:            120,
 		height:           36,
 		activeTab:        startTab,
@@ -228,6 +230,11 @@ func (m Model) Result() ActionResult {
 // Run launches the interactive Bubble Tea dashboard and returns the chosen action.
 func Run(b Backend) (ActionResult, error) {
 	m := NewModel(b)
+	defer func() {
+		if m.ueberzug != nil {
+			m.ueberzug.Close()
+		}
+	}()
 	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	finalModel, err := p.Run()
 	if err != nil {
@@ -1076,7 +1083,7 @@ var settingsRows = []settingRow{
 		label: "Cover Image Protocol",
 		value: func(s SettingsState) string { return string(cover.NormalizeProtocol(s.ImageProtocol)) },
 		apply: func(s *SettingsState) {
-			order := []string{"auto", "kitty", "sixel", "halfblock", "ascii", "off"}
+			order := []string{"auto", "ueberzug", "kitty", "sixel", "halfblock", "ascii", "off"}
 			cur := string(cover.NormalizeProtocol(s.ImageProtocol))
 			for i, v := range order {
 				if v == cur {
@@ -1242,6 +1249,7 @@ func (m Model) handleSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "enter", " ":
 		if m.settingsCursor < len(settingsRows) {
 			prevMeta := normalizeSettingsMetadataSource(m.settings.MetadataSource)
+			prevProto := m.proto
 			settingsRows[m.settingsCursor].apply(&m.settings)
 			m.styles = theme.Load(m.backend.ThemeConfigDir(), m.settings.Theme)
 			m.proto = cover.DetectProtocol(m.settings.ImageProtocol, nil)
@@ -1249,6 +1257,33 @@ func (m Model) handleSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.browseInfo.SetStyles(m.styles)
 			m.mangaInfo.SetStyles(m.styles)
 			m.spinner.Style = m.styles.Spinner
+			var cmds []tea.Cmd
+			if m.proto != prevProto {
+				if m.ueberzug != nil {
+					if prevProto == cover.ProtocolUeberzug {
+						m.ueberzug.Clear()
+					}
+					m.ueberzug.SetOutputMode(cover.UeberzugOutputMode(nil))
+				}
+				m.libInfo.ClearCover()
+				m.browseInfo.ClearCover()
+				m.mangaInfo.ClearCover()
+				if item, ok := m.currentLibraryItem(); ok && item.CoverURL != "" {
+					if cmd := m.fetchCoverCmd(item.CoverURL, &m.libInfo); cmd != nil {
+						cmds = append(cmds, cmd)
+					}
+				}
+				if m.selectedAnime != nil && m.selectedAnime.CoverURL != "" {
+					if cmd := m.fetchCoverCmd(m.selectedAnime.CoverURL, &m.browseInfo); cmd != nil {
+						cmds = append(cmds, cmd)
+					}
+				}
+				if m.mangaCursor >= 0 && m.mangaCursor < len(m.mangaList) && m.mangaList[m.mangaCursor].CoverURL != "" {
+					if cmd := m.fetchCoverCmd(m.mangaList[m.mangaCursor].CoverURL, &m.mangaInfo); cmd != nil {
+						cmds = append(cmds, cmd)
+					}
+				}
+			}
 			if normalizeSettingsMetadataSource(m.settings.MetadataSource) != prevMeta {
 				m.resetCachedMetadata()
 			}
@@ -1256,6 +1291,9 @@ func (m Model) handleSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.setStatus("Failed to save setting: "+err.Error(), true)
 			} else {
 				m.setStatus("Saved setting: "+settingsRows[m.settingsCursor].label, false)
+			}
+			if len(cmds) > 0 {
+				return m, tea.Batch(cmds...)
 			}
 		}
 	case "T":
@@ -1518,6 +1556,7 @@ func (m *Model) resizeComponents() {
 
 // View renders the active dashboard tab, status bar, and any active modal.
 func (m Model) View() string {
+	m.syncUeberzugOverlay()
 	var prefix string
 	modalOpen := m.showHelp || m.actionModal != nil || m.editModal != nil || m.relatedModal != nil
 	if m.proto == cover.ProtocolKitty && (modalOpen || m.activeTab == TabDownloads || m.activeTab == TabSettings) {
@@ -1554,6 +1593,62 @@ func (m Model) View() string {
 	footer := m.renderStatusBar()
 
 	return prefix + lipgloss.JoinVertical(lipgloss.Left, header, body, footer)
+}
+
+func (m Model) syncUeberzugOverlay() {
+	if m.ueberzug == nil {
+		return
+	}
+	modalOpen := m.showHelp || m.actionModal != nil || m.editModal != nil || m.relatedModal != nil
+	if m.proto != cover.ProtocolUeberzug || modalOpen || m.activeTab == TabDownloads || m.activeTab == TabSettings {
+		m.ueberzug.Clear()
+		return
+	}
+	var box *InfoBox
+	var x, y int
+	switch m.activeTab {
+	case TabLibrary:
+		if m.width < 95 {
+			m.ueberzug.Clear()
+			return
+		}
+		leftW := m.width / 2
+		box = &m.libInfo
+		x = leftW + 2
+		y = 4
+	case TabBrowse:
+		if m.width < 80 {
+			m.ueberzug.Clear()
+			return
+		}
+		bodyH := maxInt(12, m.height-5)
+		tableH := maxInt(6, (bodyH-4)/2)
+		epW := 22
+		if m.width < 110 {
+			epW = 18
+		}
+		box = &m.browseInfo
+		x = epW*2 + 2
+		y = 5 + tableH + 1
+	case TabManga:
+		if m.width < 95 {
+			m.ueberzug.Clear()
+			return
+		}
+		leftW := m.width / 2
+		box = &m.mangaInfo
+		x = leftW + 2
+		y = 6
+	default:
+		m.ueberzug.Clear()
+		return
+	}
+	if box == nil || box.cover == nil || box.cover.Protocol != cover.ProtocolUeberzug || box.cover.FilePath == "" {
+		m.ueberzug.Clear()
+		return
+	}
+	cols, rows := box.CoverDimensions()
+	m.ueberzug.Show(box.cover.FilePath, x, y, cols, rows)
 }
 
 func (m Model) renderHeader() string {
@@ -1961,6 +2056,13 @@ func (m Model) renderSettingsTab() string {
 		m.styles.Muted.Render("Provider Stack:   " + m.settings.Provider),
 		m.styles.Muted.Render("Detected Images:  " + string(m.proto)),
 		m.styles.Muted.Render("Theme File:       " + theme.ThemeFilePath(m.backend.ThemeConfigDir())),
+	}
+	if m.proto == cover.ProtocolHalfBlock {
+		aboutLines = append(aboutLines,
+			"",
+			m.styles.Muted.Render("Cover Tip: Current terminal lacks Kitty/Sixel graphics."),
+			m.styles.Muted.Render("For HD covers, try Konsole, Kitty, Ghostty, WezTerm, or Foot."),
+		)
 	}
 	rightPane := m.styles.PaneInactive.Width(rightW - 2).Height(bodyH - 2).Render(
 		lipgloss.Place(rightW-4, bodyH-4, lipgloss.Center, lipgloss.Center, strings.Join(aboutLines, "\n")),

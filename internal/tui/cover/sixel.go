@@ -35,7 +35,9 @@ func EncodeSixel(img image.Image, pixelW, pixelH int) string {
 	palette, indexed := quantizeDithered(resized, 256)
 
 	var out strings.Builder
-	// DCS + raster attributes ("1;1;w;h)
+	// Save cursor position, emit DCS + raster attributes ("1;1;w;h), then restore cursor
+	// so Lipgloss columns joined horizontally next to the cover never drift downward.
+	out.WriteString("\x1b7")
 	fmt.Fprintf(&out, "\x1bPq\"1;1;%d;%d", w, h)
 
 	// Emit color registers (Sixel RGB uses 0..100 percentages).
@@ -93,7 +95,7 @@ func EncodeSixel(img image.Image, pixelW, pixelH int) string {
 		}
 	}
 
-	out.WriteString("\x1b\\")
+	out.WriteString("\x1b\\\x1b8")
 	return out.String()
 }
 

@@ -2,6 +2,7 @@ package cover
 
 import (
 	"os"
+	"os/exec"
 	"strings"
 )
 
@@ -12,10 +13,39 @@ const (
 	ProtocolAuto      Protocol = "auto"
 	ProtocolKitty     Protocol = "kitty"
 	ProtocolSixel     Protocol = "sixel"
+	ProtocolUeberzug  Protocol = "ueberzug"
 	ProtocolHalfBlock Protocol = "halfblock"
 	ProtocolASCII     Protocol = "ascii"
 	ProtocolOff       Protocol = "off"
 )
+
+// ueberzugAvailable checks whether the `ueberzugpp` binary is on PATH (hooked in tests).
+var ueberzugAvailable = func() bool {
+	_, err := exec.LookPath("ueberzugpp")
+	return err == nil
+}
+
+// UeberzugOutputMode returns the supported ueberzugpp output driver ("wayland" or "x11")
+// for the active display session, or "" when unsupported (e.g. compositors lacking IPC).
+func UeberzugOutputMode(getenv func(string) string) string {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	wayland := strings.TrimSpace(getenv("WAYLAND_DISPLAY"))
+	display := strings.TrimSpace(getenv("DISPLAY"))
+	if wayland != "" {
+		if strings.TrimSpace(getenv("HYPRLAND_INSTANCE_SIGNATURE")) != "" ||
+			strings.TrimSpace(getenv("SWAYSOCK")) != "" ||
+			strings.TrimSpace(getenv("WAYFIRE_SOCKET")) != "" {
+			return "wayland"
+		}
+		return ""
+	}
+	if display != "" {
+		return "x11"
+	}
+	return ""
+}
 
 // NormalizeProtocol normalizes a user-configured image protocol string.
 func NormalizeProtocol(raw string) Protocol {
@@ -26,6 +56,8 @@ func NormalizeProtocol(raw string) Protocol {
 		return ProtocolKitty
 	case "sixel":
 		return ProtocolSixel
+	case "ueberzug", "ueberzugpp":
+		return ProtocolUeberzug
 	case "halfblock", "half-block", "blocks", "truecolor", "ansi":
 		return ProtocolHalfBlock
 	case "ascii", "braille":
@@ -60,7 +92,7 @@ func DetectProtocol(configured string, getenv func(string) string) Protocol {
 	wtSession := strings.TrimSpace(getenv("WT_SESSION"))
 	inMultiplexer := strings.TrimSpace(getenv("TMUX")) != "" || strings.TrimSpace(getenv("STY")) != ""
 
-	// Kitty graphics protocol (skip inside tmux/screen where raw APC often fails without passthrough).
+	// Native inline pixel protocols first (skip inside tmux/screen where raw APC often fails).
 	if !inMultiplexer {
 		if kittyWin != "" || ghosttyDir != "" || wezExec != "" || wezPane != "" || konsoleVer != "" ||
 			strings.Contains(term, "kitty") || strings.Contains(term, "ghostty") ||
@@ -76,9 +108,13 @@ func DetectProtocol(configured string, getenv func(string) string) Protocol {
 			termProgram == "blackbox" || termProgram == "rio" {
 			return ProtocolSixel
 		}
+		// HD external window/layer overlay via ueberzugpp when supported by X11/compositor.
+		if UeberzugOutputMode(getenv) != "" && ueberzugAvailable() {
+			return ProtocolUeberzug
+		}
 	}
 
-	// Universal 24-bit TrueColor half-block fallback (works cleanly in tmux, Alacritty, GNOME Terminal, etc.).
+	// 24-bit TrueColor 2x2 quadrant fallback (works cleanly in Alacritty, tmux, etc.).
 	if colorTerm == "truecolor" || colorTerm == "24bit" ||
 		strings.Contains(term, "256color") || strings.Contains(term, "direct") ||
 		termProgram != "" {

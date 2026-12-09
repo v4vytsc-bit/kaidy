@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -34,6 +35,10 @@ func makeTestPNG(t *testing.T, w, h int) []byte {
 }
 
 func TestDetectProtocol(t *testing.T) {
+	prevUeberzug := ueberzugAvailable
+	ueberzugAvailable = func() bool { return false }
+	t.Cleanup(func() { ueberzugAvailable = prevUeberzug })
+
 	env := func(m map[string]string) func(string) string {
 		return func(k string) string { return m[k] }
 	}
@@ -45,6 +50,7 @@ func TestDetectProtocol(t *testing.T) {
 		want Protocol
 	}{
 		{"explicit kitty", "kitty", nil, ProtocolKitty},
+		{"explicit ueberzug", "ueberzugpp", nil, ProtocolUeberzug},
 		{"explicit off", "off", map[string]string{"KITTY_WINDOW_ID": "1"}, ProtocolOff},
 		{"auto kitty", "auto", map[string]string{"KITTY_WINDOW_ID": "1"}, ProtocolKitty},
 		{"auto ghostty env", "auto", map[string]string{"GHOSTTY_RESOURCES_DIR": "/usr/share/ghostty"}, ProtocolKitty},
@@ -69,6 +75,36 @@ func TestDetectProtocol(t *testing.T) {
 	}
 }
 
+func TestDetectProtocolUeberzug(t *testing.T) {
+	prevUeberzug := ueberzugAvailable
+	ueberzugAvailable = func() bool { return true }
+	t.Cleanup(func() { ueberzugAvailable = prevUeberzug })
+
+	env := func(m map[string]string) func(string) string {
+		return func(k string) string { return m[k] }
+	}
+
+	cases := []struct {
+		name string
+		env  map[string]string
+		want Protocol
+	}{
+		{"x11 uses ueberzug", map[string]string{"DISPLAY": ":0", "COLORTERM": "truecolor"}, ProtocolUeberzug},
+		{"hyprland wayland uses ueberzug", map[string]string{"WAYLAND_DISPLAY": "wayland-1", "HYPRLAND_INSTANCE_SIGNATURE": "abc", "COLORTERM": "truecolor"}, ProtocolUeberzug},
+		{"sway wayland uses ueberzug", map[string]string{"WAYLAND_DISPLAY": "wayland-1", "SWAYSOCK": "/run/sway.sock", "COLORTERM": "truecolor"}, ProtocolUeberzug},
+		{"unsupported wayland compositor falls back to halfblock", map[string]string{"WAYLAND_DISPLAY": "wayland-1", "XDG_CURRENT_DESKTOP": "KDE", "COLORTERM": "truecolor"}, ProtocolHalfBlock},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := DetectProtocol("auto", env(tc.env))
+			if got != tc.want {
+				t.Fatalf("DetectProtocol(auto) = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestEncoders(t *testing.T) {
 	pngBytes := makeTestPNG(t, 48, 64)
 	img, _, err := image.Decode(bytes.NewReader(pngBytes))
@@ -88,17 +124,30 @@ func TestEncoders(t *testing.T) {
 	}
 
 	sixelOut := EncodeSixel(img, 48, 64)
-	if !strings.HasPrefix(sixelOut, "\x1bPq") || !strings.HasSuffix(sixelOut, "\x1b\\") {
-		t.Fatalf("unexpected sixel framing")
+	if !strings.HasPrefix(sixelOut, "\x1b7\x1bPq") || !strings.HasSuffix(sixelOut, "\x1b\\\x1b8") {
+		t.Fatalf("unexpected sixel framing (missing cursor save/restore or DCS)")
 	}
 
 	hbOut := EncodeHalfBlock(img, 10, 5)
 	lines := strings.Split(hbOut, "\n")
 	if len(lines) != 5 {
-		t.Fatalf("expected 5 halfblock rows, got %d", len(lines))
+		t.Fatalf("expected 5 quadrant rows, got %d", len(lines))
 	}
-	if !strings.Contains(hbOut, "▀") || !strings.Contains(hbOut, "\x1b[38;2;") {
-		t.Fatalf("expected truecolor halfblock output")
+	if !strings.Contains(hbOut, "\x1b[38;2;") {
+		t.Fatalf("expected truecolor ANSI sequences")
+	}
+
+	// 2x2 diagonal checkerboard should pick quadrant '▚' for a 1-cell render if dimensions match exact pixels,
+	// or test bestQuadrantCell directly across exact diagonal subpixels.
+	diag := [4]color.RGBA{
+		{R: 255, G: 0, B: 0, A: 255},
+		{R: 0, G: 0, B: 255, A: 255},
+		{R: 0, G: 0, B: 255, A: 255},
+		{R: 255, G: 0, B: 0, A: 255},
+	}
+	ch, _, _ := bestQuadrantCell(diag)
+	if ch != '▚' {
+		t.Fatalf("expected diagonal quadrant '▚', got %q", ch)
 	}
 }
 
@@ -138,5 +187,27 @@ func TestRendererFetchDiskAndMemoryCache(t *testing.T) {
 	}
 	if hits.Load() != 1 {
 		t.Fatalf("expected disk cache hit (hits=1), got %d", hits.Load())
+	}
+}
+
+func TestRendererUeberzugCachesDiskPath(t *testing.T) {
+	pngBytes := makeTestPNG(t, 24, 36)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(pngBytes)
+	}))
+	defer srv.Close()
+
+	cacheDir := t.TempDir()
+	r := NewRenderer(cacheDir, srv.Client())
+	res, err := r.RenderURL(context.Background(), srv.URL+"/poster.png", ProtocolUeberzug, 28, 16)
+	if err != nil {
+		t.Fatalf("RenderURL ueberzug failed: %v", err)
+	}
+	if res.Protocol != ProtocolUeberzug || res.FilePath == "" {
+		t.Fatalf("expected FilePath for ueberzug, got %#v", res)
+	}
+	if _, statErr := os.Stat(res.FilePath); statErr != nil {
+		t.Fatalf("cached file missing at %q: %v", res.FilePath, statErr)
 	}
 }
