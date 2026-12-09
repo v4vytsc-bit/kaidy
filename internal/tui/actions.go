@@ -217,6 +217,22 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 					return m, m.selectBrowseRowCmd()
 				}
 			}
+		case TabManga:
+			if m.mangaFocus == mangaFocusChapters {
+				if up && m.chapterCursor > 0 {
+					m.chapterCursor--
+				} else if !up && m.chapterCursor+1 < len(m.mangaChapters) {
+					m.chapterCursor++
+				}
+			} else {
+				if up && m.mangaCursor > 0 {
+					m.mangaCursor--
+					return m, m.syncMangaSelection()
+				} else if !up && m.mangaCursor+1 < len(m.mangaList) {
+					m.mangaCursor++
+					return m, m.syncMangaSelection()
+				}
+			}
 		case TabDownloads:
 			if dm := m.backend.DownloadManager(); dm != nil {
 				snaps := dm.Snapshots()
@@ -285,6 +301,8 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		return m.handleLibraryMouse(msg)
 	case TabBrowse:
 		return m.handleBrowseMouse(msg)
+	case TabManga:
+		return m.handleMangaMouse(msg)
 	case TabSettings:
 		// Settings rows start at row 4 (header 2 + border 1 + title 1 + blank 1)
 		idx := msg.Y - 5

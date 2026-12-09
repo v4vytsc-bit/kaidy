@@ -23,11 +23,12 @@ type Tab int
 const (
 	TabLibrary Tab = iota
 	TabBrowse
+	TabManga
 	TabDownloads
 	TabSettings
 )
 
-var tabNames = []string{"Library", "Browse", "Downloads", "Settings"}
+var tabNames = []string{"Library", "Browse", "Manga", "Downloads", "Settings"}
 
 var libraryCategories = []string{"Watching", "Planning", "Completed", "Paused", "Dropped", "Rewatching"}
 
@@ -129,6 +130,17 @@ type Model struct {
 	dubScroll      int
 	browseInfo     InfoBox
 
+	// Manga tab state (MangaDex + AniList)
+	mangaFocus       int
+	mangaSearch      textinput.Model
+	mangaList        []MangaItem
+	mangaCursor      int
+	mangaChapters    []MangaChapter
+	chapterCursor    int
+	mangaShowingList bool
+	mangaLoaded      bool
+	mangaInfo        InfoBox
+
 	// Downloads tab state
 	dlCursor   int
 	dlProgress progress.Model
@@ -161,6 +173,11 @@ func NewModel(b Backend) Model {
 	libFilter.CharLimit = 80
 	libFilter.Width = 30
 
+	mangaIn := textinput.New()
+	mangaIn.Placeholder = "Search MangaDex title... (Enter to search, t toggles AniList list)"
+	mangaIn.CharLimit = 180
+	mangaIn.Width = 50
+
 	prog := progress.New(progress.WithDefaultGradient())
 	prog.Width = 40
 
@@ -171,24 +188,32 @@ func NewModel(b Backend) Model {
 		startTab = TabBrowse
 		searchIn.Focus()
 	}
+	if strings.EqualFold(b.StartTab(), "manga") {
+		startTab = TabManga
+		searchIn.Blur()
+	}
 
 	m := Model{
-		backend:     b,
-		styles:      styles,
-		settings:    settings,
-		proto:       proto,
-		width:       120,
-		height:      36,
-		activeTab:   startTab,
-		spinner:     sp,
-		library:     lib,
-		libFilter:   libFilter,
-		libInfo:     NewInfoBox(styles),
-		browseFocus: FocusSearch,
-		searchInput: searchIn,
-		browseInfo:  NewInfoBox(styles),
-		dlProgress:  prog,
-		result:      ActionResult{Kind: ActionQuit},
+		backend:          b,
+		styles:           styles,
+		settings:         settings,
+		proto:            proto,
+		width:            120,
+		height:           36,
+		activeTab:        startTab,
+		spinner:          sp,
+		library:          lib,
+		libFilter:        libFilter,
+		libInfo:          NewInfoBox(styles),
+		browseFocus:      FocusSearch,
+		searchInput:      searchIn,
+		browseInfo:       NewInfoBox(styles),
+		mangaFocus:       mangaFocusList,
+		mangaSearch:      mangaIn,
+		mangaShowingList: true,
+		mangaInfo:        NewInfoBox(styles),
+		dlProgress:       prog,
+		result:           ActionResult{Kind: ActionQuit},
 	}
 
 	m.syncLibrarySelection()
@@ -224,6 +249,10 @@ func (m Model) Init() tea.Cmd {
 		if cmd := m.loadLibrarySelectionCmd(); cmd != nil {
 			cmds = append(cmds, cmd)
 		}
+	} else if m.activeTab == TabManga {
+		m.loading = true
+		m.loadMsg = "Loading AniList Manga List..."
+		cmds = append(cmds, m.spinner.Tick, m.loadMangaListCmd())
 	}
 	if dm := m.backend.DownloadManager(); dm != nil && len(dm.Snapshots()) > 0 {
 		cmds = append(cmds, downloadTickCmd())
@@ -249,6 +278,9 @@ func downloadTickCmd() tea.Cmd {
 
 func (m Model) isTyping() bool {
 	if m.activeTab == TabBrowse && m.browseFocus == FocusSearch && m.searchInput.Focused() {
+		return true
+	}
+	if m.activeTab == TabManga && m.mangaFocus == mangaFocusSearch && m.mangaSearch.Focused() {
 		return true
 	}
 	if m.activeTab == TabLibrary && m.libFiltering && m.libFilter.Focused() {
@@ -379,10 +411,79 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.libInfo.SetCoverError(msg.url)
 			m.browseInfo.SetCoverError(msg.url)
+			m.mangaInfo.SetCoverError(msg.url)
 			return m, nil
 		}
 		m.libInfo.SetCover(msg.rendered)
 		m.browseInfo.SetCover(msg.rendered)
+		m.mangaInfo.SetCover(msg.rendered)
+		return m, nil
+
+	case mangaListLoadedMsg:
+		m.loading = false
+		m.loadMsg = ""
+		if msg.err != nil {
+			if !msg.fromSearch {
+				// Graceful fallback to MangaDex search if not logged into AniList.
+				m.mangaLoaded = true
+				m.mangaShowingList = false
+				m.mangaFocus = mangaFocusSearch
+				m.mangaSearch.Focus()
+				m.setStatus("Search MangaDex titles (or login to AniList for tracked manga)", false)
+				return m, textinput.Blink
+			}
+			m.setStatus("Manga search failed: "+msg.err.Error(), true)
+			return m, nil
+		}
+		m.mangaLoaded = true
+		m.mangaList = msg.items
+		m.mangaCursor = 0
+		m.mangaChapters = nil
+		m.chapterCursor = 0
+		if msg.fromSearch {
+			m.mangaSearch.Blur()
+			m.mangaFocus = mangaFocusList
+			m.setStatus(fmt.Sprintf("Found %d manga for %q", len(msg.items), msg.query), false)
+		} else {
+			m.setStatus(fmt.Sprintf("Loaded %d tracked manga", len(msg.items)), false)
+		}
+		return m, m.syncMangaSelection()
+
+	case mangaChaptersLoadedMsg:
+		m.loading = false
+		m.loadMsg = ""
+		if msg.err != nil {
+			m.setStatus("Chapters failed: "+msg.err.Error(), true)
+			return m, nil
+		}
+		if m.mangaCursor >= 0 && m.mangaCursor < len(m.mangaList) && m.mangaList[m.mangaCursor].ID == msg.mangaKey && msg.mangaDexID != "" {
+			m.mangaList[m.mangaCursor].MangaDexID = msg.mangaDexID
+		}
+		m.mangaChapters = msg.chapters
+		m.chapterCursor = 0
+		m.setStatus(fmt.Sprintf("Loaded %d chapters from MangaDex", len(msg.chapters)), false)
+		return m, nil
+
+	case mangaChapterOpenedMsg:
+		m.loading = false
+		m.loadMsg = ""
+		if msg.err != nil {
+			m.setStatus(fmt.Sprintf("Chapter %s: %v", msg.chapter, msg.err), true)
+			return m, nil
+		}
+		if msg.synced {
+			m.setStatus(fmt.Sprintf("Opened %s Ch. %s (synced to AniList)", msg.title, msg.chapter), false)
+		} else {
+			m.setStatus(fmt.Sprintf("Opened %s Ch. %s (%s)", msg.title, msg.chapter, msg.dir), false)
+		}
+		return m, nil
+
+	case mangaProgressMsg:
+		if msg.err != nil {
+			m.setStatus("Manga progress sync failed: "+msg.err.Error(), true)
+		} else {
+			m.setStatus(fmt.Sprintf("Updated %s -> Ch. %d", msg.title, msg.progress), false)
+		}
 		return m, nil
 
 	case downloadTickMsg:
@@ -504,6 +605,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleLibraryKey(msg)
 	case TabBrowse:
 		return m.handleBrowseKey(msg)
+	case TabManga:
+		return m.handleMangaKey(msg)
 	case TabDownloads:
 		return m.handleDownloadsKey(msg)
 	case TabSettings:
@@ -550,6 +653,10 @@ func (m Model) handleTypingKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		var cmd tea.Cmd
 		m.searchInput, cmd = m.searchInput.Update(msg)
 		return m, cmd
+	}
+
+	if m.activeTab == TabManga && m.mangaFocus == mangaFocusSearch {
+		return m.handleMangaTypingKey(msg)
 	}
 
 	if m.activeTab == TabLibrary && m.libFiltering {
@@ -1004,6 +1111,27 @@ var settingsRows = []settingRow{
 		},
 	},
 	{
+		label: "Video Player",
+		value: func(s SettingsState) string {
+			p := strings.ToLower(strings.TrimSpace(s.Player))
+			if p == "" {
+				return "mpv"
+			}
+			return p
+		},
+		apply: func(s *SettingsState) {
+			order := []string{"mpv", "vlc", "iina"}
+			cur := strings.ToLower(strings.TrimSpace(s.Player))
+			for i, v := range order {
+				if v == cur {
+					s.Player = order[(i+1)%len(order)]
+					return
+				}
+			}
+			s.Player = "vlc"
+		},
+	},
+	{
 		label: "Preferred Audio (Sub/Dub)",
 		value: func(s SettingsState) string { return s.SubOrDub },
 		apply: func(s *SettingsState) {
@@ -1122,11 +1250,13 @@ func (m Model) handleSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 func (m *Model) onTabEntered() tea.Cmd {
 	m.searchInput.Blur()
+	m.mangaSearch.Blur()
 	m.libFilter.Blur()
 	m.libFiltering = false
 	m.libInfoFocus = false
 	m.libInfo.Blur()
 	m.browseInfo.Blur()
+	m.mangaInfo.Blur()
 
 	switch m.activeTab {
 	case TabLibrary:
@@ -1140,6 +1270,18 @@ func (m *Model) onTabEntered() tea.Cmd {
 		if m.selectedAnime != nil {
 			return m.fetchCoverCmd(m.selectedAnime.CoverURL, &m.browseInfo)
 		}
+	case TabManga:
+		if !m.mangaLoaded && m.mangaShowingList {
+			m.loading = true
+			m.loadMsg = "Loading AniList Manga List..."
+			return tea.Batch(m.spinner.Tick, m.loadMangaListCmd())
+		}
+		if len(m.mangaList) == 0 {
+			m.mangaFocus = mangaFocusSearch
+			m.mangaSearch.Focus()
+			return textinput.Blink
+		}
+		return m.syncMangaSelection()
 	case TabDownloads:
 		if !m.dlTicking {
 			m.dlTicking = true
@@ -1326,15 +1468,17 @@ func (m *Model) resizeComponents() {
 		bodyH = 10
 	}
 	m.searchInput.Width = maxInt(20, m.width-34)
+	m.mangaSearch.Width = maxInt(20, m.width-34)
 	m.libFilter.Width = maxInt(16, m.width/3)
 	m.dlProgress.Width = maxInt(20, m.width/2-8)
 
-	// Library InfoBox dimensions.
+	// Library & Manga InfoBox dimensions.
 	libInfoW := m.width / 2
 	if m.width < 95 {
 		libInfoW = m.width - 2
 	}
 	m.libInfo.SetSize(libInfoW, bodyH-2)
+	m.mangaInfo.SetSize(libInfoW, maxInt(8, bodyH-5))
 
 	// Browse bottom-right InfoBox dimensions.
 	epCols := 22
@@ -1380,6 +1524,8 @@ func (m Model) View() string {
 		body = m.renderLibraryTab()
 	case TabBrowse:
 		body = m.renderBrowseTab()
+	case TabManga:
+		body = m.renderMangaTab()
 	case TabDownloads:
 		body = m.renderDownloadsTab()
 	case TabSettings:
@@ -1430,6 +1576,8 @@ func (m Model) renderStatusBar() string {
 		left = "Enter/Click: actions  •  w: watch  •  E: edit  •  e: episodes  •  d: download  •  h/l: category  •  ?: help"
 	case TabBrowse:
 		left = "/: search  •  1-5: panes  •  m: actions/edit  •  t: AniList/Providers  •  Enter: watch  •  d: download"
+	case TabManga:
+		left = "/: search MangaDex  •  t: AniList/MangaDex  •  Enter: load chapters / read  •  +: +1 ch  •  ?: help"
 	case TabDownloads:
 		left = "j/k: select  •  p: pause/resume  •  x: cancel  •  c: clear finished  •  ?: help"
 	case TabSettings:
@@ -1557,10 +1705,19 @@ func (m Model) renderBrowseTab() string {
 	tStart := scrollWindow(m.tableCursor, tableRowsVisible, len(m.searchResults))
 	tEnd := minInt(len(m.searchResults), tStart+tableRowsVisible)
 
-	titleW := maxInt(18, m.width-44)
-	tHeader := m.styles.TableHeader.Width(m.width - 4).Render(
-		fmt.Sprintf("%-3s %-*s %6s %6s %-8s %-10s", "#", titleW, "2 Anime Title", "Eps", "Score", "Type", "Status"),
-	)
+	showRating := m.width >= 100
+	extraW := 44
+	if showRating {
+		extraW = 51
+	}
+	titleW := maxInt(18, m.width-extraW)
+	var headerRow string
+	if showRating {
+		headerRow = fmt.Sprintf("%-3s %-*s %6s %6s %-6s %-8s %-10s", "#", titleW, "2 Anime Title", "Eps", "Score", "Rating", "Type", "Status")
+	} else {
+		headerRow = fmt.Sprintf("%-3s %-*s %6s %6s %-8s %-10s", "#", titleW, "2 Anime Title", "Eps", "Score", "Type", "Status")
+	}
+	tHeader := m.styles.TableHeader.Width(m.width - 4).Render(headerRow)
 	var tLines []string
 	tLines = append(tLines, tHeader)
 	if len(m.searchResults) == 0 {
@@ -1580,9 +1737,20 @@ func (m Model) renderBrowseTab() string {
 			if rating > 0 {
 				sc = fmt.Sprintf("%.1f", rating)
 			}
-			row := fmt.Sprintf("%-3d %-*s %6s %6s %-8s %-10s",
-				idx+1, titleW, truncateRunes(it.DisplayTitle(), titleW),
-				eps, sc, truncateRunes(it.Format, 8), truncateRunes(it.Status, 10))
+			age := it.Rating
+			if age == "" {
+				age = "-"
+			}
+			var row string
+			if showRating {
+				row = fmt.Sprintf("%-3d %-*s %6s %6s %-6s %-8s %-10s",
+					idx+1, titleW, truncateRunes(it.DisplayTitle(), titleW),
+					eps, sc, truncateRunes(age, 6), truncateRunes(it.Format, 8), truncateRunes(it.Status, 10))
+			} else {
+				row = fmt.Sprintf("%-3d %-*s %6s %6s %-8s %-10s",
+					idx+1, titleW, truncateRunes(it.DisplayTitle(), titleW),
+					eps, sc, truncateRunes(it.Format, 8), truncateRunes(it.Status, 10))
+			}
 			if idx == m.tableCursor {
 				tLines = append(tLines, m.styles.TableSelected.Width(m.width-4).Render(row))
 			} else {
@@ -1824,6 +1992,7 @@ func (m *Model) resetCachedMetadata() {
 		it.Description = ""
 		it.CommunityScore = 0
 		it.MetaSource = ""
+		it.Rating = ""
 		it.Studios = nil
 		it.Related = nil
 		it.Rank = 0
@@ -1877,6 +2046,9 @@ func mergeAnimeDetails(base, extra AnimeItem) AnimeItem {
 	}
 	if extra.MetaSource != "" {
 		out.MetaSource = extra.MetaSource
+	}
+	if extra.Rating != "" {
+		out.Rating = extra.Rating
 	}
 	if extra.Season != "" {
 		out.Season = extra.Season

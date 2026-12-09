@@ -211,6 +211,9 @@ func (b *InfoBox) View(proto cover.Protocol) string {
 	} else if item.Year > 0 {
 		facts = append(facts, fmt.Sprintf("%d", item.Year))
 	}
+	if item.Rating != "" {
+		facts = append(facts, item.Rating)
+	}
 	if len(facts) > 0 {
 		metaLines = append(metaLines, b.styles.Accent.Render(truncateRunes(strings.Join(facts, " · "), metaWidth)))
 	}

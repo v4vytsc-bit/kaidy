@@ -102,7 +102,49 @@ func candidatePlayerBinaries(configuredPlayer string) []string {
 		}
 	}
 
+	if strings.EqualFold(player, "vlc") {
+		addUnique("vlc")
+		switch runtime.GOOS {
+		case "darwin":
+			addUnique("/Applications/VLC.app/Contents/MacOS/VLC")
+		case "windows":
+			addUnique(`C:\Program Files\VideoLAN\VLC\vlc.exe`)
+			addUnique(`C:\Program Files (x86)\VideoLAN\VLC\vlc.exe`)
+		}
+	}
+
 	return candidates
+}
+
+// IsVLCPlayer reports whether the configured/resolved player is VLC.
+func IsVLCPlayer(effectivePlayerName, resolvedPlayerBinary string) bool {
+	if strings.EqualFold(strings.TrimSpace(effectivePlayerName), "vlc") {
+		return true
+	}
+	base := strings.TrimSuffix(filepath.Base(resolvedPlayerBinary), filepath.Ext(resolvedPlayerBinary))
+	return strings.EqualFold(base, "vlc")
+}
+
+// BuildVLCArgs constructs CLI arguments for VLC playback.
+func BuildVLCArgs(link, title, referrer, subtitleURL string, startSec int) []string {
+	args := []string{"--play-and-exit"}
+	if strings.TrimSpace(title) != "" {
+		args = append(args, fmt.Sprintf("--meta-title=%s", title))
+	}
+	if isHTTPStreamLink(link) {
+		if strings.TrimSpace(referrer) != "" {
+			args = append(args, fmt.Sprintf("--http-referrer=%s", referrer))
+		}
+		args = append(args, "--http-user-agent=Mozilla/5.0")
+	}
+	if strings.TrimSpace(subtitleURL) != "" {
+		args = append(args, fmt.Sprintf("--sub-file=%s", strings.TrimSpace(subtitleURL)))
+	}
+	if startSec > 0 {
+		args = append(args, fmt.Sprintf("--start-time=%d", startSec))
+	}
+	args = append(args, link)
+	return args
 }
 
 func resolveMPVBinary() (string, error) {
@@ -368,6 +410,23 @@ func StartVideo(link string, args []string, title string, anime *Anime) (string,
 		return mpvSocketPath, nil
 	}
 
+	resolvedPlayerBinary, effectivePlayerName, err := resolveConfiguredPlayerBinary(userConfig.Player)
+	if err != nil {
+		KaidyOut("Error: Failed to resolve media player")
+		Log(fmt.Sprintf("Player resolution failed for '%s': %v", userConfig.Player, err))
+		return "", err
+	}
+
+	if IsVLCPlayer(effectivePlayerName, resolvedPlayerBinary) {
+		vlcArgs := BuildVLCArgs(link, title, referrer, subtitleURL, anime.Ep.Player.PlaybackTime)
+		KaidyOut(fmt.Sprintf("Launching VLC for %s...", title))
+		command = exec.Command(resolvedPlayerBinary, vlcArgs...)
+		if runErr := command.Run(); runErr != nil {
+			Log(fmt.Sprintf("VLC exited with error: %v", runErr))
+		}
+		return "external-vlc", nil
+	}
+
 	if anime.Ep.Player.SocketPath == "" {
 		// Generate a random number for the socket path
 		randomBytes := make([]byte, 4)
@@ -404,43 +463,6 @@ func StartVideo(link string, args []string, title string, anime *Anime) (string,
 		mpvArgs = append(mpvArgs, args...)
 	}
 	mpvArgs = append(mpvArgs, link)
-
-	// Detect Android strictly from GOOS to avoid false positives from PATH binaries.
-	isAndroid := runtime.GOOS == "android"
-
-	if isAndroid {
-		amBinary, resolveErr := resolveExecutable("/system/bin/am")
-		if resolveErr != nil {
-			amBinary, resolveErr = resolveExecutable("am")
-			if resolveErr != nil {
-				KaidyOut("Error: Android activity manager binary not found")
-				return "", fmt.Errorf("failed to locate android activity manager binary: %w", resolveErr)
-			}
-		}
-
-		// Only use MPV on Android via intent
-		cmdArgs := []string{
-			"start", "--user", "0",
-			"-a", "android.intent.action.VIEW",
-			"-d", link,
-			"-n", "is.xyz.mpv/.MPVActivity",
-		}
-
-		command = exec.Command(amBinary, cmdArgs...)
-		err = command.Start()
-		if err != nil {
-			KaidyOut("Error: Failed to start android intent")
-			return "", fmt.Errorf("failed to start android intent: %w", err)
-		}
-		return "android-intent", nil
-	}
-
-	resolvedPlayerBinary, effectivePlayerName, err := resolveConfiguredPlayerBinary(userConfig.Player)
-	if err != nil {
-		KaidyOut("Error: Failed to resolve media player")
-		Log(fmt.Sprintf("Player resolution failed for '%s': %v", userConfig.Player, err))
-		return "", err
-	}
 
 	playerArgs := mpvArgs
 	if isIINAPlayer(effectivePlayerName, resolvedPlayerBinary) {
@@ -489,7 +511,7 @@ func StartVideo(link string, args []string, title string, anime *Anime) (string,
 // WaitForMPVPlaybackStart polls MPV until time-pos is available or the timeout elapses.
 // Returns true when playback has started, false when MPV exits or the timeout is reached.
 func WaitForMPVPlaybackStart(ipcSocketPath string, timeout time.Duration) bool {
-	if ipcSocketPath == "" || ipcSocketPath == "android-intent" {
+	if ipcSocketPath == "" || ipcSocketPath == "android-intent" || ipcSocketPath == "external-vlc" {
 		return true
 	}
 
@@ -547,7 +569,7 @@ func StartVideoWithProviderFallback(userKaidyConfig *KaidyConfig, anime *Anime, 
 			exitWithRestore(1)
 		}
 
-		if mpvSocketPath == "android-intent" || WaitForMPVPlaybackStart(mpvSocketPath, MpvPlaybackStartTimeoutDuration(userKaidyConfig)) {
+		if mpvSocketPath == "android-intent" || mpvSocketPath == "external-vlc" || WaitForMPVPlaybackStart(mpvSocketPath, MpvPlaybackStartTimeoutDuration(userKaidyConfig)) {
 			return mpvSocketPath
 		}
 

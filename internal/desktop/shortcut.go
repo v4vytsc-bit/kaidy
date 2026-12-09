@@ -225,7 +225,7 @@ osascript -e 'tell application "Terminal" to do script "\"%s\""' -e 'tell applic
   <key>CFBundleName</key><string>Kaidy</string>
   <key>CFBundleDisplayName</key><string>Kaidy</string>
   <key>CFBundleIdentifier</key><string>io.github.v4vytscbit.kaidy</string>
-  <key>CFBundleVersion</key><string>1.0.2</string>
+  <key>CFBundleVersion</key><string>1.1.0</string>
   <key>CFBundleExecutable</key><string>Kaidy</string>
   <key>CFBundleIconFile</key><string>kaidy.png</string>
   <key>CFBundlePackageType</key><string>APPL</string>

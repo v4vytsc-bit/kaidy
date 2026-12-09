@@ -18,6 +18,7 @@ import (
 	"github.com/pkg/browser"
 	"github.com/v4vytsc-bit/kaidy/internal/desktop"
 	"github.com/v4vytsc-bit/kaidy/internal/downloader"
+	"github.com/v4vytsc-bit/kaidy/internal/manga"
 	"github.com/v4vytsc-bit/kaidy/internal/providers"
 	"github.com/v4vytsc-bit/kaidy/internal/tui"
 	"github.com/v4vytsc-bit/kaidy/internal/tui/cover"
@@ -40,9 +41,19 @@ type TUIBridge struct {
 	libCh     chan tui.LibrarySnapshot
 	closeOnce sync.Once
 	done      chan struct{}
+	startTab  string
 
 	detailsMu    sync.RWMutex
 	detailsCache map[string]tui.AnimeItem
+}
+
+// SetStartTab selects the initial dashboard tab (e.g. "manga").
+func (b *TUIBridge) SetStartTab(tab string) {
+	b.startTab = strings.TrimSpace(tab)
+}
+
+func (b *TUIBridge) StartTab() string {
+	return b.startTab
 }
 
 // NewTUIBridge constructs a TUIBridge and wires live library refresh + downloader.
@@ -207,6 +218,7 @@ type aniListRichMedia struct {
 	Status       string   `json:"status"`
 	AverageScore int      `json:"averageScore"`
 	MeanScore    int      `json:"meanScore"`
+	IsAdult      bool     `json:"isAdult"`
 	Season       string   `json:"season"`
 	SeasonYear   int      `json:"seasonYear"`
 	Genres       []string `json:"genres"`
@@ -313,6 +325,10 @@ func (b *TUIBridge) mediaToTUIItem(m aniListRichMedia) tui.AnimeItem {
 	if len(related) > 12 {
 		related = related[:12]
 	}
+	rating := ""
+	if m.IsAdult {
+		rating = "18+"
+	}
 	return tui.AnimeItem{
 		ID:             fmt.Sprintf("al:%d", m.ID),
 		AnilistID:      m.ID,
@@ -323,6 +339,7 @@ func (b *TUIBridge) mediaToTUIItem(m aniListRichMedia) tui.AnimeItem {
 		CoverURL:       coverURL,
 		Format:         m.Format,
 		Status:         m.Status,
+		Rating:         rating,
 		CommunityScore: community,
 		MetaSource:     "AniList",
 		TotalEpisodes:  m.Episodes,
@@ -348,6 +365,7 @@ func (b *TUIBridge) SearchTracked(ctx context.Context, query string) ([]tui.Anim
 				status
 				averageScore
 				meanScore
+				isAdult
 				season
 				seasonYear
 				genres
@@ -486,6 +504,9 @@ func applyCachedDetails(base, meta tui.AnimeItem) tui.AnimeItem {
 	out := base
 	out.DetailsLoaded = meta.DetailsLoaded
 	out.MetaSource = meta.MetaSource
+	if meta.Rating != "" {
+		out.Rating = meta.Rating
+	}
 	if meta.AnilistID > 0 && out.AnilistID <= 0 {
 		out.AnilistID = meta.AnilistID
 	}
@@ -590,6 +611,7 @@ func (b *TUIBridge) fetchAniListDetails(ctx context.Context, item tui.AnimeItem)
 		status
 		averageScore
 		meanScore
+		isAdult
 		season
 		seasonYear
 		genres
@@ -678,6 +700,7 @@ type jikanAnimeDetailResponse struct {
 		Episodes int     `json:"episodes"`
 		Type     string  `json:"type"`
 		Status   string  `json:"status"`
+		Rating   string  `json:"rating"`
 		Synopsis string  `json:"synopsis"`
 		Genres   []struct {
 			Name string `json:"name"`
@@ -749,6 +772,7 @@ func (b *TUIBridge) fetchMALDetails(ctx context.Context, item tui.AnimeItem) (tu
 		Year:           d.Year,
 		Format:         strings.TrimSpace(d.Type),
 		Status:         strings.TrimSpace(d.Status),
+		Rating:         shortAgeRating(d.Rating),
 		TotalEpisodes:  d.Episodes,
 		CoverURL:       strings.TrimSpace(d.Images.JPG.LargeImageURL),
 		DetailsLoaded:  true,
@@ -783,6 +807,32 @@ func (b *TUIBridge) fetchMALDetails(ctx context.Context, item tui.AnimeItem) (tu
 	}
 	meta.Related = related
 	return applyCachedDetails(item, meta), nil
+}
+
+func shortAgeRating(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	low := strings.ToLower(s)
+	switch {
+	case strings.HasPrefix(low, "pg-13"), strings.Contains(low, "suggestive"):
+		return "PG-13"
+	case strings.HasPrefix(low, "r - 17+"), strings.Contains(low, "17+"):
+		return "R-17+"
+	case strings.HasPrefix(low, "r+"):
+		return "R+"
+	case strings.HasPrefix(low, "rx"), strings.Contains(low, "erotica"), strings.Contains(low, "pornographic"), strings.Contains(low, "hentai"):
+		return "18+"
+	case strings.HasPrefix(low, "pg "):
+		return "PG"
+	case strings.HasPrefix(low, "g -"), low == "g", low == "safe":
+		return "All Ages"
+	}
+	if idx := strings.Index(s, " - "); idx > 0 {
+		return strings.TrimSpace(s[:idx])
+	}
+	return s
 }
 
 func (b *TUIBridge) FetchEpisodes(ctx context.Context, item tui.AnimeItem) ([]tui.EpisodeItem, []tui.EpisodeItem, string, string, error) {
@@ -1101,6 +1151,7 @@ func (b *TUIBridge) ContinueLast() (*tui.AnimeItem, int, bool) {
 
 func (b *TUIBridge) LoadSettings() tui.SettingsState {
 	return tui.SettingsState{
+		Player:                     b.config.Player,
 		SubOrDub:                   b.config.SubOrDub,
 		SubStyle:                   b.config.SubStyle,
 		StreamQuality:              NormalizeStreamQuality(b.config.StreamQuality),
@@ -1126,6 +1177,9 @@ func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 	nextMetaSource := NormalizeMetadataSource(s.MetadataSource)
 	metaSourceChanged := b.config.MetadataSource != nextMetaSource
 
+	if strings.TrimSpace(s.Player) != "" {
+		b.config.Player = strings.TrimSpace(s.Player)
+	}
 	b.config.SubOrDub = s.SubOrDub
 	b.config.SubStyle = s.SubStyle
 	b.config.StreamQuality = NormalizeStreamQuality(s.StreamQuality)
@@ -1170,6 +1224,9 @@ func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 	if err != nil {
 		cfgMap = defaultConfigMap()
 	}
+	if strings.TrimSpace(s.Player) != "" {
+		cfgMap["Player"] = strings.TrimSpace(s.Player)
+	}
 	cfgMap["SubOrDub"] = s.SubOrDub
 	cfgMap["SubStyle"] = s.SubStyle
 	cfgMap["StreamQuality"] = NormalizeStreamQuality(s.StreamQuality)
@@ -1191,6 +1248,132 @@ func (b *TUIBridge) DownloadManager() *downloader.Manager { return b.dlManager }
 func (b *TUIBridge) CoverRenderer() *cover.Renderer       { return b.covers }
 func (b *TUIBridge) ThemeConfigDir() string               { return filepath.Dir(b.configPath) }
 func (b *TUIBridge) Version() string                      { return b.version }
+
+func mangaToTUI(m manga.Manga) tui.MangaItem {
+	return tui.MangaItem{
+		ID:            m.ID,
+		AnilistID:     m.AnilistID,
+		MangaDexID:    m.MangaDexID,
+		Title:         m.Title,
+		AltTitle:      m.AltTitle,
+		Description:   m.Description,
+		Status:        m.Status,
+		ContentRating: shortAgeRating(m.ContentRating),
+		Genres:        m.Genres,
+		CoverURL:      m.CoverURL,
+		TotalChapters: m.TotalChapters,
+		Progress:      m.Progress,
+		Score:         m.Score,
+		ListStatus:    m.ListStatus,
+		Year:          m.Year,
+		Source:        m.Source,
+	}
+}
+
+func (b *TUIBridge) LoadMangaList(ctx context.Context) ([]tui.MangaItem, error) {
+	if b.user == nil {
+		return nil, fmt.Errorf("AniList login required to view tracked manga")
+	}
+	tok := anilistTokenForAPI(b.config, b.user.Token)
+	raw, err := manga.FetchAniListMangaList(ctx, sharedHTTPClient, tok, b.user.Id)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]tui.MangaItem, 0, len(raw))
+	for _, m := range raw {
+		out = append(out, mangaToTUI(m))
+	}
+	return out, nil
+}
+
+func (b *TUIBridge) SearchManga(ctx context.Context, query string) ([]tui.MangaItem, error) {
+	raw, err := manga.Search(ctx, sharedHTTPClient, query, 20)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]tui.MangaItem, 0, len(raw))
+	for _, m := range raw {
+		out = append(out, mangaToTUI(m))
+	}
+	return out, nil
+}
+
+func (b *TUIBridge) FetchMangaChapters(ctx context.Context, item tui.MangaItem) ([]tui.MangaChapter, string, error) {
+	mdID := strings.TrimSpace(item.MangaDexID)
+	if mdID == "" {
+		found, err := manga.Search(ctx, sharedHTTPClient, item.Title, 5)
+		if err != nil {
+			return nil, "", err
+		}
+		if len(found) == 0 {
+			return nil, "", fmt.Errorf("no MangaDex match found for %q", item.Title)
+		}
+		mdID = found[0].MangaDexID
+	}
+	lang := "en"
+	if b.config != nil && strings.TrimSpace(b.config.MangaLanguage) != "" {
+		lang = strings.TrimSpace(b.config.MangaLanguage)
+	}
+	raw, err := manga.ListChapters(ctx, sharedHTTPClient, mdID, lang)
+	if err != nil {
+		return nil, mdID, err
+	}
+	out := make([]tui.MangaChapter, 0, len(raw))
+	for _, ch := range raw {
+		out = append(out, tui.MangaChapter{
+			ID:       ch.ID,
+			Number:   ch.Number,
+			NumFloat: ch.NumFloat,
+			Title:    ch.Title,
+			Volume:   ch.Volume,
+			Pages:    ch.Pages,
+			Group:    ch.Group,
+			Language: ch.Language,
+		})
+	}
+	return out, mdID, nil
+}
+
+func (b *TUIBridge) ReadMangaChapter(ctx context.Context, item tui.MangaItem, ch tui.MangaChapter) (string, error) {
+	baseDir := "$HOME/Documents/kaidy-manga"
+	viewer := "auto"
+	if b.config != nil {
+		if strings.TrimSpace(b.config.MangaDir) != "" {
+			baseDir = b.config.MangaDir
+		}
+		if strings.TrimSpace(b.config.MangaViewer) != "" {
+			viewer = b.config.MangaViewer
+		}
+	}
+	dir, pages, err := manga.DownloadChapter(ctx, sharedHTTPClient, item.Title, manga.Chapter{
+		ID:       ch.ID,
+		Number:   ch.Number,
+		NumFloat: ch.NumFloat,
+		Title:    ch.Title,
+		Volume:   ch.Volume,
+		Pages:    ch.Pages,
+		Group:    ch.Group,
+		Language: ch.Language,
+	}, baseDir)
+	if err != nil {
+		return "", err
+	}
+	if chNum := int(ch.NumFloat); chNum > 0 && item.AnilistID > 0 {
+		_ = b.UpdateMangaProgress(ctx, item, chNum)
+	}
+	if openErr := manga.OpenChapter(dir, pages, viewer); openErr != nil {
+		return dir, openErr
+	}
+	return dir, nil
+}
+
+func (b *TUIBridge) UpdateMangaProgress(ctx context.Context, item tui.MangaItem, chapter int) error {
+	if item.AnilistID <= 0 || b.user == nil {
+		return nil
+	}
+	tok := anilistTokenForAPI(b.config, b.user.Token)
+	return manga.UpdateAniListMangaProgress(ctx, sharedHTTPClient, tok, item.AnilistID, chapter)
+}
 
 func animeFromTUIItem(item tui.AnimeItem) Anime {
 	return Anime{

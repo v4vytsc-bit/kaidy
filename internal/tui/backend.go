@@ -23,6 +23,13 @@ type Backend interface {
 	OpenInBrowser(item AnimeItem) error
 	ContinueLast() (*AnimeItem, int, bool)
 
+	LoadMangaList(ctx context.Context) ([]MangaItem, error)
+	SearchManga(ctx context.Context, query string) ([]MangaItem, error)
+	FetchMangaChapters(ctx context.Context, item MangaItem) ([]MangaChapter, string, error)
+	ReadMangaChapter(ctx context.Context, item MangaItem, ch MangaChapter) (string, error)
+	UpdateMangaProgress(ctx context.Context, item MangaItem, chapter int) error
+	StartTab() string
+
 	LoadSettings() SettingsState
 	SaveSettings(s SettingsState) error
 

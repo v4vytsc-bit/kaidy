@@ -2,6 +2,7 @@ package internal
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -11,8 +12,33 @@ func TestWaitForMPVPlaybackStartSkipsNonIPCPlayers(t *testing.T) {
 	if !WaitForMPVPlaybackStart("android-intent", timeout) {
 		t.Fatal("expected android-intent playback wait to succeed immediately")
 	}
+	if !WaitForMPVPlaybackStart("external-vlc", timeout) {
+		t.Fatal("expected external-vlc playback wait to succeed immediately")
+	}
 	if !WaitForMPVPlaybackStart("", timeout) {
 		t.Fatal("expected empty socket playback wait to succeed immediately")
+	}
+}
+
+func TestIsVLCPlayerAndBuildVLCArgs(t *testing.T) {
+	if !IsVLCPlayer("vlc", "/usr/bin/vlc") {
+		t.Fatal("expected IsVLCPlayer true for vlc")
+	}
+	if IsVLCPlayer("mpv", "/usr/bin/mpv") {
+		t.Fatal("expected IsVLCPlayer false for mpv")
+	}
+	got := BuildVLCArgs("https://cdn.example.com/ep1.m3u8", "Frieren - Ep 1", "https://ref.example.com/", "https://cdn.example.com/sub.vtt", 95)
+	want := []string{
+		"--play-and-exit",
+		"--meta-title=Frieren - Ep 1",
+		"--http-referrer=https://ref.example.com/",
+		"--http-user-agent=Mozilla/5.0",
+		"--sub-file=https://cdn.example.com/sub.vtt",
+		"--start-time=95",
+		"https://cdn.example.com/ep1.m3u8",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("BuildVLCArgs() = %v, want %v", got, want)
 	}
 }
 

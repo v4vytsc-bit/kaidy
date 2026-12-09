@@ -45,7 +45,7 @@ trap 'rm -f "$TMP_BIN"' EXIT
 
 # If run inside a cloned kaidy repository with Go installed, build locally (just like Kaizen's ./install.sh).
 if [[ -f "./go.mod" && -f "./cmd/kaidy/main.go" ]] && command -v go >/dev/null 2>&1; then
-  VERSION="1.0.2"
+  VERSION="1.1.0"
   [[ -f "./VERSION.txt" ]] && VERSION="$(tr -d '[:space:]' < ./VERSION.txt)"
   info "Building Kaidy v${VERSION} from local source..."
   go build -ldflags="-X main.version=${VERSION} -s -w" -trimpath -o "$TMP_BIN" ./cmd/kaidy

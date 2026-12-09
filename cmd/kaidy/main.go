@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,7 +21,7 @@ var version string // Will be set by ldflags during build
 
 func resolvedVersion() string {
 	if version == "" {
-		return "1.0.2"
+		return "1.1.0"
 	}
 
 	return version
@@ -91,6 +92,9 @@ func main() {
 	flag.StringVar(&userKaidyConfig.StreamQuality, "quality", userKaidyConfig.StreamQuality, "Preferred stream/download quality (best, 1080p, 720p, 480p, 360p, worst)")
 	continueLast := flag.Bool("c", false, "Continue last episode")
 	addNewAnime := flag.Bool("new", false, "Add new anime")
+	episodeNumFlag := flag.Int("n", 0, "Episode number to play directly when passing a search query (e.g. kaidy -n 5 \"solo leveling\")")
+	vlcFlag := flag.Bool("vlc", false, "Use VLC as the video player")
+	mangaFlag := flag.Bool("manga", false, "Open directly in the built-in Manga Reader (MangaDex + AniList)")
 	rofiSelection := flag.Bool("rofi", false, "Open selection in rofi")
 	noRofi := flag.Bool("no-rofi", false, "No rofi")
 	imagePreview := flag.Bool("image-preview", false, "Show image preview")
@@ -116,9 +120,13 @@ func main() {
 	}
 
 	flag.Parse()
+	directQuery := strings.TrimSpace(strings.Join(flag.Args(), " "))
 
 	userKaidyConfig.StreamQuality = internal.NormalizeStreamQuality(userKaidyConfig.StreamQuality)
 	userKaidyConfig.MetadataSource = internal.NormalizeMetadataSource(userKaidyConfig.MetadataSource)
+	if *vlcFlag {
+		userKaidyConfig.Player = "vlc"
+	}
 	// Validate PercentageToMarkComplete range (0-100) from CLI flag
 	if userKaidyConfig.PercentageToMarkComplete < 0 {
 		userKaidyConfig.PercentageToMarkComplete = 0
@@ -259,15 +267,26 @@ func main() {
 	databaseFile := filepath.Join(os.ExpandEnv(userKaidyConfig.StoragePath), "kaidy_history.txt")
 	databaseAnimes := internal.LocalGetAllAnime(databaseFile)
 
-	useDashboard := !userKaidyConfig.RofiSelection && !userKaidyConfig.ClassicTUI && !*continueLast && !*addNewAnime && !*currentCategory
+	useDashboard := directQuery == "" && !userKaidyConfig.RofiSelection && !userKaidyConfig.ClassicTUI && !*continueLast && !*addNewAnime && !*currentCategory
 
-	if useDashboard {
+	if directQuery != "" {
+		if initErr := internal.InitializeUserAnimeList(&userKaidyConfig, &user); initErr != nil {
+			internal.Log("Warning initializing anime list for direct playback: " + initErr.Error())
+		}
+		if prepErr := internal.PrepareDirectCLIPlayback(&userKaidyConfig, directQuery, *episodeNumFlag, &anime, &user, &databaseAnimes); prepErr != nil {
+			internal.KaidyOut("Error: " + prepErr.Error())
+			internal.ExitKaidy(prepErr)
+		}
+	} else if useDashboard {
 		_ = theme.EnsureDefaultFile(filepath.Join(configDir, "kaidy"))
 		if initErr := internal.InitializeUserAnimeList(&userKaidyConfig, &user); initErr != nil {
 			internal.Log("Warning initializing anime list for dashboard: " + initErr.Error())
 		}
 
 		bridge := internal.NewTUIBridge(&userKaidyConfig, configFilePath, &user, &databaseAnimes, resolvedVersion())
+		if *mangaFlag {
+			bridge.SetStartTab("manga")
+		}
 		defer bridge.Close()
 
 		launchClassic := false
@@ -439,40 +458,39 @@ func main() {
 
 		// After playback is running, lazily build MPV episode playlist / audio
 		// options while idle (no startup cost, no mid-buffer stutter).
-		if anime.Ep.Player.SocketPath != "" && anime.Ep.Player.SocketPath != "android-intent" {
+		if anime.Ep.Player.SocketPath != "" && anime.Ep.Player.SocketPath != "android-intent" && anime.Ep.Player.SocketPath != "external-vlc" {
 			internal.StartMPVPlaylistController(&userKaidyConfig, &anime, anime.Ep.Player.SocketPath, skipLoopDone)
 		}
 
-		// Handle Android Intent external player
-		if anime.Ep.Player.SocketPath == "android-intent" {
-			internal.KaidyOut(fmt.Sprintf("\nOpened external player for Episode %d.", anime.Ep.Number))
-			internal.KaidyOut("Press Enter when you have finished watching...")
+		// Handle Android Intent or VLC external player
+		if anime.Ep.Player.SocketPath == "android-intent" || anime.Ep.Player.SocketPath == "external-vlc" {
+			if anime.Ep.Player.SocketPath == "android-intent" {
+				internal.KaidyOut(fmt.Sprintf("\nOpened external player for Episode %d.", anime.Ep.Number))
+				internal.KaidyOut("Press Enter when you have finished watching...")
 
-			// Wait for user input to confirm completion
-			var input string
-			fmt.Scanln(&input)
+				// Wait for user input to confirm completion
+				var input string
+				fmt.Scanln(&input)
+			}
 
 			// Mark as completed
 			anime.Ep.IsCompleted = true
 
-			// Update progress for the finished episode
 			// Local update
-			internal.LocalUpdateAnime(databaseFile, anime.AnilistId, anime.ProviderId, anime.Ep.Number, 0, 0, internal.GetAnimeName(anime), internal.GetProvider().Name())
+			if anime.AnilistId > 0 {
+				internal.LocalUpdateAnime(databaseFile, anime.AnilistId, anime.ProviderId, anime.Ep.Number, 0, 0, internal.CurrentAnimeProviderName(&anime), internal.GetAnimeName(anime))
+			}
 
-			// Check if we should continue to next episode
-			// On Android we always prompt because we don't know exactly when video ended
 			shouldContinue := internal.NextEpisodePromptCLI(&userKaidyConfig)
 
 			if shouldContinue {
 				internal.StartNextEpisode(&anime, &userKaidyConfig, databaseFile, user.Token)
 				continue
 			} else {
-				// Handle completion if this was the last episode
-				if anime.Ep.Number == anime.TotalEpisodes {
+				if anime.Ep.Number == anime.TotalEpisodes && anime.AnilistId > 0 {
 					internal.HandleLastEpisodeCompletion(&userKaidyConfig, &anime, user.Token)
 				}
-				// Update progress for the just finished episode (StartNextEpisode usually does this for previous ep, but here we exit)
-				if !anime.Rewatching {
+				if !anime.Rewatching && !anime.SkipRemoteSync && anime.AnilistId > 0 {
 					_ = internal.UpdateAnimeProgressOrdered(user.Token, anime.AnilistId, anime.Ep.Number, 20*time.Second)
 				}
 				internal.ExitKaidy(nil)

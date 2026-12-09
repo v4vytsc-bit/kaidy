@@ -59,6 +59,7 @@ type AnimeItem struct {
 	CoverURL       string
 	Format         string
 	Status         string
+	Rating         string
 	ListStatus     string
 	Score          float64
 	CommunityScore float64
@@ -158,8 +159,57 @@ func (l LibrarySnapshot) CategoryList(cat string) []AnimeItem {
 	}
 }
 
+// MangaItem represents a manga series from AniList or MangaDex.
+type MangaItem struct {
+	ID            string
+	AnilistID     int
+	MangaDexID    string
+	Title         string
+	AltTitle      string
+	Description   string
+	Status        string
+	ContentRating string
+	Genres        []string
+	CoverURL      string
+	TotalChapters int
+	Progress      int
+	Score         float64
+	ListStatus    string
+	Year          int
+	Source        string
+}
+
+// MangaChapter represents one readable MangaDex chapter.
+type MangaChapter struct {
+	ID       string
+	Number   string
+	NumFloat float64
+	Title    string
+	Volume   string
+	Pages    int
+	Group    string
+	Language string
+}
+
+// DisplayLabel returns a compact label for a chapter row.
+func (c MangaChapter) DisplayLabel() string {
+	num := strings.TrimSpace(c.Number)
+	if num == "" {
+		num = "?"
+	}
+	lbl := "Ch. " + num
+	if strings.TrimSpace(c.Title) != "" {
+		lbl += " — " + strings.TrimSpace(c.Title)
+	}
+	if c.Pages > 0 {
+		lbl += fmt.Sprintf(" (%dp)", c.Pages)
+	}
+	return lbl
+}
+
 // SettingsState holds user-configurable options displayed on the Settings tab.
 type SettingsState struct {
+	Player                     string
 	SubOrDub                   string
 	SubStyle                   string
 	StreamQuality              string

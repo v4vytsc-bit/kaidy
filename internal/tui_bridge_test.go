@@ -77,6 +77,7 @@ func TestFetchDetailsMALAndCache(t *testing.T) {
 				"episodes": 10,
 				"type":     "TV",
 				"status":   "Finished Airing",
+				"rating":   "PG-13 - Teens 13 or older",
 				"synopsis": "Kazuma Satou is transported to a fantasy world. [Written by MAL Rewrite]",
 				"genres": []map[string]string{
 					{"name": "Adventure"},
@@ -143,6 +144,9 @@ func TestFetchDetailsMALAndCache(t *testing.T) {
 	}
 	if got.MetaSource != "MAL" {
 		t.Fatalf("MetaSource = %q, want MAL", got.MetaSource)
+	}
+	if got.Rating != "PG-13" {
+		t.Fatalf("Rating = %q, want PG-13", got.Rating)
 	}
 	if got.CommunityScore != 8.11 || got.Rank != 512 {
 		t.Fatalf("unexpected score/rank: %v / #%d", got.CommunityScore, got.Rank)

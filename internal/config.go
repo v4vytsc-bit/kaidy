@@ -84,6 +84,9 @@ type KaidyConfig struct {
 	Theme                      string   `config:"Theme"`
 	DownloadDir                string   `config:"DownloadDir"`
 	DownloadToWorkingDirectory bool     `config:"DownloadToWorkingDirectory"`
+	MangaDir                   string   `config:"MangaDir"`
+	MangaViewer                string   `config:"MangaViewer"`
+	MangaLanguage              string   `config:"MangaLanguage"`
 }
 
 const (
@@ -153,6 +156,9 @@ func defaultConfigMap() map[string]string {
 		"Theme":                      "kaizen",
 		"DownloadDir":                "$HOME/Videos/kaidy",
 		"DownloadToWorkingDirectory": "false",
+		"MangaDir":                   "$HOME/Documents/kaidy-manga",
+		"MangaViewer":                "auto",
+		"MangaLanguage":              "en",
 	}
 }
 

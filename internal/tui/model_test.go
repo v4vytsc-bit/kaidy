@@ -17,6 +17,8 @@ type mockBackend struct {
 	saved     []SettingsState
 	savedEnts []TrackerEntryUpdate
 	openedURL []AnimeItem
+	mangaList []MangaItem
+	readCalls int
 	dlMgr     *downloader.Manager
 	themeDir  string
 }
@@ -28,9 +30,39 @@ func (b *mockBackend) SaveSettings(s SettingsState) error       { b.settings = s
 func (b *mockBackend) DownloadManager() *downloader.Manager     { return b.dlMgr }
 func (b *mockBackend) CoverRenderer() *cover.Renderer           { return nil }
 func (b *mockBackend) ThemeConfigDir() string                   { return b.themeDir }
-func (b *mockBackend) Version() string                          { return "1.0.0-test" }
+func (b *mockBackend) Version() string                          { return "1.1.0-test" }
+func (b *mockBackend) StartTab() string                         { return "" }
 func (b *mockBackend) ContinueLast() (*AnimeItem, int, bool)    { return nil, 0, false }
 func (b *mockBackend) UpdateProgress(context.Context, AnimeItem, int) error {
+	return nil
+}
+func (b *mockBackend) LoadMangaList(context.Context) ([]MangaItem, error) {
+	return b.mangaList, nil
+}
+func (b *mockBackend) SearchManga(_ context.Context, query string) ([]MangaItem, error) {
+	return []MangaItem{
+		{
+			ID:            "md:frieren",
+			MangaDexID:    "frieren-uuid",
+			Title:         "Frieren at the Funeral",
+			Status:        "ONGOING",
+			ContentRating: "All Ages",
+			TotalChapters: 135,
+			Source:        "MangaDex",
+		},
+	}, nil
+}
+func (b *mockBackend) FetchMangaChapters(_ context.Context, item MangaItem) ([]MangaChapter, string, error) {
+	return []MangaChapter{
+		{ID: "ch-1", Number: "1", NumFloat: 1, Title: "The Journey's End", Pages: 24},
+		{ID: "ch-2", Number: "2", NumFloat: 2, Title: "Did Not Have To Be Magic", Pages: 20},
+	}, "frieren-uuid", nil
+}
+func (b *mockBackend) ReadMangaChapter(_ context.Context, item MangaItem, ch MangaChapter) (string, error) {
+	b.readCalls++
+	return "/tmp/kaidy-manga/ch_1", nil
+}
+func (b *mockBackend) UpdateMangaProgress(context.Context, MangaItem, int) error {
 	return nil
 }
 func (b *mockBackend) SaveTrackerEntry(_ context.Context, upd TrackerEntryUpdate) error {
@@ -46,6 +78,7 @@ func (b *mockBackend) FetchDetails(_ context.Context, item AnimeItem) (AnimeItem
 	item.Genres = []string{"Adventure", "Fantasy"}
 	item.CommunityScore = 8.9
 	item.MetaSource = "AniList"
+	item.Rating = "PG-13"
 	item.Studios = []string{"Madhouse"}
 	item.Season = "FALL"
 	item.Year = 2023
@@ -265,6 +298,7 @@ func TestLibraryWatchAndSettingsLiveThemeSave(t *testing.T) {
 
 	// Settings tab: toggle Theme preset and verify SaveSettings was invoked.
 	m, _ = sendKey(m, "tab") // Browse
+	m, _ = sendKey(m, "tab") // Manga
 	m, _ = sendKey(m, "tab") // Downloads
 	m, _ = sendKey(m, "tab") // Settings
 	if m.activeTab != TabSettings {
@@ -524,5 +558,103 @@ func TestRelatedAnimeInfoBoxAndJump(t *testing.T) {
 	}
 	if browseCmd == nil {
 		t.Fatalf("expected Browse episode/details load command")
+	}
+}
+
+func TestAgeRatingAndMangaTabFlow(t *testing.T) {
+	b := newTestMockBackend(t)
+	m := NewModel(b)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 130, Height: 42})
+	m = next.(Model)
+
+	// Verify age rating renders in Library InfoBox when loaded.
+	if res := m.loadLibrarySelectionCmd()(); res != nil {
+		if bmsg, ok := res.(tea.BatchMsg); ok {
+			for _, sub := range bmsg {
+				if sub != nil {
+					if r := sub(); r != nil {
+						upd, _ := m.Update(r)
+						m = upd.(Model)
+					}
+				}
+			}
+		} else {
+			upd, _ := m.Update(res)
+			m = upd.(Model)
+		}
+	}
+	if !strings.Contains(m.libInfo.View(cover.ProtocolASCII), "PG-13") {
+		t.Fatalf("expected PG-13 rating in InfoBox")
+	}
+
+	// Verify Video Player setting toggles mpv -> vlc -> iina.
+	m.activeTab = TabSettings
+	m.settingsCursor = 4 // Video Player
+	m, _ = sendKey(m, "enter")
+	if m.settings.Player != "vlc" {
+		t.Fatalf("expected Player 'vlc', got %q", m.settings.Player)
+	}
+
+	// Switch to Manga tab, search MangaDex, load chapters, and open Ch. 1.
+	m.activeTab = TabManga
+	m, _ = sendKey(m, "/")
+	for _, ch := range []string{"f", "r", "i", "e", "r", "e", "n"} {
+		m, _ = sendKey(m, ch)
+	}
+	var searchCmd tea.Cmd
+	m, searchCmd = sendKey(m, "enter")
+	if searchCmd == nil {
+		t.Fatalf("expected searchCmd on MangaDex submit")
+	}
+	if msg := searchCmd(); msg != nil {
+		if bmsg, ok := msg.(tea.BatchMsg); ok {
+			for _, sub := range bmsg {
+				if sub != nil {
+					if r := sub(); r != nil {
+						upd, _ := m.Update(r)
+						m = upd.(Model)
+					}
+				}
+			}
+		}
+	}
+	if len(m.mangaList) != 1 || m.mangaList[0].Title != "Frieren at the Funeral" {
+		t.Fatalf("expected MangaDex search results, got %+v", m.mangaList)
+	}
+
+	var chCmd tea.Cmd
+	m, chCmd = sendKey(m, "enter")
+	if chCmd != nil {
+		if bmsg, ok := chCmd().(tea.BatchMsg); ok {
+			for _, sub := range bmsg {
+				if sub != nil {
+					if r := sub(); r != nil {
+						upd, _ := m.Update(r)
+						m = upd.(Model)
+					}
+				}
+			}
+		}
+	}
+	if len(m.mangaChapters) != 2 {
+		t.Fatalf("expected 2 chapters loaded, got %d", len(m.mangaChapters))
+	}
+
+	var readCmd tea.Cmd
+	m, readCmd = sendKey(m, "enter")
+	if readCmd != nil {
+		if bmsg, ok := readCmd().(tea.BatchMsg); ok {
+			for _, sub := range bmsg {
+				if sub != nil {
+					if r := sub(); r != nil {
+						upd, _ := m.Update(r)
+						m = upd.(Model)
+					}
+				}
+			}
+		}
+	}
+	if b.readCalls != 1 {
+		t.Fatalf("expected 1 ReadMangaChapter call, got %d", b.readCalls)
 	}
 }
