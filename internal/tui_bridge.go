@@ -181,9 +181,14 @@ func (b *TUIBridge) snapshotFromAnimeList(list AnimeList) tui.LibrarySnapshot {
 				StartedAt:      tui.DateValue{Year: e.StartedAt.Year, Month: e.StartedAt.Month, Day: e.StartedAt.Day},
 				CompletedAt:    tui.DateValue{Year: e.CompletedAt.Year, Month: e.CompletedAt.Month, Day: e.CompletedAt.Day},
 				HasNewEpisodes: hasNew,
+				Genres:         e.Media.Genres,
 				ListCategory:   category,
+				IsAdult:        e.Media.IsAdult,
 				IsTracked:      true,
 				Rewatching:     listStatus == "REPEATING",
+			}
+			if e.Media.IsAdult {
+				item.Rating = "18+"
 			}
 			if h, ok := historyByID[e.Media.ID]; ok {
 				item.ProviderID = h.ProviderId
@@ -245,6 +250,7 @@ type aniListRichMedia struct {
 				Episodes     int    `json:"episodes"`
 				AverageScore int    `json:"averageScore"`
 				SeasonYear   int    `json:"seasonYear"`
+				IsAdult      bool   `json:"isAdult"`
 				Title        struct {
 					Romaji  string `json:"romaji"`
 					English string `json:"english"`
@@ -297,6 +303,9 @@ func (b *TUIBridge) mediaToTUIItem(m aniListRichMedia) tui.AnimeItem {
 	for _, edge := range m.Relations.Edges {
 		n := edge.Node
 		if !strings.EqualFold(n.Type, "ANIME") || n.ID <= 0 {
+			continue
+		}
+		if HideMatureContentEnabled(b.config) && n.IsAdult {
 			continue
 		}
 		relTitle := n.Title.English
@@ -354,15 +363,17 @@ func (b *TUIBridge) mediaToTUIItem(m aniListRichMedia) tui.AnimeItem {
 		Description:    m.Description,
 		Related:        related,
 		Year:           m.SeasonYear,
+		IsAdult:        m.IsAdult,
 		IsTracked:      true,
 		DetailsLoaded:  m.Description != "" || community > 0,
 	}
 }
 
 func (b *TUIBridge) SearchTracked(ctx context.Context, query string) ([]tui.AnimeItem, error) {
-	gql := `query ($search: String) {
+	hideMature := HideMatureContentEnabled(b.config)
+	gql := `query ($search: String, $isAdult: Boolean) {
 		Page(page: 1, perPage: 20) {
-			media(search: $search, type: ANIME, sort: SEARCH_MATCH) {
+			media(search: $search, type: ANIME, isAdult: $isAdult, sort: SEARCH_MATCH) {
 				id
 				idMal
 				episodes
@@ -381,9 +392,13 @@ func (b *TUIBridge) SearchTracked(ctx context.Context, query string) ([]tui.Anim
 			}
 		}
 	}`
+	vars := map[string]any{"search": query}
+	if hideMature {
+		vars["isAdult"] = false
+	}
 	payload, err := json.Marshal(map[string]any{
 		"query":     gql,
-		"variables": map[string]any{"search": query},
+		"variables": vars,
 	})
 	if err != nil {
 		return nil, err
@@ -420,6 +435,9 @@ func (b *TUIBridge) SearchTracked(ctx context.Context, query string) ([]tui.Anim
 
 	items := make([]tui.AnimeItem, 0, len(parsed.Data.Page.Media))
 	for _, m := range parsed.Data.Page.Media {
+		if hideMature && IsMatureContent(m.IsAdult, "", m.Genres) {
+			continue
+		}
 		items = append(items, b.mediaToTUIItem(m))
 	}
 	return items, nil
@@ -634,6 +652,7 @@ func (b *TUIBridge) fetchAniListDetails(ctx context.Context, item tui.AnimeItem)
 					episodes
 					averageScore
 					seasonYear
+					isAdult
 					title { romaji english native }
 					coverImage { extraLarge large }
 				}
@@ -1179,6 +1198,7 @@ func (b *TUIBridge) LoadSettings() tui.SettingsState {
 		TrackingRemote:             RemoteTrackingDisplayName(b.config),
 		VimKeys:                    b.config.VimKeys,
 		DiscordPresence:            b.config.DiscordPresence,
+		HideMatureContent:          HideMatureContentEnabled(b.config),
 		DownloadDir:                b.config.DownloadDir,
 		DownloadToWorkingDirectory: b.config.DownloadToWorkingDirectory,
 		StartMenuIcon:              desktop.IsInstalled(""),
@@ -1206,6 +1226,7 @@ func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 	b.config.Theme = s.Theme
 	b.config.VimKeys = s.VimKeys
 	b.config.DiscordPresence = s.DiscordPresence
+	b.config.HideMatureContent = s.HideMatureContent
 	b.config.DownloadToWorkingDirectory = s.DownloadToWorkingDirectory
 	SetGlobalConfig(b.config)
 
@@ -1258,6 +1279,7 @@ func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 	cfgMap["Theme"] = s.Theme
 	cfgMap["VimKeys"] = strconv.FormatBool(s.VimKeys)
 	cfgMap["DiscordPresence"] = strconv.FormatBool(s.DiscordPresence)
+	cfgMap["HideMatureContent"] = strconv.FormatBool(s.HideMatureContent)
 	cfgMap["DownloadToWorkingDirectory"] = strconv.FormatBool(s.DownloadToWorkingDirectory)
 	return SaveConfigToFile(b.configPath, cfgMap)
 }
@@ -1300,8 +1322,12 @@ func (b *TUIBridge) LoadMangaList(ctx context.Context) ([]tui.MangaItem, error) 
 	if err != nil {
 		return nil, err
 	}
+	hideMature := HideMatureContentEnabled(b.config)
 	out := make([]tui.MangaItem, 0, len(raw))
 	for _, m := range raw {
+		if hideMature && IsMatureContent(false, m.ContentRating, m.Genres) {
+			continue
+		}
 		out = append(out, mangaToTUI(m))
 	}
 	return out, nil
@@ -1316,8 +1342,12 @@ func (b *TUIBridge) SearchManga(ctx context.Context, query string) ([]tui.MangaI
 	if err != nil {
 		return nil, err
 	}
+	hideMature := HideMatureContentEnabled(b.config)
 	out := make([]tui.MangaItem, 0, len(raw))
 	for _, m := range raw {
+		if hideMature && IsMatureContent(false, m.ContentRating, m.Genres) {
+			continue
+		}
 		out = append(out, mangaToTUI(m))
 	}
 	return out, nil

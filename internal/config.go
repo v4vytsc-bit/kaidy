@@ -88,6 +88,7 @@ type KaidyConfig struct {
 	MangaViewer                string   `config:"MangaViewer"`
 	MangaLanguage              string   `config:"MangaLanguage"`
 	MangaProvider              string   `config:"MangaProvider"`
+	HideMatureContent          bool     `config:"HideMatureContent"`
 }
 
 const (
@@ -161,7 +162,17 @@ func defaultConfigMap() map[string]string {
 		"MangaViewer":                "auto",
 		"MangaLanguage":              "en",
 		"MangaProvider":              "stacked",
+		"HideMatureContent":          "true",
 	}
+}
+
+// HideMatureContentEnabled reports whether 18+ / mature entries should be hidden
+// from front pages and searches (defaults to true).
+func HideMatureContentEnabled(config *KaidyConfig) bool {
+	if config == nil {
+		return true
+	}
+	return config.HideMatureContent
 }
 
 // VimKeysEnabled reports whether selection menus should use vim-style motions.

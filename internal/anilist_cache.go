@@ -264,9 +264,13 @@ func RefreshAniListUserAnimeList(userKaidyConfig *KaidyConfig, user *User) error
 
 func buildCategorySelectionOptions(list AnimeList, category string) []SelectionOption {
 	userKaidyConfig := GetGlobalConfig()
+	hideMature := HideMatureContentEnabled(userKaidyConfig)
 	options := make([]SelectionOption, 0)
 
 	for _, entry := range getEntriesByCategory(list, category) {
+		if hideMature && IsMatureMedia(entry.Media) {
+			continue
+		}
 		title := mediaDisplayTitle(entry.Media, userKaidyConfig)
 
 		hasNew := false
@@ -287,9 +291,13 @@ func buildCategorySelectionOptions(list AnimeList, category string) []SelectionO
 
 func buildCategoryPreviewOptions(list AnimeList, category string) map[string]RofiSelectPreview {
 	userKaidyConfig := GetGlobalConfig()
+	hideMature := HideMatureContentEnabled(userKaidyConfig)
 	options := make(map[string]RofiSelectPreview)
 
 	for _, entry := range getEntriesByCategory(list, category) {
+		if hideMature && IsMatureMedia(entry.Media) {
+			continue
+		}
 		title := mediaDisplayTitle(entry.Media, userKaidyConfig)
 
 		hasNew := false

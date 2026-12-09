@@ -168,9 +168,10 @@ func newTestMockBackend(t *testing.T) *mockBackend {
 			SubOrDub:       "sub",
 			SubStyle:       "ask",
 			ImageProtocol:  "ascii",
-			Theme:          "kaizen",
-			Provider:       "stacked",
-			TrackingRemote: "AniList",
+			Theme:             "kaizen",
+			Provider:          "stacked",
+			TrackingRemote:    "AniList",
+			HideMatureContent: true,
 		},
 		dlMgr:    dl,
 		themeDir: t.TempDir(),
@@ -686,5 +687,38 @@ func TestAgeRatingAndMangaTabFlow(t *testing.T) {
 	if sView := m.renderSettingsTab(); !strings.Contains(sView, settingsRows[len(settingsRows)-1].label) {
 		t.Fatalf("expected last setting %q visible when scrolled on compact height:\n%s",
 			settingsRows[len(settingsRows)-1].label, sView)
+	}
+}
+
+func TestLibraryFrontPageHidesMatureContentByDefault(t *testing.T) {
+	b := newTestMockBackend(t)
+	b.lib.Watching = append(b.lib.Watching,
+		AnimeItem{ID: "al:990", AnilistID: 990, Title: "Mature Adult Title", IsAdult: true, Rating: "18+"},
+		AnimeItem{ID: "al:991", AnilistID: 991, Title: "Genre Tagged Title", Genres: []string{"Action", "Hentai"}},
+	)
+	m := NewModel(b)
+
+	// Default HideMatureContent=true hides both mature items from the front page & pill counts.
+	items := m.filteredLibraryItems()
+	if len(items) != 1 || items[0].Title != "Frieren: Beyond Journey's End" {
+		t.Fatalf("expected only non-mature entry visible, got %+v", items)
+	}
+	libView := m.renderLibraryTab()
+	if strings.Contains(libView, "Mature Adult Title") || strings.Contains(libView, "Genre Tagged Title") {
+		t.Fatalf("expected mature titles hidden in Library front page view")
+	}
+	if !strings.Contains(libView, "Watching (1)") {
+		t.Fatalf("expected visible Watching count = 1 in pill bar, got:\n%s", libView)
+	}
+
+	// Toggling Hide Mature Content OFF in Settings reveals them live.
+	m.activeTab = TabSettings
+	m.settingsCursor = len(settingsRows) - 1
+	m, _ = sendKey(m, "enter")
+	if m.settings.HideMatureContent {
+		t.Fatal("expected HideMatureContent toggled to false")
+	}
+	if got := len(m.filteredLibraryItems()); got != 3 {
+		t.Fatalf("expected all 3 items visible when HideMatureContent=false, got %d", got)
 	}
 }

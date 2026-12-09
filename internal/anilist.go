@@ -543,6 +543,8 @@ func GetUserData(token string, userID int) (map[string]interface{}, error) {
 						episodes
 						duration
 						format
+						isAdult
+						genres
 						title {
 							romaji
 							english
@@ -607,6 +609,8 @@ func GetUserDataPreview(token string, userID int) (map[string]interface{}, error
 						episodes
 						duration
 						format
+						isAdult
+						genres
 						coverImage {
 							large
 						}
@@ -1247,6 +1251,15 @@ func ParseAnimeList(input map[string]interface{}) AnimeList {
 			if !ok {
 				continue
 			}
+			isAdult, _ := media["isAdult"].(bool)
+			var genres []string
+			if rawGenres, ok := media["genres"].([]interface{}); ok {
+				for _, g := range rawGenres {
+					if gs := safeString(g); gs != "" {
+						genres = append(genres, gs)
+					}
+				}
+			}
 			title, _ := media["title"].(map[string]interface{})
 			animeEntry := Entry{
 				ListID: toInt(entryData["id"]),
@@ -1261,7 +1274,9 @@ func ParseAnimeList(input map[string]interface{}) AnimeList {
 						Romaji:   safeString(title["romaji"]),
 						Japanese: safeString(title["native"]),
 					},
-					Status: safeString(media["status"]),
+					Status:  safeString(media["status"]),
+					IsAdult: isAdult,
+					Genres:  genres,
 				},
 				Progress:    toInt(entryData["progress"]),
 				Repeat:      toInt(entryData["repeat"]),

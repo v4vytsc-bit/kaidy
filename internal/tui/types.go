@@ -78,6 +78,7 @@ type AnimeItem struct {
 	Related        []RelatedAnime
 	ListCategory   string
 	Year           int
+	IsAdult        bool
 	IsTracked      bool
 	Rewatching     bool
 	DetailsLoaded  bool
@@ -229,6 +230,7 @@ type SettingsState struct {
 	TrackingRemote             string
 	VimKeys                    bool
 	DiscordPresence            bool
+	HideMatureContent          bool
 	DownloadDir                string
 	DownloadToWorkingDirectory bool
 	StartMenuIcon              bool

@@ -38,7 +38,7 @@ func SearchWeebCentral(ctx context.Context, client *http.Client, query string, l
 	}
 	base := strings.TrimRight(WeebCentralBaseURL, "/")
 	u := fmt.Sprintf(
-		"%s/search/data?text=%s&sort=Best+Match&order=Descending&official=Any&anime=Any&adult=Any&display_mode=Full+Display&limit=%d&offset=0",
+		"%s/search/data?text=%s&sort=Best+Match&order=Descending&official=Any&anime=Any&adult=False&display_mode=Full+Display&limit=%d&offset=0",
 		base, url.QueryEscape(strings.TrimSpace(query)), limit,
 	)
 

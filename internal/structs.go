@@ -139,6 +139,8 @@ type Media struct {
 	MalID             int                    `json:"mal_id"`
 	Title             AnimeTitle             `json:"title"`
 	Status            string                 `json:"status"`
+	IsAdult           bool                   `json:"isAdult,omitempty"`
+	Genres            []string               `json:"genres,omitempty"`
 	NextAiringEpisode *NextAiringEpisodeInfo `json:"nextAiringEpisode,omitempty"`
 }
 

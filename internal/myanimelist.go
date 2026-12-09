@@ -54,6 +54,8 @@ type myAnimeListAnimeNode struct {
 	NumEpisodes            int                          `json:"num_episodes"`
 	AverageEpisodeDuration int                          `json:"average_episode_duration"`
 	Status                 string                       `json:"status"`
+	Rating                 string                       `json:"rating"`
+	NSFW                   string                       `json:"nsfw"`
 }
 
 type myAnimeListListStatus struct {
@@ -667,6 +669,13 @@ func aniListStatusToMyAnimeListStatus(status string) string {
 	}
 }
 
+func isMyAnimeListMatureNode(node myAnimeListAnimeNode) bool {
+	if strings.EqualFold(strings.TrimSpace(node.NSFW), "black") {
+		return true
+	}
+	return IsMatureContent(false, node.Rating, nil)
+}
+
 func myAnimeListMediaStatusToAniListStatus(status string) string {
 	switch strings.ToLower(status) {
 	case "currently_airing":
@@ -813,6 +822,7 @@ type aniListMediaLookupResult struct {
 }
 
 func buildMediaFromMyAnimeListNode(node myAnimeListAnimeNode, aniListID int) aniListMediaLookupResult {
+	isAdult := isMyAnimeListMatureNode(node)
 	media := Media{
 		ID:    aniListID,
 		MalID: node.ID,
@@ -823,6 +833,7 @@ func buildMediaFromMyAnimeListNode(node myAnimeListAnimeNode, aniListID int) ani
 		},
 		Episodes: node.NumEpisodes,
 		Status:   myAnimeListMediaStatusToAniListStatus(node.Status),
+		IsAdult:  isAdult,
 	}
 	if node.AverageEpisodeDuration > 0 {
 		media.Duration = node.AverageEpisodeDuration / 60
@@ -988,7 +999,7 @@ func FetchLatestMyAnimeList(config *KaidyConfig, user *User) (AnimeList, error) 
 	nextURL := "/users/@me/animelist"
 	queryValues := url.Values{
 		"limit":  {"1000"},
-		"fields": {"list_status,num_episodes,average_episode_duration,alternative_titles,main_picture,status"},
+		"fields": {"list_status,num_episodes,average_episode_duration,alternative_titles,main_picture,status,rating,nsfw"},
 		"sort":   {"list_updated_at"},
 	}
 
@@ -1062,6 +1073,9 @@ func FetchLatestMyAnimeList(config *KaidyConfig, user *User) (AnimeList, error) 
 			}
 			if media.Status == "" {
 				media.Status = myAnimeListMediaStatusToAniListStatus(item.Node.Status)
+			}
+			if isMyAnimeListMatureNode(item.Node) {
+				media.IsAdult = true
 			}
 
 			entry := Entry{

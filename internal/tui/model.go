@@ -1230,6 +1230,11 @@ var settingsRows = []settingRow{
 		value: func(s SettingsState) string { return boolBadge(s.VimKeys) },
 		apply: func(s *SettingsState) { s.VimKeys = !s.VimKeys },
 	},
+	{
+		label: "Hide Mature Content",
+		value: func(s SettingsState) string { return boolBadge(s.HideMatureContent) },
+		apply: func(s *SettingsState) { s.HideMatureContent = !s.HideMatureContent },
+	},
 }
 
 func boolBadge(b bool) string {
@@ -1290,6 +1295,7 @@ func (m Model) handleSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if normalizeSettingsMetadataSource(m.settings.MetadataSource) != prevMeta {
 				m.resetCachedMetadata()
 			}
+			m.syncLibrarySelection()
 			if err := m.backend.SaveSettings(m.settings); err != nil {
 				m.setStatus("Failed to save setting: "+err.Error(), true)
 			} else {
@@ -1483,9 +1489,40 @@ func (m *Model) fetchCoverCmd(imgURL string, box *InfoBox) tea.Cmd {
 	}
 }
 
-func (m *Model) filteredLibraryItems() []AnimeItem {
-	cat := libraryCategories[m.libCatIdx]
+func isMatureAnimeItem(it AnimeItem) bool {
+	if it.IsAdult {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(it.Rating)) {
+	case "18+", "rx", "r+", "hentai", "erotica", "pornographic", "adult", "mature", "nsfw", "explicit":
+		return true
+	}
+	for _, g := range it.Genres {
+		switch strings.ToLower(strings.TrimSpace(g)) {
+		case "hentai", "erotica", "adult", "smut", "pornographic", "nsfw", "mature":
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Model) visibleCategoryItems(cat string) []AnimeItem {
 	raw := m.library.CategoryList(cat)
+	if !m.settings.HideMatureContent {
+		return raw
+	}
+	visible := make([]AnimeItem, 0, len(raw))
+	for _, it := range raw {
+		if isMatureAnimeItem(it) {
+			continue
+		}
+		visible = append(visible, it)
+	}
+	return visible
+}
+
+func (m *Model) filteredLibraryItems() []AnimeItem {
+	raw := m.visibleCategoryItems(libraryCategories[m.libCatIdx])
 	q := strings.ToLower(strings.TrimSpace(m.libFilter.Value()))
 	if q == "" {
 		return raw
@@ -1731,7 +1768,7 @@ func (m Model) renderLibraryTab() string {
 	// Category pills row
 	pills := make([]string, 0, len(libraryCategories))
 	for i, cat := range libraryCategories {
-		cnt := len(m.library.CategoryList(cat))
+		cnt := len(m.visibleCategoryItems(cat))
 		lbl := fmt.Sprintf("%s (%d)", cat, cnt)
 		if i == m.libCatIdx {
 			pills = append(pills, m.styles.PillActive.Render(lbl))
