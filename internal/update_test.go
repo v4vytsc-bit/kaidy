@@ -1,12 +1,15 @@
 package internal
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -245,5 +248,325 @@ func TestUpdateActionOptionsOrder(t *testing.T) {
 		if strings.HasPrefix(o.Label, "1.") || strings.Contains(o.Label, "1. ") {
 			t.Fatalf("labels should not be numbered: %q", o.Label)
 		}
+	}
+}
+
+func mockBinaryPayloadForGOOS(goos, tag string) []byte {
+	switch goos {
+	case "linux":
+		return append([]byte{0x7f, 'E', 'L', 'F'}, []byte("-kaidy-"+tag)...)
+	case "darwin":
+		return append([]byte{0xcf, 0xfa, 0xed, 0xfe}, []byte("-kaidy-"+tag)...)
+	case "windows":
+		return append([]byte{'M', 'Z', 0x90, 0x00}, []byte("-kaidy-"+tag)...)
+	default:
+		return append([]byte("KAIDYBIN"), []byte(tag)...)
+	}
+}
+
+func overrideGitHubURLsForTest(t *testing.T, baseURL string) {
+	t.Helper()
+	prevAPI := githubAPIBaseURL
+	prevWeb := githubWebBaseURL
+	githubAPIBaseURL = baseURL
+	githubWebBaseURL = baseURL
+	t.Cleanup(func() {
+		githubAPIBaseURL = prevAPI
+		githubWebBaseURL = prevWeb
+	})
+}
+
+func TestValidateExecutableHeader(t *testing.T) {
+	dir := t.TempDir()
+
+	elfPath := filepath.Join(dir, "elf")
+	if err := os.WriteFile(elfPath, []byte{0x7f, 'E', 'L', 'F', 0x02}, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateExecutableHeader(elfPath, "linux"); err != nil {
+		t.Fatalf("valid ELF rejected: %v", err)
+	}
+
+	machoPath := filepath.Join(dir, "macho")
+	if err := os.WriteFile(machoPath, []byte{0xca, 0xfe, 0xba, 0xbe, 0x00}, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateExecutableHeader(machoPath, "darwin"); err != nil {
+		t.Fatalf("valid Mach-O fat binary rejected: %v", err)
+	}
+
+	pePath := filepath.Join(dir, "pe.exe")
+	if err := os.WriteFile(pePath, []byte{'M', 'Z', 0x90, 0x00, 0x03}, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateExecutableHeader(pePath, "windows"); err != nil {
+		t.Fatalf("valid PE binary rejected: %v", err)
+	}
+
+	htmlPath := filepath.Join(dir, "err.html")
+	if err := os.WriteFile(htmlPath, []byte("<html>404 Not Found</html>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, goos := range []string{"linux", "darwin", "windows", "freebsd"} {
+		if err := validateExecutableHeader(htmlPath, goos); err == nil {
+			t.Fatalf("HTML should be rejected on %s", goos)
+		}
+	}
+
+	tinyPath := filepath.Join(dir, "tiny")
+	if err := os.WriteFile(tinyPath, []byte("abc"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateExecutableHeader(tinyPath, "linux"); err == nil {
+		t.Fatal("tiny file should be rejected")
+	}
+}
+
+func TestUpdateKaidyAtPathUpgradesBinary(t *testing.T) {
+	assetName, err := kaidyReleaseBinaryName()
+	if err != nil {
+		t.Skipf("unsupported test platform: %v", err)
+	}
+
+	expectedPayload := mockBinaryPayloadForGOOS(runtime.GOOS, "1.2.0")
+	var serverURL string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/v4vytsc-bit/kaidy/releases/latest":
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"tag_name": "v1.2.0",
+				"name":     "Kaidy v1.2.0",
+				"assets": []map[string]string{
+					{
+						"name":                 assetName,
+						"browser_download_url": fmt.Sprintf("%s/download/%s", serverURL, assetName),
+					},
+				},
+			})
+		case "/download/" + assetName:
+			_, _ = w.Write(expectedPayload)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	serverURL = server.URL
+	t.Cleanup(server.Close)
+	overrideGitHubURLsForTest(t, server.URL)
+
+	tmpDir := t.TempDir()
+	targetBin := filepath.Join(tmpDir, "kaidy")
+	if err := os.WriteFile(targetBin, mockBinaryPayloadForGOOS(runtime.GOOS, "1.1.0"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	storage := t.TempDir()
+	prevCfg := GetGlobalConfig()
+	SetGlobalConfig(&KaidyConfig{StoragePath: storage})
+	t.Cleanup(func() { SetGlobalConfig(prevCfg) })
+	_ = saveUpdatePendingState(storage, updatePendingState{
+		Available:     true,
+		LatestVersion: "1.2.0",
+		RemindAfter:   time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
+	})
+
+	res, err := updateKaidyAtPath("v4vytsc-bit/kaidy", "1.1.0", targetBin)
+	if err != nil {
+		t.Fatalf("updateKaidyAtPath failed: %v", err)
+	}
+	if !res.Updated || res.AlreadyUpToDate || res.LocalAhead {
+		t.Fatalf("unexpected UpdateResult: %#v", res)
+	}
+	if res.LatestVersion != "1.2.0" || res.AssetName != assetName {
+		t.Fatalf("unexpected metadata in UpdateResult: %#v", res)
+	}
+
+	gotBytes, err := os.ReadFile(targetBin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(gotBytes, expectedPayload) {
+		t.Fatalf("updated binary mismatch: got %q, want %q", gotBytes, expectedPayload)
+	}
+	info, err := os.Stat(targetBin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0o111 == 0 {
+		t.Fatalf("expected executable permission bits on %s, got %v", targetBin, info.Mode())
+	}
+
+	pending := loadUpdatePendingState(storage)
+	if pending.Available || pending.RemindAfter != "" {
+		t.Fatalf("expected pending update state cleared, got %#v", pending)
+	}
+}
+
+func TestUpdateKaidyAtPathAlreadyUpToDate(t *testing.T) {
+	assetName, err := kaidyReleaseBinaryName()
+	if err != nil {
+		t.Skipf("unsupported test platform: %v", err)
+	}
+
+	downloadHits := 0
+	var serverURL string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/v4vytsc-bit/kaidy/releases/latest":
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"tag_name": "v1.1.2",
+				"assets": []map[string]string{
+					{"name": assetName, "browser_download_url": serverURL + "/download/" + assetName},
+				},
+			})
+		default:
+			downloadHits++
+			http.NotFound(w, r)
+		}
+	}))
+	serverURL = server.URL
+	t.Cleanup(server.Close)
+	overrideGitHubURLsForTest(t, server.URL)
+
+	origPayload := mockBinaryPayloadForGOOS(runtime.GOOS, "1.1.2")
+	targetBin := filepath.Join(t.TempDir(), "kaidy")
+	if err := os.WriteFile(targetBin, origPayload, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := updateKaidyAtPath("v4vytsc-bit/kaidy", "1.1.2", targetBin)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !res.AlreadyUpToDate || res.Updated || res.LocalAhead {
+		t.Fatalf("unexpected UpdateResult: %#v", res)
+	}
+	if downloadHits != 0 {
+		t.Fatalf("expected zero download requests, got %d", downloadHits)
+	}
+	got, _ := os.ReadFile(targetBin)
+	if !bytes.Equal(got, origPayload) {
+		t.Fatal("existing executable should remain untouched")
+	}
+}
+
+func TestUpdateKaidyAtPathSkipsDowngradeWhenLocalAhead(t *testing.T) {
+	assetName, err := kaidyReleaseBinaryName()
+	if err != nil {
+		t.Skipf("unsupported test platform: %v", err)
+	}
+
+	downloadHits := 0
+	var serverURL string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/v4vytsc-bit/kaidy/releases/latest":
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"tag_name": "v1.0.0",
+				"assets": []map[string]string{
+					{"name": assetName, "browser_download_url": serverURL + "/download/" + assetName},
+				},
+			})
+		default:
+			downloadHits++
+			http.NotFound(w, r)
+		}
+	}))
+	serverURL = server.URL
+	t.Cleanup(server.Close)
+	overrideGitHubURLsForTest(t, server.URL)
+
+	origPayload := mockBinaryPayloadForGOOS(runtime.GOOS, "1.1.2")
+	targetBin := filepath.Join(t.TempDir(), "kaidy")
+	if err := os.WriteFile(targetBin, origPayload, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := updateKaidyAtPath("v4vytsc-bit/kaidy", "1.1.2", targetBin)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !res.LocalAhead || res.Updated || res.AlreadyUpToDate {
+		t.Fatalf("unexpected UpdateResult: %#v", res)
+	}
+	if downloadHits != 0 {
+		t.Fatalf("expected zero download requests when local ahead, got %d", downloadHits)
+	}
+	got, _ := os.ReadFile(targetBin)
+	if !bytes.Equal(got, origPayload) {
+		t.Fatal("existing executable must not be downgraded")
+	}
+}
+
+func TestUpdateKaidyAtPathRejectsInvalidBinary(t *testing.T) {
+	assetName, err := kaidyReleaseBinaryName()
+	if err != nil {
+		t.Skipf("unsupported test platform: %v", err)
+	}
+
+	var serverURL string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/v4vytsc-bit/kaidy/releases/latest":
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"tag_name": "v9.9.9",
+				"assets": []map[string]string{
+					{"name": assetName, "browser_download_url": serverURL + "/download/" + assetName},
+				},
+			})
+		case "/download/" + assetName:
+			_, _ = w.Write([]byte("<html>404</html>"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	serverURL = server.URL
+	t.Cleanup(server.Close)
+	overrideGitHubURLsForTest(t, server.URL)
+
+	origPayload := mockBinaryPayloadForGOOS(runtime.GOOS, "1.1.0")
+	targetBin := filepath.Join(t.TempDir(), "kaidy")
+	if err := os.WriteFile(targetBin, origPayload, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := updateKaidyAtPath("v4vytsc-bit/kaidy", "1.1.0", targetBin)
+	if err == nil {
+		t.Fatalf("expected error for invalid HTML payload, got %#v", res)
+	}
+	got, _ := os.ReadFile(targetBin)
+	if !bytes.Equal(got, origPayload) {
+		t.Fatal("existing executable was overwritten despite invalid download")
+	}
+}
+
+func TestUpdateKaidyAtPathErrorsWhenAssetMissing(t *testing.T) {
+	if _, err := kaidyReleaseBinaryName(); err != nil {
+		t.Skipf("unsupported test platform: %v", err)
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"tag_name": "v9.9.9",
+			"assets": []map[string]string{
+				{"name": "unrelated-asset.tar.gz", "browser_download_url": "https://example.com/unrelated"},
+			},
+		})
+	}))
+	t.Cleanup(server.Close)
+	overrideGitHubURLsForTest(t, server.URL)
+
+	origPayload := mockBinaryPayloadForGOOS(runtime.GOOS, "1.1.0")
+	targetBin := filepath.Join(t.TempDir(), "kaidy")
+	if err := os.WriteFile(targetBin, origPayload, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := updateKaidyAtPath("v4vytsc-bit/kaidy", "1.1.0", targetBin)
+	if err == nil || !strings.Contains(err.Error(), "does not include asset") {
+		t.Fatalf("expected missing asset error, got: %v", err)
+	}
+	got, _ := os.ReadFile(targetBin)
+	if !bytes.Equal(got, origPayload) {
+		t.Fatal("existing executable should remain untouched when asset is missing")
 	}
 }

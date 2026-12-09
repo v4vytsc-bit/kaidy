@@ -32,7 +32,7 @@ jobs:
       - name: Install Packaging Tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y llvm rpm dosfstools mtools zip
+          sudo apt-get install -y llvm dosfstools mtools zip desktop-file-utils
 
       - name: Build Linux binaries
         run: |
@@ -119,53 +119,45 @@ jobs:
       - name: Package Linux .rpm (x86_64 & aarch64)
         run: |
           VERSION=$(tr -d '[:space:]' < VERSION.txt)
-          mkdir -p rpmbuild/SPECS rpmbuild/RPMS rpmbuild/BUILD rpmbuild/SRPMS
-          cat > rpmbuild/SPECS/kaidy.spec <<'EOF'
-          Name:           kaidy
-          Version:        %{pkg_version}
-          Release:        1
-          Summary:        Watch, download, and track anime from the terminal
-          License:        GPL-3.0
-          Requires:       mpv
-          BuildArch:      %{pkg_arch}
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.41.3
+          NFPM="$(go env GOPATH)/bin/nfpm"
 
-          %define __strip /bin/true
-          %define _build_id_links none
-          %define debug_package %{nil}
-
-          %description
-          Kaidy is a cross-platform CLI and multi-pane TUI anime streaming, downloading, and tracking client.
-
-          %install
-          mkdir -p %{buildroot}/usr/bin
-          mkdir -p %{buildroot}/usr/share/icons/hicolor/256x256/apps
-          install -m 755 %{src_bin} %{buildroot}/usr/bin/kaidy
-          install -m 644 %{src_icon} %{buildroot}/usr/share/icons/hicolor/256x256/apps/kaidy.png
-
-          %files
-          /usr/bin/kaidy
-          /usr/share/icons/hicolor/256x256/apps/kaidy.png
+          write_nfpm_cfg() {
+            local out_cfg="$1"
+            local rpm_arch="$2"
+            local src_bin="$3"
+            cat > "${out_cfg}" <<EOF
+          name: kaidy
+          arch: ${rpm_arch}
+          platform: linux
+          version: "${VERSION}"
+          release: "1"
+          section: video
+          priority: optional
+          maintainer: v4vytsc-bit
+          description: Watch, download, and track anime from the terminal
+          license: GPL-3.0
+          depends:
+            - mpv
+          contents:
+            - src: ${src_bin}
+              dst: /usr/bin/kaidy
+              file_info:
+                mode: 0755
+            - src: assets/kaidy.png
+              dst: /usr/share/icons/hicolor/256x256/apps/kaidy.png
+              file_info:
+                mode: 0644
           EOF
+          }
 
-          rpmbuild -bb rpmbuild/SPECS/kaidy.spec \
-            --target x86_64 \
-            --define "_topdir $PWD/rpmbuild" \
-            --define "pkg_version ${VERSION}" \
-            --define "pkg_arch x86_64" \
-            --define "src_bin $PWD/release/linux/kaidy-linux-x86_64" \
-            --define "src_icon $PWD/assets/kaidy.png"
-          cp rpmbuild/RPMS/x86_64/*.rpm release/linux/kaidy-linux-x86_64.rpm
+          write_nfpm_cfg nfpm-x86_64.yaml amd64 release/linux/kaidy-linux-x86_64
+          "$NFPM" package --packager rpm --config nfpm-x86_64.yaml --target release/linux/kaidy-linux-x86_64.rpm
 
-          rpmbuild -bb rpmbuild/SPECS/kaidy.spec \
-            --target aarch64 \
-            --define "_topdir $PWD/rpmbuild" \
-            --define "pkg_version ${VERSION}" \
-            --define "pkg_arch aarch64" \
-            --define "src_bin $PWD/release/linux/kaidy-linux-arm64" \
-            --define "src_icon $PWD/assets/kaidy.png"
-          cp rpmbuild/RPMS/aarch64/*.rpm release/linux/kaidy-linux-arm64.rpm
+          write_nfpm_cfg nfpm-arm64.yaml arm64 release/linux/kaidy-linux-arm64
+          "$NFPM" package --packager rpm --config nfpm-arm64.yaml --target release/linux/kaidy-linux-arm64.rpm
 
-          rm -rf rpmbuild
+          rm -f nfpm-x86_64.yaml nfpm-arm64.yaml
 
       - name: Package Linux .AppImage (x86_64)
         run: |
@@ -190,12 +182,12 @@ jobs:
           EOF
           curl -fsSL https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage -o appimagetool
           chmod +x appimagetool
-          ARCH=x86_64 ./appimagetool --appimage-extract-and-run AppDir release/linux/kaidy-linux-x86_64.AppImage
+          ARCH=x86_64 ./appimagetool --no-appstream --appimage-extract-and-run AppDir release/linux/kaidy-linux-x86_64.AppImage
           rm -rf AppDir appimagetool
 
       - name: Package Portable .img (x86_64)
         run: |
-          truncate -s 24M release/linux/kaidy-linux-x86_64.img
+          truncate -s 32M release/linux/kaidy-linux-x86_64.img
           mkfs.vfat -n KAIDY release/linux/kaidy-linux-x86_64.img
           mcopy -i release/linux/kaidy-linux-x86_64.img release/linux/kaidy-linux-x86_64 ::kaidy
           mcopy -i release/linux/kaidy-linux-x86_64.img install.sh README.md LICENSE assets/kaidy.png ::/

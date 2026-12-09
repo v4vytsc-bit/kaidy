@@ -27,6 +27,23 @@ const (
 	maxReleaseNotesRunes       = 1200
 )
 
+var (
+	githubAPIBaseURL = "https://api.github.com"
+	githubWebBaseURL = "https://github.com"
+)
+
+// UpdateResult describes the outcome of a Kaidy self-update attempt.
+type UpdateResult struct {
+	Updated         bool
+	AlreadyUpToDate bool
+	LocalAhead      bool
+	CurrentVersion  string
+	LatestVersion   string
+	LatestTag       string
+	AssetName       string
+	ExecutablePath  string
+}
+
 // updatePendingState is persisted under StoragePath so startup never blocks on
 // network — a previous idle check stores availability for the next launch.
 type updatePendingState struct {
@@ -141,7 +158,8 @@ func fetchLatestGitHubRelease(repo string) (githubReleaseAPI, error) {
 	if strings.TrimSpace(repo) == "" {
 		repo = defaultUpdateRepo
 	}
-	url := fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", repo)
+	baseURL := strings.TrimRight(githubAPIBaseURL, "/")
+	url := fmt.Sprintf("%s/repos/%s/releases/latest", baseURL, repo)
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		return githubReleaseAPI{}, err
@@ -170,6 +188,188 @@ func fetchLatestGitHubRelease(repo string) (githubReleaseAPI, error) {
 		return githubReleaseAPI{}, fmt.Errorf("latest release has no tag")
 	}
 	return release, nil
+}
+
+func validateExecutableHeader(path, goos string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("open downloaded binary: %w", err)
+	}
+	defer f.Close()
+
+	var header [4]byte
+	n, err := io.ReadFull(f, header[:])
+	if err != nil {
+		return fmt.Errorf("downloaded file is empty or too short (%d bytes)", n)
+	}
+
+	// Guard against HTML/error responses saved as HTTP 200.
+	trimmed := strings.ToLower(strings.TrimSpace(string(header[:])))
+	if strings.HasPrefix(trimmed, "<") {
+		return fmt.Errorf("downloaded file looks like HTML/text rather than a binary executable")
+	}
+
+	switch goos {
+	case "linux":
+		if header[0] != 0x7f || header[1] != 'E' || header[2] != 'L' || header[3] != 'F' {
+			return fmt.Errorf("downloaded file is not a valid Linux ELF executable")
+		}
+	case "darwin":
+		macho := (header == [4]byte{0xfe, 0xed, 0xfa, 0xce} ||
+			header == [4]byte{0xce, 0xfa, 0xed, 0xfe} ||
+			header == [4]byte{0xfe, 0xed, 0xfa, 0xcf} ||
+			header == [4]byte{0xcf, 0xfa, 0xed, 0xfe} ||
+			header == [4]byte{0xca, 0xfe, 0xba, 0xbe} ||
+			header == [4]byte{0xbe, 0xba, 0xfe, 0xca})
+		if !macho {
+			return fmt.Errorf("downloaded file is not a valid macOS Mach-O executable")
+		}
+	case "windows":
+		if header[0] != 'M' || header[1] != 'Z' {
+			return fmt.Errorf("downloaded file is not a valid Windows PE executable")
+		}
+	}
+	return nil
+}
+
+func resolveReleaseAssetURL(repo string, release githubReleaseAPI, binaryName string) (string, error) {
+	for _, a := range release.Assets {
+		if a.Name == binaryName && strings.TrimSpace(a.BrowserDownloadURL) != "" {
+			return a.BrowserDownloadURL, nil
+		}
+	}
+	if len(release.Assets) > 0 {
+		return "", fmt.Errorf("release %s does not include asset %q", release.TagName, binaryName)
+	}
+	baseWeb := strings.TrimRight(githubWebBaseURL, "/")
+	return fmt.Sprintf("%s/%s/releases/download/%s/%s", baseWeb, repo, release.TagName, binaryName), nil
+}
+
+// UpdateKaidyWithResult checks the latest published GitHub release for repo, compares
+// it against currentVersion to prevent accidental downgrades, validates the binary
+// executable header, and installs the new executable over os.Executable().
+func UpdateKaidyWithResult(repo, fileName, currentVersion string) (UpdateResult, error) {
+	_ = fileName // retained for call-site compatibility
+	executablePath, err := os.Executable()
+	if err != nil {
+		return UpdateResult{}, fmt.Errorf("unable to find current executable: %v", err)
+	}
+	return updateKaidyAtPath(repo, currentVersion, executablePath)
+}
+
+func updateKaidyAtPath(repo, currentVersion, executablePath string) (UpdateResult, error) {
+	if resolved, resolveErr := filepath.EvalSymlinks(executablePath); resolveErr == nil && resolved != "" {
+		executablePath = resolved
+	}
+
+	binaryName, err := kaidyReleaseBinaryName()
+	if err != nil {
+		return UpdateResult{}, err
+	}
+
+	if strings.TrimSpace(repo) == "" {
+		repo = defaultUpdateRepo
+	}
+
+	release, err := fetchLatestGitHubRelease(repo)
+	if err != nil {
+		return UpdateResult{}, fmt.Errorf("failed to check latest release: %w", err)
+	}
+
+	latestVer := normalizeReleaseVersion(release.TagName)
+	curVer := normalizeReleaseVersion(currentVersion)
+	res := UpdateResult{
+		CurrentVersion: curVer,
+		LatestVersion:  latestVer,
+		LatestTag:      release.TagName,
+		AssetName:      binaryName,
+		ExecutablePath: executablePath,
+	}
+
+	if curVer != "" && !strings.EqualFold(curVer, "dev") {
+		cmp := compareVersions(curVer, latestVer)
+		if cmp == 0 {
+			res.AlreadyUpToDate = true
+			return res, nil
+		}
+		if cmp > 0 {
+			res.LocalAhead = true
+			return res, nil
+		}
+	}
+
+	downloadURL, err := resolveReleaseAssetURL(repo, release, binaryName)
+	if err != nil {
+		return res, err
+	}
+
+	tmpPath, out, err := createUpdateTempFile(executablePath, binaryName)
+	if err != nil {
+		return res, fmt.Errorf("failed to create temporary file: %v", err)
+	}
+
+	client := &http.Client{Timeout: 5 * time.Minute}
+	if sharedHTTPClient != nil {
+		client.Transport = sharedHTTPClient.Transport
+	}
+	req, err := http.NewRequest(http.MethodGet, downloadURL, nil)
+	if err != nil {
+		out.Close()
+		_ = os.Remove(tmpPath)
+		return res, fmt.Errorf("failed to build download request: %v", err)
+	}
+	req.Header.Set("User-Agent", "kaidy-updater")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		out.Close()
+		_ = os.Remove(tmpPath)
+		return res, fmt.Errorf("failed to download file: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		out.Close()
+		_ = os.Remove(tmpPath)
+		return res, fmt.Errorf("failed to download file: received status code %d", resp.StatusCode)
+	}
+
+	if _, err := io.Copy(out, resp.Body); err != nil {
+		out.Close()
+		_ = os.Remove(tmpPath)
+		return res, fmt.Errorf("failed to write to temporary file: %v", err)
+	}
+	if err := out.Chmod(0755); err != nil {
+		out.Close()
+		_ = os.Remove(tmpPath)
+		return res, fmt.Errorf("failed to set file permissions: %v", err)
+	}
+	if err := out.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return res, fmt.Errorf("failed to close temporary file: %v", err)
+	}
+
+	if err := validateExecutableHeader(tmpPath, runtime.GOOS); err != nil {
+		_ = os.Remove(tmpPath)
+		return res, err
+	}
+
+	if err := replaceExecutable(tmpPath, executablePath); err != nil {
+		_ = os.Remove(tmpPath)
+		return res, err
+	}
+
+	if cfg := GetGlobalConfig(); cfg != nil && strings.TrimSpace(cfg.StoragePath) != "" {
+		state := loadUpdatePendingState(cfg.StoragePath)
+		if state.Available || state.RemindAfter != "" {
+			state.Available = false
+			state.RemindAfter = ""
+			_ = saveUpdatePendingState(cfg.StoragePath, state)
+		}
+	}
+
+	res.Updated = true
+	return res, nil
 }
 
 func isUpdateNewer(latest, current string) bool {

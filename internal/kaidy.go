@@ -433,77 +433,8 @@ updateOptionLoop:
 }
 
 func UpdateKaidy(repo, fileName string) error {
-	// Get the path of the currently running executable
-	executablePath, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("unable to find current executable: %v", err)
-	}
-	// Resolve symlinks so we replace the real binary (e.g. /usr/local/bin/kaidy).
-	if resolved, resolveErr := filepath.EvalSymlinks(executablePath); resolveErr == nil && resolved != "" {
-		executablePath = resolved
-	}
-
-	binaryName, err := kaidyReleaseBinaryName()
-	if err != nil {
-		return err
-	}
-	_ = fileName // retained for call-site compatibility
-
-	if strings.TrimSpace(repo) == "" {
-		repo = defaultUpdateRepo
-	}
-	// GitHub release URL for kaidy
-	url := fmt.Sprintf("https://github.com/%s/releases/latest/download/%s", repo, binaryName)
-
-	// Prefer a temp file next to the executable (same filesystem → atomic rename).
-	// Fall back to OS temp dir when the install dir is not writable (e.g. /usr/bin).
-	tmpPath, out, err := createUpdateTempFile(executablePath, binaryName)
-	if err != nil {
-		return fmt.Errorf("failed to create temporary file: %v", err)
-	}
-
-	// Download the kaidy executable with a generous timeout (independent of sharedHTTPClient's 15s limit).
-	client := &http.Client{Timeout: 5 * time.Minute}
-	if sharedHTTPClient != nil {
-		client.Transport = sharedHTTPClient.Transport
-	}
-	resp, err := client.Get(url)
-	if err != nil {
-		out.Close()
-		_ = os.Remove(tmpPath)
-		return fmt.Errorf("failed to download file: %v", err)
-	}
-	defer resp.Body.Close()
-
-	// Check if the download was successful
-	if resp.StatusCode != http.StatusOK {
-		out.Close()
-		_ = os.Remove(tmpPath)
-		return fmt.Errorf("failed to download file: received status code %d", resp.StatusCode)
-	}
-
-	// Copy the downloaded content to the temporary file
-	if _, err := io.Copy(out, resp.Body); err != nil {
-		out.Close()
-		_ = os.Remove(tmpPath)
-		return fmt.Errorf("failed to write to temporary file: %v", err)
-	}
-	if err := out.Chmod(0755); err != nil {
-		out.Close()
-		_ = os.Remove(tmpPath)
-		return fmt.Errorf("failed to set file permissions: %v", err)
-	}
-	if err := out.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return fmt.Errorf("failed to close temporary file: %v", err)
-	}
-
-	// Replace the old executable (prompts for sudo if the install path is not writable).
-	if err := replaceExecutable(tmpPath, executablePath); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	return nil
+	_, err := UpdateKaidyWithResult(repo, fileName, KaidyVersion())
+	return err
 }
 
 func AddNewAnime(userKaidyConfig *KaidyConfig, anime *Anime, user *User, databaseAnimes *[]Anime) SelectionOption {

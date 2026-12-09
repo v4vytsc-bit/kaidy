@@ -21,7 +21,7 @@ var version string // Will be set by ldflags during build
 
 func resolvedVersion() string {
 	if version == "" {
-		return "1.1.1"
+		return "1.1.2"
 	}
 
 	return version
@@ -29,6 +29,7 @@ func resolvedVersion() string {
 
 func main() {
 	helpRequested := false
+	updateRequested := false
 	for _, arg := range os.Args[1:] {
 		switch arg {
 		case "-v", "--version", "-version":
@@ -36,6 +37,8 @@ func main() {
 			os.Exit(0)
 		case "-h", "--help", "-help":
 			helpRequested = true
+		case "-u", "--u", "-u=true", "--u=true":
+			updateRequested = true
 		}
 	}
 
@@ -58,26 +61,31 @@ func main() {
 	configFilePath := filepath.Join(configDir, "kaidy", "kaidy.conf")
 
 	var userKaidyConfig internal.KaidyConfig
+	internal.SetKaidyVersion(resolvedVersion())
 	if helpRequested {
 		userKaidyConfig = internal.PopulateConfig(map[string]string{})
 	} else {
 		// load kaidy userKaidyConfig
 		userKaidyConfig, err = internal.LoadConfig(configFilePath)
 		if err != nil {
-			fmt.Println("Error loading config:", err)
-			return
-		}
-		internal.SetKaidyVersion(resolvedVersion())
-		if updated, migrateErr := internal.MigrateOnVersionUpgrade(configFilePath, &userKaidyConfig, resolvedVersion()); migrateErr != nil {
-			fmt.Println("Error applying storage migration:", migrateErr)
-			return
-		} else if updated {
-			fmt.Println("Updated config for this kaidy version (new options and/or migrations).")
+			if updateRequested {
+				userKaidyConfig = internal.PopulateConfig(map[string]string{})
+			} else {
+				fmt.Println("Error loading config:", err)
+				return
+			}
+		} else {
+			if updated, migrateErr := internal.MigrateOnVersionUpgrade(configFilePath, &userKaidyConfig, resolvedVersion()); migrateErr != nil {
+				fmt.Println("Error applying storage migration:", migrateErr)
+				return
+			} else if updated {
+				fmt.Println("Updated config for this kaidy version (new options and/or migrations).")
+			}
 		}
 	}
 	internal.SetGlobalConfig(&userKaidyConfig)
 
-	if !helpRequested {
+	if !helpRequested && !updateRequested {
 		logFile := filepath.Join(os.ExpandEnv(userKaidyConfig.StoragePath), "debug.log")
 		internal.SetGlobalLogFile(logFile)
 		internal.ClearLogFile(logFile)
@@ -198,12 +206,23 @@ func main() {
 	if *updateScript {
 		repo := "v4vytsc-bit/kaidy"
 		fileName := "kaidy"
+		fmt.Printf("Checking for Kaidy updates (current: v%s)...\n", resolvedVersion())
 
-		if err := internal.UpdateKaidy(repo, fileName); err != nil {
+		res, err := internal.UpdateKaidyWithResult(repo, fileName, resolvedVersion())
+		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error updating executable: %v\n", err)
 			os.Exit(1)
 		}
-		fmt.Println("Program Updated!")
+		switch {
+		case res.AlreadyUpToDate:
+			fmt.Printf("Kaidy is already up to date (v%s).\n", res.LatestVersion)
+		case res.LocalAhead:
+			fmt.Printf("Installed Kaidy v%s is newer than the latest published release (v%s); skipping downgrade.\n", res.CurrentVersion, res.LatestVersion)
+		case res.Updated:
+			fmt.Printf("Updated Kaidy: v%s -> v%s (%s)\n", res.CurrentVersion, res.LatestVersion, res.AssetName)
+		default:
+			fmt.Println("Program Updated!")
+		}
 		os.Exit(0)
 	}
 
