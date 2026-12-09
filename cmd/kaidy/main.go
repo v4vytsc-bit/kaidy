@@ -22,7 +22,7 @@ var version string // Will be set by ldflags during build
 
 func resolvedVersion() string {
 	if version == "" {
-		return "1.1.7"
+		return "1.1.8"
 	}
 
 	return version
@@ -99,7 +99,7 @@ func main() {
 	}
 
 	// Flags configured here cause userconfig needs to be changed.
-	flag.StringVar(&userKaidyConfig.Player, "player", userKaidyConfig.Player, "Player binary for playback (mpv-compatible; falls back to mpv if unavailable)")
+	flag.StringVar(&userKaidyConfig.Player, "player", userKaidyConfig.Player, "Video player binary for playback (mpv, vlc, iina)")
 	flag.StringVar(&userKaidyConfig.StoragePath, "storage-path", userKaidyConfig.StoragePath, "Path to the storage directory")
 	flag.StringVar(&userKaidyConfig.SubsLanguage, "subs-lang", userKaidyConfig.SubsLanguage, "Subtitles language")
 	flag.IntVar(&userKaidyConfig.PercentageToMarkComplete, "percentage-to-mark-complete", userKaidyConfig.PercentageToMarkComplete, "Percentage to mark episode as complete")
@@ -123,15 +123,15 @@ func main() {
 	flag.StringVar(&userKaidyConfig.Theme, "theme", userKaidyConfig.Theme, "Dashboard color theme preset (kaizen, catppuccin, tokyo-night, nord, dracula)")
 	flag.StringVar(&userKaidyConfig.ImageProtocol, "image-protocol", userKaidyConfig.ImageProtocol, "Inline cover image protocol (auto, kitty, sixel, ueberzug, halfblock, ascii, off)")
 	flag.StringVar(&userKaidyConfig.MetadataSource, "metadata-source", userKaidyConfig.MetadataSource, "Metadata & synopsis source (auto, anilist, myanimelist)")
-	flag.StringVar(&userKaidyConfig.MangaProvider, "manga-provider", userKaidyConfig.MangaProvider, "Manga source stack (stacked, mangadex, weebcentral, mangadot, comix)")
+	flag.StringVar(&userKaidyConfig.MangaProvider, "manga-provider", userKaidyConfig.MangaProvider, "Manga source mode (stacked or specific source)")
 	flag.StringVar(&userKaidyConfig.DownloadDir, "download-dir", userKaidyConfig.DownloadDir, "Directory for downloaded anime episodes")
 	flag.StringVar(&userKaidyConfig.StreamQuality, "quality", userKaidyConfig.StreamQuality, "Preferred stream/download quality (best, 1080p, 720p, 480p, 360p, worst)")
 	continueLast := flag.Bool("c", false, "Continue last episode")
 	addNewAnime := flag.Bool("new", false, "Add new anime")
 	episodeNumFlag := flag.Int("n", 0, "Episode number to play directly when passing a search query (e.g. kaidy -n 5 \"solo leveling\")")
 	vlcFlag := flag.Bool("vlc", false, "Use VLC as the video player")
-	mangaFlag := flag.Bool("manga", false, "Open directly in the built-in Manga Reader (MangaDex + AniList)")
-	mangaLoginFlag := flag.Bool("manga-login", false, "Configure optional site login session (mangadot, comix, weebcentral, mangadex)")
+	mangaFlag := flag.Bool("manga", false, "Open directly in the built-in Manga Reader")
+	mangaLoginFlag := flag.Bool("manga-login", false, "Configure optional login session for a manga source")
 	nhFlag := flag.Bool("nh", false, "Private / no-history mode: skip AniList/MAL updates, local history, and Discord RPC")
 	noHistoryFlag := flag.Bool("no-history", false, "Alias for -nh (private / no-history mode)")
 	privateFlag := flag.Bool("private", false, "Alias for -nh (private / no-history mode)")
@@ -145,8 +145,8 @@ func main() {
 	editConfig := flag.Bool("e", false, "Edit config")
 	subFlag := flag.Bool("sub", false, "Watch sub version")
 	dubFlag := flag.Bool("dub", false, "Watch dub version")
-	softSubFlag := flag.Bool("softsub", false, "Prefer soft subtitles when available (anineko)")
-	hardSubFlag := flag.Bool("hardsub", false, "Prefer hard subtitles when available (anineko)")
+	softSubFlag := flag.Bool("softsub", false, "Prefer soft subtitles when available")
+	hardSubFlag := flag.Bool("hardsub", false, "Prefer hard subtitles when available")
 	versionFlag := flag.Bool("v", false, "Print version information")
 	installIconFlag := flag.Bool("install-icon", false, "Create a Start Menu / App Launcher icon for Kaidy and exit")
 	removeIconFlag := flag.Bool("remove-icon", false, "Remove Kaidy's Start Menu / App Launcher icon and exit")
@@ -154,7 +154,7 @@ func main() {
 	// Custom help/usage function
 	flag.Usage = func() {
 		internal.RestoreScreen()
-		fmt.Fprintf(os.Stderr, "Kaidy is a CLI tool to manage anime playback with advanced features like skipping intro, outro, filler, recap, tracking progress, and integrating with Discord.\n")
+		fmt.Fprintf(os.Stderr, "Kaidy is a terminal anime & manga client with AniList/MAL tracking, downloads, skip features, Discord RPC, and private mode (-nh).\n")
 		fmt.Fprintf(os.Stderr, "Usage of %s:\n", os.Args[0])
 		flag.PrintDefaults() // This prints the default flag information
 	}
@@ -164,6 +164,7 @@ func main() {
 
 	userKaidyConfig.StreamQuality = internal.NormalizeStreamQuality(userKaidyConfig.StreamQuality)
 	userKaidyConfig.MetadataSource = internal.NormalizeMetadataSource(userKaidyConfig.MetadataSource)
+	userKaidyConfig.AnimeNameLanguage = internal.NormalizeAnimeNameLanguage(userKaidyConfig.AnimeNameLanguage)
 	userKaidyConfig.MangaProvider = internal.NormalizeMangaProvider(userKaidyConfig.MangaProvider)
 	if *vlcFlag {
 		userKaidyConfig.Player = "vlc"

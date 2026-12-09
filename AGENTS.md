@@ -18,7 +18,7 @@ New provider = new package `internal/providers/<name>/` with these files:
 - `provider_test.go` — offline fixture tests (httptest, never live)
 - `live_test.go` — `KAIDY_LIVE_<NAME>=1` gated end-to-end test
 
-Implement the interface in [types.go](/home/wraient/Projects/kaidy/internal/providers/types.go):
+Implement the interface in [types.go](internal/providers/types.go):
 `Name()`, `SearchAnime(query, mode)`, `EpisodesList(showID, mode)`,
 `GetEpisodeURL(...)`. Always also implement `HintResolver`
 (`GetEpisodeURLForModeWithHints`) so mpv gets `Referrer`/`Subtitle` hints.
@@ -28,7 +28,7 @@ Hard rules:
 - Providers must NOT import `internal` (import cycle). Use `kaidyhost`
   (HTTP client, status helpers), `providers` (types), `substyle`, `hlsverify`.
 - Shared HTTP client timeout is 15s; stacked search gives each provider
-  15s (`providerSearchTimeout` in [provider.go](/home/wraient/Projects/kaidy/internal/provider.go)).
+  15s (`providerSearchTimeout` in [provider.go](internal/provider.go)).
   Never add sleeps/retries that can exceed it.
 - Cap every body read (`io.LimitReader`, 1–4 MiB). Never read unbounded bodies.
 - `mode` is `sub` or `dub` (use `providers.NormalizeTranslationType`).
@@ -36,7 +36,7 @@ Hard rules:
 
 ## 2. Matching: expose every metadata field you get
 
-The matcher ([provider.go](/home/wraient/Projects/kaidy/internal/provider.go) `providerFactsFromExtra`,
+The matcher ([provider.go](internal/provider.go) `providerFactsFromExtra`,
 ~line 1182) consumes ONLY what `SearchAnime` returns in each
 `SelectionOption`. If you do not expose a field, matching cannot use it.
 Populate all of these from the search response itself — no extra detail
@@ -55,8 +55,8 @@ Plus on the option itself:
 
 - **`Thumbnail`: always populate it.** It renders picker artwork AND feeds
   thumbnail matching (AniList `bx<ID>` exact-token match, MAL poster match in
-  [provider.go](/home/wraient/Projects/kaidy/internal/provider.go) and
-  [provider_mapping.go](/home/wraient/Projects/kaidy/internal/provider_mapping.go)).
+  [provider.go](internal/provider.go) and
+  [provider_mapping.go](internal/provider_mapping.go)).
   Empty thumbnails (our animex audit finding) silently degrade both UX and
   accuracy. If the API field is a JSON scalar (animex `coverImage` →
   `{extraLarge, large, medium}`), parse the object; prefer the largest variant.
@@ -66,7 +66,7 @@ Plus on the option itself:
   The picker and the benchmark both rely on this shape.
 - **`Key`: the stable provider show id** (slug path segment, never a full URL).
 - **`ExtraData`: your `SearchItem`.** Then add your case to
-  `providerFactsFromExtra` in [provider.go](/home/wraient/Projects/kaidy/internal/provider.go)
+  `providerFactsFromExtra` in [provider.go](internal/provider.go)
   mapping it to `{malID, episodes, typ, altTitles}` — a provider missing from
   that switch is invisible to identity matching.
 
@@ -143,19 +143,19 @@ elements default to absent, never to the previous episode's value.
 
 ## 6. Wiring checklist (every new or updated provider)
 
-1. Blank import in [loadproviders/load.go](/home/wraient/Projects/kaidy/internal/loadproviders/load.go)
+1. Blank import in [loadproviders/load.go](internal/loadproviders/load.go)
    (alphabetical).
 2. Stack order: default stack lives in the provider-stack test
-   ([stackcheck_test.go](/home/wraient/Projects/kaidy/internal/stackcheck_test.go)
+   ([stackcheck_test.go](internal/stackcheck_test.go)
    `TestDefaultStackIs...`) — fastest + most complete first; tail providers
    known-flaky stay last. Update the test name/expectation.
 3. `internal/provider_disabled.go` if the provider needs a kill-switch entry.
 4. Contract test: fixture in
-   [contract_offline_test.go](/home/wraient/Projects/kaidy/internal/providers/contract_offline_test.go)
+   [contract_offline_test.go](internal/providers/contract_offline_test.go)
    + sub AND dub entries in `contractCases` (add a `provider` field use —
    see existing `-dub` cases).
 5. Edge suite: register in `edgeProviders()` in
-   [provider_edge_live_test.go](/home/wraient/Projects/kaidy/internal/providers/provider_edge_live_test.go).
+   [provider_edge_live_test.go](internal/providers/provider_edge_live_test.go).
 6. Docs: `docs/providers.md` + root `README.md` provider lists.
 
 ## 7. Verification gates (all green before release)

@@ -138,11 +138,11 @@ func (m Model) handleMangaTypingKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "enter":
 		q := strings.TrimSpace(m.mangaSearch.Value())
 		if q == "" {
-			m.setStatus("Type a manga title to search MangaDex", false)
+			m.setStatus("Type a manga title to search", false)
 			return m, nil
 		}
 		m.loading = true
-		m.loadMsg = fmt.Sprintf("Searching MangaDex for %q...", q)
+		m.loadMsg = fmt.Sprintf("Searching manga for %q...", q)
 		m.mangaShowingList = false
 		return m, tea.Batch(m.spinner.Tick, m.searchMangaCmd(q))
 	}
@@ -412,7 +412,7 @@ func (m Model) renderMangaTab() string {
 
 	listLines := []string{listHeader}
 	if len(m.mangaList) == 0 {
-		listLines = append(listLines, m.styles.Muted.Render("  Press / to search MangaDex, or t to load your AniList Manga List"))
+		listLines = append(listLines, m.styles.Muted.Render("  Press / to search manga, or t to load your AniList Manga List"))
 	} else {
 		for i := lStart; i < lEnd; i++ {
 			it := m.mangaList[i]

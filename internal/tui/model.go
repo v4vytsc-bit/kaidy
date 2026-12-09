@@ -176,7 +176,7 @@ func NewModel(b Backend) Model {
 	libFilter.Width = 30
 
 	mangaIn := textinput.New()
-	mangaIn.Placeholder = "Search MangaDex title... (Enter to search, t toggles AniList list)"
+	mangaIn.Placeholder = "Search manga title... (Enter to search, t toggles AniList list)"
 	mangaIn.CharLimit = 180
 	mangaIn.Width = 50
 
@@ -445,7 +445,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.mangaShowingList = false
 				m.mangaFocus = mangaFocusSearch
 				m.mangaSearch.Focus()
-				m.setStatus("Search MangaDex titles (or login to AniList for tracked manga)", false)
+				m.setStatus("Search manga titles (or login to AniList for tracked manga)", false)
 				return m, textinput.Blink
 			}
 			m.setStatus("Manga search failed: "+msg.err.Error(), true)
@@ -1766,7 +1766,7 @@ func (m Model) renderStatusBar() string {
 	case TabBrowse:
 		left = "/: search  •  1-5: panes  •  m: actions/edit  •  t: AniList/Providers  •  Enter: watch  •  d: download"
 	case TabManga:
-		left = "/: search MangaDex  •  t: AniList/MangaDex  •  Enter: load chapters / read  •  +: +1 ch  •  ?: help"
+		left = "/: search manga  •  t: AniList/Search  •  p: source  •  Enter: chapters/read  •  +: +1 ch  •  ?: help"
 	case TabDownloads:
 		left = "j/k: select  •  p: pause/resume  •  x: cancel  •  c: clear finished  •  ?: help"
 	case TabSettings:

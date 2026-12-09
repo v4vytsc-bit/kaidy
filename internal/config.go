@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/pkg/browser"
@@ -105,8 +106,8 @@ func MpvPlaybackStartTimeoutDuration(config *KaidyConfig) time.Duration {
 }
 
 func GetStoragePath() string {
-	if globalConfig != nil && globalConfig.StoragePath != "" {
-		return os.ExpandEnv(globalConfig.StoragePath)
+	if cfg := GetGlobalConfig(); cfg != nil && cfg.StoragePath != "" {
+		return os.ExpandEnv(cfg.StoragePath)
 	}
 	return filepath.Join(os.ExpandEnv("$HOME"), ".local", "share", "kaidy")
 }
@@ -180,20 +181,20 @@ func VimKeysEnabled(config *KaidyConfig) bool {
 	if config != nil {
 		return config.VimKeys
 	}
-	if globalConfig != nil {
-		return globalConfig.VimKeys
+	if cfg := GetGlobalConfig(); cfg != nil {
+		return cfg.VimKeys
 	}
 	return false
 }
 
-var globalConfig *KaidyConfig
+var globalConfig atomic.Pointer[KaidyConfig]
 
 func SetGlobalConfig(config *KaidyConfig) {
-	globalConfig = config
+	globalConfig.Store(config)
 }
 
 func GetGlobalConfig() *KaidyConfig {
-	return globalConfig
+	return globalConfig.Load()
 }
 
 // NormalizeAnimeNameLanguage returns "romaji" if selected, otherwise "english".
