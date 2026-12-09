@@ -148,7 +148,7 @@ func RenderImage(img image.Image, imgURL string, proto Protocol, cols, rows int)
 			ImageID:  DefaultKittyImageID,
 		}, nil
 	case ProtocolSixel:
-		out := EncodeSixel(img, cols*8, rows*16)
+		out := EncodeSixel(img, cols*10, rows*20)
 		return RenderedCover{
 			URL:      imgURL,
 			Protocol: ProtocolSixel,

@@ -19,6 +19,8 @@ type Backend interface {
 	FetchDetails(ctx context.Context, item AnimeItem) (AnimeItem, error)
 
 	UpdateProgress(ctx context.Context, item AnimeItem, newProgress int) error
+	SaveTrackerEntry(ctx context.Context, upd TrackerEntryUpdate) error
+	OpenInBrowser(item AnimeItem) error
 	ContinueLast() (*AnimeItem, int, bool)
 
 	LoadSettings() SettingsState

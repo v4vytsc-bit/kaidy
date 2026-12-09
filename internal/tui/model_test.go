@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -11,11 +12,13 @@ import (
 )
 
 type mockBackend struct {
-	lib      LibrarySnapshot
-	settings SettingsState
-	saved    []SettingsState
-	dlMgr    *downloader.Manager
-	themeDir string
+	lib       LibrarySnapshot
+	settings  SettingsState
+	saved     []SettingsState
+	savedEnts []TrackerEntryUpdate
+	openedURL []AnimeItem
+	dlMgr     *downloader.Manager
+	themeDir  string
 }
 
 func (b *mockBackend) LoadLibrary() LibrarySnapshot             { return b.lib }
@@ -30,9 +33,23 @@ func (b *mockBackend) ContinueLast() (*AnimeItem, int, bool)    { return nil, 0,
 func (b *mockBackend) UpdateProgress(context.Context, AnimeItem, int) error {
 	return nil
 }
+func (b *mockBackend) SaveTrackerEntry(_ context.Context, upd TrackerEntryUpdate) error {
+	b.savedEnts = append(b.savedEnts, upd)
+	return nil
+}
+func (b *mockBackend) OpenInBrowser(item AnimeItem) error {
+	b.openedURL = append(b.openedURL, item)
+	return nil
+}
 func (b *mockBackend) FetchDetails(_ context.Context, item AnimeItem) (AnimeItem, error) {
 	item.Description = "An epic adventure."
 	item.Genres = []string{"Adventure", "Fantasy"}
+	item.CommunityScore = 8.9
+	item.MetaSource = "AniList"
+	item.Studios = []string{"Madhouse"}
+	item.Season = "FALL"
+	item.Year = 2023
+	item.DetailsLoaded = true
 	return item, nil
 }
 func (b *mockBackend) SearchTracked(_ context.Context, query string) ([]AnimeItem, error) {
@@ -208,11 +225,21 @@ func TestLibraryWatchAndSettingsLiveThemeSave(t *testing.T) {
 	b := newTestMockBackend(t)
 	m := NewModel(b)
 
-	// Library tab: Enter on Frieren (progress 10/28) should play Episode 11.
-	mPlay, _ := sendKey(m, "enter")
+	// Library tab: Enter on Frieren (progress 10/28) opens Action Menu; option 1 plays Ep 11.
+	mModal, _ := sendKey(m, "enter")
+	if mModal.actionModal == nil {
+		t.Fatalf("expected Enter on library anime to open actionModal")
+	}
+	mPlay, _ := sendKey(mModal, "1")
 	res := mPlay.Result()
 	if res.Kind != ActionPlay || res.Playback == nil || res.Playback.Episode.Number != 11 {
-		t.Fatalf("expected ActionPlay for Ep 11, got %+v", res)
+		t.Fatalf("expected ActionPlay for Ep 11 from action menu, got %+v", res)
+	}
+
+	// Quick 'w' still launches Watch immediately.
+	mQuick, _ := sendKey(m, "w")
+	if mQuick.Result().Kind != ActionPlay || mQuick.Result().Playback.Episode.Number != 11 {
+		t.Fatalf("expected 'w' quick-watch for Ep 11, got %+v", mQuick.Result())
 	}
 
 	// Settings tab: toggle Theme preset and verify SaveSettings was invoked.
@@ -248,5 +275,161 @@ func TestResponsiveResizeNeverPanics(t *testing.T) {
 			t.Fatalf("empty help overlay at %dx%d", sz[0], sz[1])
 		}
 		m.showHelp = false
+	}
+}
+
+func TestActionModalAndFullEntryEditor(t *testing.T) {
+	b := newTestMockBackend(t)
+	m := NewModel(b)
+
+	// Open action modal via Enter, choose 3 (Edit Entry).
+	m, _ = sendKey(m, "enter")
+	if m.actionModal == nil {
+		t.Fatalf("expected actionModal open")
+	}
+	m, _ = sendKey(m, "3")
+	if m.editModal == nil {
+		t.Fatalf("expected editModal open after choosing Edit Entry")
+	}
+
+	// Field 1 is Episodes Watched (starts at 10). Step +2 -> 12, then -1 -> 11.
+	m, _ = sendKey(m, "+")
+	m, _ = sendKey(m, "+")
+	m, _ = sendKey(m, "-")
+	if m.editModal.progress != 11 {
+		t.Fatalf("expected progress 11, got %d", m.editModal.progress)
+	}
+
+	// Move up to Field 0 (Status), cycle CURRENT -> PLANNING -> COMPLETED.
+	m, _ = sendKey(m, "up")
+	m, _ = sendKey(m, "+") // PLANNING
+	m, _ = sendKey(m, "+") // COMPLETED
+	if m.editModal.status != "COMPLETED" {
+		t.Fatalf("expected status COMPLETED, got %s", m.editModal.status)
+	}
+
+	// Move to Field 2 (Score, starts at 9.1), add +0.5 -> 9.5.
+	m, _ = sendKey(m, "down")
+	m, _ = sendKey(m, "down")
+	m, _ = sendKey(m, "+")
+	if m.editModal.score != 9.5 {
+		t.Fatalf("expected score 9.5, got %v", m.editModal.score)
+	}
+
+	// Move to Field 3 (Rewatches, starts at 0), add +1 -> 1.
+	m, _ = sendKey(m, "down")
+	m, _ = sendKey(m, "+")
+	if m.editModal.repeat != 1 {
+		t.Fatalf("expected repeat 1, got %d", m.editModal.repeat)
+	}
+
+	// Move to Field 4 (Start Date), set today via 't'.
+	m, _ = sendKey(m, "down")
+	m, _ = sendKey(m, "t")
+	if m.editModal.startedAt.IsZero() {
+		t.Fatalf("expected Start Date set to today")
+	}
+
+	// Press 's' to save & execute returned Cmd.
+	var cmd tea.Cmd
+	m, cmd = sendKey(m, "s")
+	if m.editModal != nil {
+		t.Fatalf("expected editModal closed on save")
+	}
+	if cmd == nil {
+		t.Fatalf("expected save command to be returned")
+	}
+	// Run command (in batch, execute and feed result if entrySavedMsg).
+	msg := cmd()
+	if batch, ok := msg.(tea.BatchMsg); ok {
+		for _, c := range batch {
+			if c != nil {
+				if r := c(); r != nil {
+					next, _ := m.Update(r)
+					m = next.(Model)
+				}
+			}
+		}
+	}
+
+	if len(b.savedEnts) != 1 {
+		t.Fatalf("expected 1 SaveTrackerEntry call, got %d", len(b.savedEnts))
+	}
+	saved := b.savedEnts[0]
+	if saved.Progress != 11 || saved.Status != "COMPLETED" || saved.Score != 9.5 || saved.Repeat != 1 || saved.StartedAt.IsZero() {
+		t.Fatalf("unexpected saved TrackerEntryUpdate: %+v", saved)
+	}
+}
+
+func TestMouseClickOpensAnimeActionMenu(t *testing.T) {
+	b := newTestMockBackend(t)
+	m := NewModel(b)
+
+	// Clicking row Y=6 (first library row, already selected at libCursor=0) opens Action Menu.
+	next, _ := m.Update(tea.MouseMsg{
+		X:      10,
+		Y:      6,
+		Action: tea.MouseActionPress,
+		Button: tea.MouseButtonLeft,
+	})
+	m = next.(Model)
+	if m.actionModal == nil {
+		t.Fatalf("expected clicking selected anime row to open actionModal")
+	}
+	if out := m.View(); out == "" {
+		t.Fatalf("expected non-empty actionModal render")
+	}
+}
+
+func TestLibrarySynopsisAndCommunityScoreLoaded(t *testing.T) {
+	b := newTestMockBackend(t)
+	m := NewModel(b)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 130, Height: 40})
+	m = next.(Model)
+
+	cmd := m.Init()
+	if cmd == nil {
+		t.Fatalf("expected Init to return async cover/details commands")
+	}
+
+	// Execute returned batch and feed messages into Model.
+	runBatch := func(c tea.Cmd) {
+		if c == nil {
+			return
+		}
+		msg := c()
+		if batch, ok := msg.(tea.BatchMsg); ok {
+			for _, sub := range batch {
+				if sub != nil {
+					if res := sub(); res != nil {
+						upd, _ := m.Update(res)
+						m = upd.(Model)
+					}
+				}
+			}
+		} else if msg != nil {
+			upd, _ := m.Update(msg)
+			m = upd.(Model)
+		}
+	}
+	runBatch(cmd)
+
+	view := m.libInfo.View(cover.ProtocolASCII)
+	for _, want := range []string{"8.9 (AL)", "Madhouse", "Yours: 9.1/10", "An epic adventure.", "Synopsis (AniList)"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("expected %q in Library InfoBox view:\n%s", want, view)
+		}
+	}
+
+	// Verify Settings cycles Synopsis & Score Source (auto -> anilist -> myanimelist).
+	m.activeTab = TabSettings
+	m.settingsCursor = 2 // Synopsis & Score Source
+	m, _ = sendKey(m, "enter")
+	if m.settings.MetadataSource != "anilist" {
+		t.Fatalf("expected MetadataSource 'anilist', got %q", m.settings.MetadataSource)
+	}
+	m, _ = sendKey(m, "enter")
+	if m.settings.MetadataSource != "myanimelist" {
+		t.Fatalf("expected MetadataSource 'myanimelist', got %q", m.settings.MetadataSource)
 	}
 }
