@@ -182,7 +182,7 @@ jobs:
           EOF
           curl -fsSL https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage -o appimagetool
           chmod +x appimagetool
-          ARCH=x86_64 ./appimagetool --no-appstream --appimage-extract-and-run AppDir release/linux/kaidy-linux-x86_64.AppImage
+          APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 ./appimagetool -n AppDir release/linux/kaidy-linux-x86_64.AppImage
           rm -rf AppDir appimagetool
 
       - name: Package Portable .img (x86_64)
