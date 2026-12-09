@@ -10,11 +10,47 @@
 [![Go 1.23+](https://img.shields.io/badge/Go-1.23+-00ADD8?style=flat-square&logo=go&logoColor=white)](https://go.dev/)
 [![Platforms](https://img.shields.io/badge/Platforms-Linux%20%7C%20macOS%20%7C%20Windows-ff6699?style=flat-square)](#-download--install)
 [![License: GPLv3](https://img.shields.io/badge/License-GPLv3-00d2d3?style=flat-square)](./LICENSE)
-[![Made with Love & AI](https://img.shields.io/badge/Made%20with-%E2%9D%A4%EF%B8%8F%20%26%20AI-ff6699?style=flat-square)](#-credits--made-with-love)
+[![Zero Ads](https://img.shields.io/badge/Ads-Zero-00d2d3?style=flat-square)](#-features)
+[![Made with Love & Robot](https://img.shields.io/badge/Made%20with-%E2%9D%A4%EF%B8%8F%20%26%20%F0%9F%A4%96-ff6699?style=flat-square)](#-credits--made-with-love)
 
 *Watch anime, read manga, download episodes, and sync trackers in a fast, lightweight terminal dashboard — 100% free, ad-free, and zero telemetry.*
 
-[📥 Download](#-download--install) · [✨ Features](#-features) · [⌨️ Keybindings](#%EF%B8%8F-keybindings) · [🎨 Themes](#-themes--customization) · [⚙️ CLI Flags](#%EF%B8%8F-cli-flags--architecture) · [⚖️ Disclaimer](#%EF%B8%8F-disclaimer) · [💖 Credits](#-credits--made-with-love)
+[🎬 Demo & Screenshots](#-live-demo--screenshots) · [📥 Download](#-download--install) · [✨ Features](#-features) · [⌨️ Keybindings](#%EF%B8%8F-keybindings) · [🎨 Themes](#-themes--customization) · [⚙️ CLI Flags](#%EF%B8%8F-cli-flags--architecture) · [⚖️ Disclaimer](#%EF%B8%8F-disclaimer) · [💖 Credits](#-credits--made-with-love)
+
+</div>
+
+---
+
+## 🎬 Live Demo & Screenshots
+
+<div align="center">
+
+<img src="./assets/screenshots/demo.gif" width="860" alt="Kaidy Multi-Pane Terminal Dashboard Demo" />
+
+<br/>
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./assets/screenshots/browse.png" alt="Browse Tab (Default Startup Homepage)" />
+      <br/><sub><b>🔍 Browse & Episodes</b> — Default startup homepage with Sub/Dub lists & InfoBox</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="./assets/screenshots/library.png" alt="Library Tab with Synopsis and Related Anime" />
+      <br/><sub><b>📚 Library & Related Anime</b> — Tracker sync, live scores, synopsis & sequels</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./assets/screenshots/manga.png" alt="Built-in Manga Reader Tab" />
+      <br/><sub><b>📖 Built-in Manga Reader</b> — AniList manga list, chapters & age ratings</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="./assets/screenshots/settings.png" alt="Live Settings and Theme Switcher" />
+      <br/><sub><b>🎨 Live Settings & Themes</b> — Switch presets (Nord, Kaizen, Catppuccin...), title language & privacy toggles</sub>
+    </td>
+  </tr>
+</table>
 
 </div>
 
@@ -332,7 +368,7 @@ Kaidy is standing on the shoulders of awesome open-source anime CLI & TUI projec
 
 <div align="center">
 
-### ✨ Made with ❤️, open-source passion, and help from Artificial Intelligence ✨
+### ✨ Made with ❤️, open-source passion, and 🤖 ✨
 
 Built for anime fans who want speed, beauty, privacy, and zero ads in the terminal.<br/>
 If you enjoy **Kaidy**, consider giving the repository a ⭐ on GitHub!
