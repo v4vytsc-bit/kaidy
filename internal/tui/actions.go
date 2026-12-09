@@ -304,11 +304,17 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	case TabManga:
 		return m.handleMangaMouse(msg)
 	case TabSettings:
-		// Settings rows start at row 4 (header 2 + border 1 + title 1 + blank 1)
-		idx := msg.Y - 5
-		if idx >= 0 && idx < len(settingsRows) {
-			m.settingsCursor = idx
-			return m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
+		// Settings rows start at row 5 (header 2 + border 1 + title 1 + blank 1)
+		bodyH := maxInt(10, m.height-5)
+		rowsVisible := maxInt(3, bodyH-6)
+		start := scrollWindow(m.settingsCursor, rowsVisible, len(settingsRows))
+		rowOffset := msg.Y - 5
+		if rowOffset >= 0 && rowOffset < rowsVisible {
+			idx := start + rowOffset
+			if idx >= 0 && idx < len(settingsRows) {
+				m.settingsCursor = idx
+				return m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
+			}
 		}
 	}
 	return m, nil

@@ -28,6 +28,17 @@ func resolvedVersion() string {
 }
 
 func main() {
+	helpRequested := false
+	for _, arg := range os.Args[1:] {
+		switch arg {
+		case "-v", "--version", "-version":
+			fmt.Printf("Kaidy version: %s\n", resolvedVersion())
+			os.Exit(0)
+		case "-h", "--help", "-help":
+			helpRequested = true
+		}
+	}
+
 	var anime internal.Anime
 	var user internal.User
 
@@ -46,24 +57,31 @@ func main() {
 
 	configFilePath := filepath.Join(configDir, "kaidy", "kaidy.conf")
 
-	// load kaidy userKaidyConfig
-	userKaidyConfig, err := internal.LoadConfig(configFilePath)
-	if err != nil {
-		fmt.Println("Error loading config:", err)
-		return
-	}
-	internal.SetKaidyVersion(resolvedVersion())
-	if updated, migrateErr := internal.MigrateOnVersionUpgrade(configFilePath, &userKaidyConfig, resolvedVersion()); migrateErr != nil {
-		fmt.Println("Error applying storage migration:", migrateErr)
-		return
-	} else if updated {
-		fmt.Println("Updated config for this kaidy version (new options and/or migrations).")
+	var userKaidyConfig internal.KaidyConfig
+	if helpRequested {
+		userKaidyConfig = internal.PopulateConfig(map[string]string{})
+	} else {
+		// load kaidy userKaidyConfig
+		userKaidyConfig, err = internal.LoadConfig(configFilePath)
+		if err != nil {
+			fmt.Println("Error loading config:", err)
+			return
+		}
+		internal.SetKaidyVersion(resolvedVersion())
+		if updated, migrateErr := internal.MigrateOnVersionUpgrade(configFilePath, &userKaidyConfig, resolvedVersion()); migrateErr != nil {
+			fmt.Println("Error applying storage migration:", migrateErr)
+			return
+		} else if updated {
+			fmt.Println("Updated config for this kaidy version (new options and/or migrations).")
+		}
 	}
 	internal.SetGlobalConfig(&userKaidyConfig)
 
-	logFile := filepath.Join(os.ExpandEnv(userKaidyConfig.StoragePath), "debug.log")
-	internal.SetGlobalLogFile(logFile)
-	internal.ClearLogFile(logFile)
+	if !helpRequested {
+		logFile := filepath.Join(os.ExpandEnv(userKaidyConfig.StoragePath), "debug.log")
+		internal.SetGlobalLogFile(logFile)
+		internal.ClearLogFile(logFile)
+	}
 
 	// Flags configured here cause userconfig needs to be changed.
 	flag.StringVar(&userKaidyConfig.Player, "player", userKaidyConfig.Player, "Player binary for playback (mpv-compatible; falls back to mpv if unavailable)")
@@ -486,6 +504,7 @@ func main() {
 			shouldContinue := internal.NextEpisodePromptCLI(&userKaidyConfig)
 
 			if shouldContinue {
+				anime.Ep.Player.SocketPath = ""
 				internal.StartNextEpisode(&anime, &userKaidyConfig, databaseFile, user.Token)
 				continue
 			} else {

@@ -240,7 +240,12 @@ func (b *InfoBox) View(proto cover.Protocol) string {
 	if item.TotalEpisodes > 0 {
 		epStr = fmt.Sprintf("%d", item.TotalEpisodes)
 	}
-	progLine := fmt.Sprintf("Progress: %d / %s", item.Progress, epStr)
+	isManga := strings.EqualFold(strings.TrimSpace(item.Format), "MANGA")
+	progPrefix := "Progress"
+	if isManga {
+		progPrefix = "Chapters"
+	}
+	progLine := fmt.Sprintf("%s: %d / %s", progPrefix, item.Progress, epStr)
 	if item.Score > 0 {
 		progLine += fmt.Sprintf(" · Yours: %.1f/10", item.Score)
 	}
@@ -258,7 +263,9 @@ func (b *InfoBox) View(proto cover.Protocol) string {
 	if item.ProviderName != "" {
 		metaLines = append(metaLines, b.styles.Muted.Render("Provider: "+item.ProviderName))
 	}
-	if len(item.Related) > 0 {
+	if isManga {
+		metaLines = append(metaLines, b.styles.Download.Render("Enter: Load Chapters / Read  •  p: Switch Source  •  +: +1 Ch"))
+	} else if len(item.Related) > 0 {
 		metaLines = append(metaLines, b.styles.Download.Render(
 			fmt.Sprintf("Enter / Click: Actions  •  R: Related (%d)  •  w: Watch  •  d: Download", len(item.Related)),
 		))

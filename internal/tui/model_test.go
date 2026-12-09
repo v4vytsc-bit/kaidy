@@ -666,4 +666,23 @@ func TestAgeRatingAndMangaTabFlow(t *testing.T) {
 	if b.readCalls != 1 {
 		t.Fatalf("expected 1 ReadMangaChapter call, got %d", b.readCalls)
 	}
+
+	// Verify Manga InfoBox uses chapter labels & manga shortcuts (not anime w: Watch).
+	mangaView := m.mangaInfo.View(cover.ProtocolASCII)
+	if !strings.Contains(mangaView, "Chapters:") || !strings.Contains(mangaView, "Switch Source") {
+		t.Fatalf("expected Manga InfoBox labels, got:\n%s", mangaView)
+	}
+	if strings.Contains(mangaView, "w: Watch") {
+		t.Fatalf("did not expect anime 'w: Watch' hint on Manga InfoBox")
+	}
+
+	// Verify Settings tab scrolls cleanly on short terminals so bottom rows remain visible.
+	m.activeTab = TabSettings
+	nextSz, _ := m.Update(tea.WindowSizeMsg{Width: 110, Height: 18})
+	m = nextSz.(Model)
+	m.settingsCursor = len(settingsRows) - 1
+	if sView := m.renderSettingsTab(); !strings.Contains(sView, settingsRows[len(settingsRows)-1].label) {
+		t.Fatalf("expected last setting %q visible when scrolled on compact height:\n%s",
+			settingsRows[len(settingsRows)-1].label, sView)
+	}
 }

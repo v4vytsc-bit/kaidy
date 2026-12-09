@@ -1247,6 +1247,7 @@ func (m Model) handleSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.proto = cover.DetectProtocol(m.settings.ImageProtocol, nil)
 			m.libInfo.SetStyles(m.styles)
 			m.browseInfo.SetStyles(m.styles)
+			m.mangaInfo.SetStyles(m.styles)
 			m.spinner.Style = m.styles.Spinner
 			if normalizeSettingsMetadataSource(m.settings.MetadataSource) != prevMeta {
 				m.resetCachedMetadata()
@@ -1930,7 +1931,11 @@ func (m Model) renderSettingsTab() string {
 	rightW := m.width - leftW
 
 	lines := []string{m.styles.PaneTitle.Render("Settings (Enter/Space to toggle, saved to kaidy.conf)"), ""}
-	for i, row := range settingsRows {
+	rowsVisible := maxInt(3, bodyH-6)
+	start := scrollWindow(m.settingsCursor, rowsVisible, len(settingsRows))
+	end := minInt(len(settingsRows), start+rowsVisible)
+	for i := start; i < end; i++ {
+		row := settingsRows[i]
 		val := row.value(m.settings)
 		line := fmt.Sprintf("  %-32s  %s", row.label, val)
 		if i == m.settingsCursor {

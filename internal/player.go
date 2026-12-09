@@ -410,6 +410,31 @@ func StartVideo(link string, args []string, title string, anime *Anime) (string,
 		return mpvSocketPath, nil
 	}
 
+	// Detect Android strictly from GOOS to avoid false positives from PATH binaries.
+	if runtime.GOOS == "android" {
+		amBinary, resolveErr := resolveExecutable("/system/bin/am")
+		if resolveErr != nil {
+			amBinary, resolveErr = resolveExecutable("am")
+			if resolveErr != nil {
+				KaidyOut("Error: Android activity manager binary not found")
+				return "", fmt.Errorf("failed to locate android activity manager binary: %w", resolveErr)
+			}
+		}
+
+		cmdArgs := []string{
+			"start", "--user", "0",
+			"-a", "android.intent.action.VIEW",
+			"-d", link,
+			"-n", "is.xyz.mpv/.MPVActivity",
+		}
+		command = exec.Command(amBinary, cmdArgs...)
+		if startErr := command.Start(); startErr != nil {
+			KaidyOut("Error: Failed to start android intent")
+			return "", fmt.Errorf("failed to start android intent: %w", startErr)
+		}
+		return "android-intent", nil
+	}
+
 	resolvedPlayerBinary, effectivePlayerName, err := resolveConfiguredPlayerBinary(userConfig.Player)
 	if err != nil {
 		KaidyOut("Error: Failed to resolve media player")
@@ -421,8 +446,12 @@ func StartVideo(link string, args []string, title string, anime *Anime) (string,
 		vlcArgs := BuildVLCArgs(link, title, referrer, subtitleURL, anime.Ep.Player.PlaybackTime)
 		KaidyOut(fmt.Sprintf("Launching VLC for %s...", title))
 		command = exec.Command(resolvedPlayerBinary, vlcArgs...)
+		startedAt := time.Now()
 		if runErr := command.Run(); runErr != nil {
 			Log(fmt.Sprintf("VLC exited with error: %v", runErr))
+			if time.Since(startedAt) < 5*time.Second {
+				return "", fmt.Errorf("VLC playback failed: %w", runErr)
+			}
 		}
 		return "external-vlc", nil
 	}
@@ -565,11 +594,11 @@ func StartVideoWithProviderFallback(userKaidyConfig *KaidyConfig, anime *Anime, 
 
 		mpvSocketPath, err := StartVideo(PrioritizeLink(anime.Ep.Links), []string{}, title, anime)
 		if err != nil {
-			Log("Failed to start mpv")
-			exitWithRestore(1)
-		}
-
-		if mpvSocketPath == "android-intent" || mpvSocketPath == "external-vlc" || WaitForMPVPlaybackStart(mpvSocketPath, MpvPlaybackStartTimeoutDuration(userKaidyConfig)) {
+			if !strings.EqualFold(strings.TrimSpace(userKaidyConfig.Player), "vlc") {
+				Log("Failed to start mpv")
+				exitWithRestore(1)
+			}
+		} else if mpvSocketPath == "android-intent" || mpvSocketPath == "external-vlc" || WaitForMPVPlaybackStart(mpvSocketPath, MpvPlaybackStartTimeoutDuration(userKaidyConfig)) {
 			return mpvSocketPath
 		}
 
