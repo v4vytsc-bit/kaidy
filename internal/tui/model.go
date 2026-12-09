@@ -21,14 +21,14 @@ import (
 type Tab int
 
 const (
-	TabLibrary Tab = iota
-	TabBrowse
+	TabBrowse Tab = iota
+	TabLibrary
 	TabManga
 	TabDownloads
 	TabSettings
 )
 
-var tabNames = []string{"Library", "Browse", "Manga", "Downloads", "Settings"}
+var tabNames = []string{"Browse", "Library", "Manga", "Downloads", "Settings"}
 
 var libraryCategories = []string{"Watching", "Planning", "Completed", "Paused", "Dropped", "Rewatching"}
 
@@ -183,13 +183,14 @@ func NewModel(b Backend) Model {
 	prog.Width = 40
 
 	lib := b.LoadLibrary()
-	// Start on Browse if Library Watching is empty and user has no tracked entries.
-	startTab := TabLibrary
-	if len(lib.Watching) == 0 && len(lib.Planning) == 0 && len(lib.Completed) == 0 && len(lib.Rewatching) == 0 {
-		startTab = TabBrowse
-		searchIn.Focus()
-	}
-	if strings.EqualFold(b.StartTab(), "manga") {
+	// Always open on Browse by default so personal library entries are never exposed on launch.
+	startTab := TabBrowse
+	searchIn.Focus()
+	switch strings.ToLower(strings.TrimSpace(b.StartTab())) {
+	case "library":
+		startTab = TabLibrary
+		searchIn.Blur()
+	case "manga":
 		startTab = TabManga
 		searchIn.Blur()
 	}
@@ -256,6 +257,8 @@ func (m Model) Init() tea.Cmd {
 		if cmd := m.loadLibrarySelectionCmd(); cmd != nil {
 			cmds = append(cmds, cmd)
 		}
+	} else if m.activeTab == TabBrowse && m.searchInput.Focused() {
+		cmds = append(cmds, textinput.Blink)
 	} else if m.activeTab == TabManga {
 		m.loading = true
 		m.loadMsg = "Loading AniList Manga List..."
@@ -1802,7 +1805,7 @@ func (m Model) renderLibraryTab() string {
 	var lines []string
 	lines = append(lines, headerLine)
 	if len(items) == 0 {
-		lines = append(lines, "", m.styles.Muted.Render("  No entries in "+libraryCategories[m.libCatIdx]+". Press Tab to Browse & search!"))
+		lines = append(lines, "", m.styles.Muted.Render("  No entries in "+libraryCategories[m.libCatIdx]+". Press Shift+Tab to Browse & search!"))
 	} else {
 		for idx := start; idx < end; idx++ {
 			it := items[idx]

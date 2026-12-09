@@ -202,13 +202,12 @@ func TestSearchInputDoesNotHijackSpecialKeys(t *testing.T) {
 	b := newTestMockBackend(t)
 	m := NewModel(b)
 
-	// Switch to Browse tab: empty Browse auto-focuses search bar.
-	m, _ = sendKey(m, "tab")
+	// Launching with a populated library starts on Browse with search bar focused so library isn't exposed.
 	if m.activeTab != TabBrowse {
-		t.Fatalf("expected TabBrowse, got %v", m.activeTab)
+		t.Fatalf("expected initial activeTab TabBrowse, got %v", m.activeTab)
 	}
 	if !m.isTyping() {
-		t.Fatalf("expected empty Browse tab to auto-focus search input")
+		t.Fatalf("expected Browse startup homepage to auto-focus search input")
 	}
 	// Esc blurs search, and '/' re-focuses it without inserting '/'.
 	m, _ = sendKey(m, "esc")
@@ -239,8 +238,7 @@ func TestBrowseFourDigitAndDecimalEpisodesAndDownloadQueue(t *testing.T) {
 	b := newTestMockBackend(t)
 	m := NewModel(b)
 
-	// Move to Browse tab and simulate search results + episodes loaded.
-	m, _ = sendKey(m, "tab")
+	// Starts on Browse tab; simulate search results + episodes loaded.
 	items, _ := b.SearchTracked(context.Background(), "one piece")
 	next, _ := m.Update(searchDoneMsg{query: "one piece", items: items})
 	m = next.(Model)
@@ -282,6 +280,12 @@ func TestLibraryWatchAndSettingsLiveThemeSave(t *testing.T) {
 	b := newTestMockBackend(t)
 	m := NewModel(b)
 
+	// Switch from Browse homepage to Library tab.
+	m, _ = sendKey(m, "tab")
+	if m.activeTab != TabLibrary {
+		t.Fatalf("expected TabLibrary, got %v", m.activeTab)
+	}
+
 	// Library tab: Enter on Frieren (progress 10/28) opens Action Menu; option 1 plays Ep 11.
 	mModal, _ := sendKey(m, "enter")
 	if mModal.actionModal == nil {
@@ -300,7 +304,6 @@ func TestLibraryWatchAndSettingsLiveThemeSave(t *testing.T) {
 	}
 
 	// Settings tab: toggle Theme preset and verify SaveSettings was invoked.
-	m, _ = sendKey(m, "tab") // Browse
 	m, _ = sendKey(m, "tab") // Manga
 	m, _ = sendKey(m, "tab") // Downloads
 	m, _ = sendKey(m, "tab") // Settings
@@ -322,7 +325,7 @@ func TestResponsiveResizeNeverPanics(t *testing.T) {
 	for _, sz := range sizes {
 		next, _ := m.Update(tea.WindowSizeMsg{Width: sz[0], Height: sz[1]})
 		m = next.(Model)
-		for tab := TabLibrary; tab <= TabSettings; tab++ {
+		for tab := TabBrowse; tab <= TabSettings; tab++ {
 			m.activeTab = tab
 			if out := m.View(); out == "" {
 				t.Fatalf("empty view for tab %d at %dx%d", tab, sz[0], sz[1])
@@ -339,6 +342,7 @@ func TestResponsiveResizeNeverPanics(t *testing.T) {
 func TestActionModalAndFullEntryEditor(t *testing.T) {
 	b := newTestMockBackend(t)
 	m := NewModel(b)
+	m, _ = sendKey(m, "tab") // Library
 
 	// Open action modal via Enter, choose 3 (Edit Entry).
 	m, _ = sendKey(m, "enter")
@@ -422,6 +426,7 @@ func TestActionModalAndFullEntryEditor(t *testing.T) {
 func TestMouseClickOpensAnimeActionMenu(t *testing.T) {
 	b := newTestMockBackend(t)
 	m := NewModel(b)
+	m, _ = sendKey(m, "tab") // Library
 
 	// Clicking row Y=6 (first library row, already selected at libCursor=0) opens Action Menu.
 	next, _ := m.Update(tea.MouseMsg{
@@ -445,9 +450,14 @@ func TestLibrarySynopsisAndCommunityScoreLoaded(t *testing.T) {
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 130, Height: 40})
 	m = next.(Model)
 
-	cmd := m.Init()
+	// Switch from Browse homepage to Library tab; onTabEntered loads cover/details lazily.
+	var cmd tea.Cmd
+	m, cmd = sendKey(m, "tab")
+	if m.activeTab != TabLibrary {
+		t.Fatalf("expected TabLibrary, got %v", m.activeTab)
+	}
 	if cmd == nil {
-		t.Fatalf("expected Init to return async cover/details commands")
+		t.Fatalf("expected switching to TabLibrary to return async cover/details commands")
 	}
 
 	// Execute returned batch and feed messages into Model.
@@ -513,8 +523,9 @@ func TestRelatedAnimeInfoBoxAndJump(t *testing.T) {
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 130, Height: 42})
 	m = next.(Model)
 
-	// Load initial details for Library selection (tea.Batch may unwrap single command).
-	cmd := m.Init()
+	// Switch from Browse to Library tab and load initial details for Library selection (tea.Batch may unwrap single command).
+	var cmd tea.Cmd
+	m, cmd = sendKey(m, "tab")
 	if cmd != nil {
 		msg := cmd()
 		if batch, ok := msg.(tea.BatchMsg); ok {
@@ -698,7 +709,18 @@ func TestLibraryFrontPageHidesMatureContentByDefault(t *testing.T) {
 	)
 	m := NewModel(b)
 
-	// Default HideMatureContent=true hides both mature items from the front page & pill counts.
+	// Startup homepage must open on Browse and never expose personal library titles upfront.
+	if m.activeTab != TabBrowse {
+		t.Fatalf("expected startup homepage TabBrowse, got %v", m.activeTab)
+	}
+	homeView := m.View()
+	for _, hidden := range []string{"Frieren: Beyond Journey's End", "Mature Adult Title", "Genre Tagged Title"} {
+		if strings.Contains(homeView, hidden) {
+			t.Fatalf("expected startup Browse homepage not to expose library entry %q", hidden)
+		}
+	}
+
+	// Default HideMatureContent=true hides both mature items from the Library view & pill counts.
 	items := m.filteredLibraryItems()
 	if len(items) != 1 || items[0].Title != "Frieren: Beyond Journey's End" {
 		t.Fatalf("expected only non-mature entry visible, got %+v", items)
