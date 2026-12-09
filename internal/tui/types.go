@@ -164,6 +164,8 @@ type MangaItem struct {
 	ID            string
 	AnilistID     int
 	MangaDexID    string
+	Provider      string
+	ProviderID    string
 	Title         string
 	AltTitle      string
 	Description   string
@@ -189,6 +191,7 @@ type MangaChapter struct {
 	Pages    int
 	Group    string
 	Language string
+	Source   string
 }
 
 // DisplayLabel returns a compact label for a chapter row.
@@ -220,6 +223,7 @@ type SettingsState struct {
 	MpvEpisodePlaylist         bool
 	ImageProtocol              string
 	MetadataSource             string
+	MangaProvider              string
 	Theme                      string
 	Provider                   string
 	TrackingRemote             string

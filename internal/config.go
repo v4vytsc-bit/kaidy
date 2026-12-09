@@ -87,6 +87,7 @@ type KaidyConfig struct {
 	MangaDir                   string   `config:"MangaDir"`
 	MangaViewer                string   `config:"MangaViewer"`
 	MangaLanguage              string   `config:"MangaLanguage"`
+	MangaProvider              string   `config:"MangaProvider"`
 }
 
 const (
@@ -159,6 +160,7 @@ func defaultConfigMap() map[string]string {
 		"MangaDir":                   "$HOME/Documents/kaidy-manga",
 		"MangaViewer":                "auto",
 		"MangaLanguage":              "en",
+		"MangaProvider":              "stacked",
 	}
 }
 
@@ -813,6 +815,21 @@ func EffectiveMetadataSource(config *KaidyConfig) string {
 		}
 	}
 	return "anilist"
+}
+
+// NormalizeMangaProvider normalizes MangaProvider config values into "stacked",
+// "mangadex", "weebcentral", or "comix".
+func NormalizeMangaProvider(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "mangadex", "md":
+		return "mangadex"
+	case "weebcentral", "weeb-central", "wc":
+		return "weebcentral"
+	case "comix", "comix.to", "cx":
+		return "comix"
+	default:
+		return "stacked"
+	}
 }
 
 func getOrderedCategories(userKaidyConfig *KaidyConfig) []SelectionOption {

@@ -1162,6 +1162,7 @@ func (b *TUIBridge) LoadSettings() tui.SettingsState {
 		MpvEpisodePlaylist:         b.config.MpvEpisodePlaylist,
 		ImageProtocol:              b.config.ImageProtocol,
 		MetadataSource:             NormalizeMetadataSource(b.config.MetadataSource),
+		MangaProvider:              NormalizeMangaProvider(b.config.MangaProvider),
 		Theme:                      b.config.Theme,
 		Provider:                   b.config.Provider,
 		TrackingRemote:             RemoteTrackingDisplayName(b.config),
@@ -1190,6 +1191,7 @@ func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 	b.config.MpvEpisodePlaylist = s.MpvEpisodePlaylist
 	b.config.ImageProtocol = s.ImageProtocol
 	b.config.MetadataSource = nextMetaSource
+	b.config.MangaProvider = NormalizeMangaProvider(s.MangaProvider)
 	b.config.Theme = s.Theme
 	b.config.VimKeys = s.VimKeys
 	b.config.DiscordPresence = s.DiscordPresence
@@ -1237,6 +1239,7 @@ func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 	cfgMap["MpvEpisodePlaylist"] = strconv.FormatBool(s.MpvEpisodePlaylist)
 	cfgMap["ImageProtocol"] = s.ImageProtocol
 	cfgMap["MetadataSource"] = NormalizeMetadataSource(s.MetadataSource)
+	cfgMap["MangaProvider"] = NormalizeMangaProvider(s.MangaProvider)
 	cfgMap["Theme"] = s.Theme
 	cfgMap["VimKeys"] = strconv.FormatBool(s.VimKeys)
 	cfgMap["DiscordPresence"] = strconv.FormatBool(s.DiscordPresence)
@@ -1254,6 +1257,8 @@ func mangaToTUI(m manga.Manga) tui.MangaItem {
 		ID:            m.ID,
 		AnilistID:     m.AnilistID,
 		MangaDexID:    m.MangaDexID,
+		Provider:      m.Provider,
+		ProviderID:    m.ProviderID,
 		Title:         m.Title,
 		AltTitle:      m.AltTitle,
 		Description:   m.Description,
@@ -1287,7 +1292,11 @@ func (b *TUIBridge) LoadMangaList(ctx context.Context) ([]tui.MangaItem, error) 
 }
 
 func (b *TUIBridge) SearchManga(ctx context.Context, query string) ([]tui.MangaItem, error) {
-	raw, err := manga.Search(ctx, sharedHTTPClient, query, 20)
+	prov := "stacked"
+	if b.config != nil {
+		prov = NormalizeMangaProvider(b.config.MangaProvider)
+	}
+	raw, _, err := manga.SearchStack(ctx, sharedHTTPClient, query, prov, 20)
 	if err != nil {
 		return nil, err
 	}
@@ -1299,24 +1308,25 @@ func (b *TUIBridge) SearchManga(ctx context.Context, query string) ([]tui.MangaI
 }
 
 func (b *TUIBridge) FetchMangaChapters(ctx context.Context, item tui.MangaItem) ([]tui.MangaChapter, string, error) {
-	mdID := strings.TrimSpace(item.MangaDexID)
-	if mdID == "" {
-		found, err := manga.Search(ctx, sharedHTTPClient, item.Title, 5)
-		if err != nil {
-			return nil, "", err
-		}
-		if len(found) == 0 {
-			return nil, "", fmt.Errorf("no MangaDex match found for %q", item.Title)
-		}
-		mdID = found[0].MangaDexID
-	}
+	prov := "stacked"
 	lang := "en"
-	if b.config != nil && strings.TrimSpace(b.config.MangaLanguage) != "" {
-		lang = strings.TrimSpace(b.config.MangaLanguage)
+	if b.config != nil {
+		prov = NormalizeMangaProvider(b.config.MangaProvider)
+		if strings.TrimSpace(b.config.MangaLanguage) != "" {
+			lang = strings.TrimSpace(b.config.MangaLanguage)
+		}
 	}
-	raw, err := manga.ListChapters(ctx, sharedHTTPClient, mdID, lang)
+	raw, resProv, resID, err := manga.FetchChaptersStack(ctx, sharedHTTPClient, manga.Manga{
+		ID:         item.ID,
+		AnilistID:  item.AnilistID,
+		MangaDexID: item.MangaDexID,
+		Provider:   item.Provider,
+		ProviderID: item.ProviderID,
+		Title:      item.Title,
+		AltTitle:   item.AltTitle,
+	}, prov, lang)
 	if err != nil {
-		return nil, mdID, err
+		return nil, "", err
 	}
 	out := make([]tui.MangaChapter, 0, len(raw))
 	for _, ch := range raw {
@@ -1329,9 +1339,10 @@ func (b *TUIBridge) FetchMangaChapters(ctx context.Context, item tui.MangaItem) 
 			Pages:    ch.Pages,
 			Group:    ch.Group,
 			Language: ch.Language,
+			Source:   ch.Source,
 		})
 	}
-	return out, mdID, nil
+	return out, resProv + ":" + resID, nil
 }
 
 func (b *TUIBridge) ReadMangaChapter(ctx context.Context, item tui.MangaItem, ch tui.MangaChapter) (string, error) {
@@ -1345,7 +1356,11 @@ func (b *TUIBridge) ReadMangaChapter(ctx context.Context, item tui.MangaItem, ch
 			viewer = b.config.MangaViewer
 		}
 	}
-	dir, pages, err := manga.DownloadChapter(ctx, sharedHTTPClient, item.Title, manga.Chapter{
+	src := ch.Source
+	if src == "" {
+		src = item.Provider
+	}
+	dir, pages, err := manga.DownloadChapterStack(ctx, sharedHTTPClient, item.Title, manga.Chapter{
 		ID:       ch.ID,
 		Number:   ch.Number,
 		NumFloat: ch.NumFloat,
@@ -1354,6 +1369,7 @@ func (b *TUIBridge) ReadMangaChapter(ctx context.Context, item tui.MangaItem, ch
 		Pages:    ch.Pages,
 		Group:    ch.Group,
 		Language: ch.Language,
+		Source:   src,
 	}, baseDir)
 	if err != nil {
 		return "", err

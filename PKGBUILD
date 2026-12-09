@@ -1,6 +1,6 @@
 # Maintainer: v4vytsc-bit <v4vytsc-bit@users.noreply.github.com>
 pkgname='kaidy'
-pkgver=1.1.0
+pkgver=1.1.1
 pkgrel=1
 pkgdesc="Watch anime in CLI with AniList Tracking, Discord RPC, Intro/Outro/Filler/Recap Skipping, etc."
 arch=('x86_64')

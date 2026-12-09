@@ -456,12 +456,24 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.setStatus("Chapters failed: "+msg.err.Error(), true)
 			return m, nil
 		}
+		provLabel := "MangaDex"
 		if m.mangaCursor >= 0 && m.mangaCursor < len(m.mangaList) && m.mangaList[m.mangaCursor].ID == msg.mangaKey && msg.mangaDexID != "" {
-			m.mangaList[m.mangaCursor].MangaDexID = msg.mangaDexID
+			if parts := strings.SplitN(msg.mangaDexID, ":", 2); len(parts) == 2 {
+				m.mangaList[m.mangaCursor].Provider = parts[0]
+				m.mangaList[m.mangaCursor].ProviderID = parts[1]
+				if parts[0] == "mangadex" {
+					m.mangaList[m.mangaCursor].MangaDexID = parts[1]
+				}
+				provLabel = mangaProviderDisplayName(parts[0])
+			} else {
+				m.mangaList[m.mangaCursor].MangaDexID = msg.mangaDexID
+			}
+		} else if len(msg.chapters) > 0 && msg.chapters[0].Source != "" {
+			provLabel = mangaProviderDisplayName(msg.chapters[0].Source)
 		}
 		m.mangaChapters = msg.chapters
 		m.chapterCursor = 0
-		m.setStatus(fmt.Sprintf("Loaded %d chapters from MangaDex", len(msg.chapters)), false)
+		m.setStatus(fmt.Sprintf("Loaded %d chapters from %s", len(msg.chapters), provLabel), false)
 		return m, nil
 
 	case mangaChapterOpenedMsg:
@@ -1088,6 +1100,13 @@ var settingsRows = []settingRow{
 				}
 			}
 			s.MetadataSource = "auto"
+		},
+	},
+	{
+		label: "Manga Source",
+		value: func(s SettingsState) string { return normalizeSettingsMangaProvider(s.MangaProvider) },
+		apply: func(s *SettingsState) {
+			s.MangaProvider = nextSettingsMangaProvider(s.MangaProvider)
 		},
 	},
 	{

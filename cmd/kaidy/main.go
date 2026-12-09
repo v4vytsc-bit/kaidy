@@ -21,7 +21,7 @@ var version string // Will be set by ldflags during build
 
 func resolvedVersion() string {
 	if version == "" {
-		return "1.1.0"
+		return "1.1.1"
 	}
 
 	return version
@@ -88,6 +88,7 @@ func main() {
 	flag.StringVar(&userKaidyConfig.Theme, "theme", userKaidyConfig.Theme, "Dashboard color theme preset (kaizen, catppuccin, tokyo-night, nord, dracula)")
 	flag.StringVar(&userKaidyConfig.ImageProtocol, "image-protocol", userKaidyConfig.ImageProtocol, "Inline cover image protocol (auto, kitty, sixel, halfblock, ascii, off)")
 	flag.StringVar(&userKaidyConfig.MetadataSource, "metadata-source", userKaidyConfig.MetadataSource, "Metadata & synopsis source (auto, anilist, myanimelist)")
+	flag.StringVar(&userKaidyConfig.MangaProvider, "manga-provider", userKaidyConfig.MangaProvider, "Manga source stack (stacked, mangadex, weebcentral, comix)")
 	flag.StringVar(&userKaidyConfig.DownloadDir, "download-dir", userKaidyConfig.DownloadDir, "Directory for downloaded anime episodes")
 	flag.StringVar(&userKaidyConfig.StreamQuality, "quality", userKaidyConfig.StreamQuality, "Preferred stream/download quality (best, 1080p, 720p, 480p, 360p, worst)")
 	continueLast := flag.Bool("c", false, "Continue last episode")
@@ -124,6 +125,7 @@ func main() {
 
 	userKaidyConfig.StreamQuality = internal.NormalizeStreamQuality(userKaidyConfig.StreamQuality)
 	userKaidyConfig.MetadataSource = internal.NormalizeMetadataSource(userKaidyConfig.MetadataSource)
+	userKaidyConfig.MangaProvider = internal.NormalizeMangaProvider(userKaidyConfig.MangaProvider)
 	if *vlcFlag {
 		userKaidyConfig.Player = "vlc"
 	}

@@ -22,11 +22,13 @@ var (
 	UploadsURL = "https://uploads.mangadex.org"
 )
 
-// Manga represents a manga series returned by MangaDex or AniList.
+// Manga represents a manga series returned by MangaDex, WeebCentral, comix.to, or AniList.
 type Manga struct {
 	ID            string
 	AnilistID     int
 	MangaDexID    string
+	Provider      string
+	ProviderID    string
 	Title         string
 	AltTitle      string
 	Description   string
@@ -42,7 +44,7 @@ type Manga struct {
 	Source        string
 }
 
-// Chapter represents one readable MangaDex chapter entry.
+// Chapter represents one readable chapter entry from a manga source.
 type Chapter struct {
 	ID       string
 	Number   string
@@ -52,6 +54,8 @@ type Chapter struct {
 	Pages    int
 	Group    string
 	Language string
+	Source   string
+	Referer  string
 }
 
 type mdSearchResponse struct {
@@ -147,6 +151,8 @@ func Search(ctx context.Context, client *http.Client, query string, limit int) (
 		out = append(out, Manga{
 			ID:            "md:" + d.ID,
 			MangaDexID:    d.ID,
+			Provider:      "mangadex",
+			ProviderID:    d.ID,
 			Title:         title,
 			AltTitle:      alt,
 			Description:   pickLocaleText(d.Attributes.Description),
@@ -224,6 +230,9 @@ func ListChapters(ctx context.Context, client *http.Client, mangaID, lang string
 		if raw.Attributes.Pages <= 0 || strings.TrimSpace(raw.Attributes.ExternalURL) != "" {
 			continue
 		}
+		if trLang := strings.TrimSpace(raw.Attributes.TranslatedLanguage); trLang != "" && !strings.EqualFold(trLang, lang) {
+			continue
+		}
 		num := strings.TrimSpace(raw.Attributes.Chapter)
 		if num == "" {
 			num = "0"
@@ -248,6 +257,7 @@ func ListChapters(ctx context.Context, client *http.Client, mangaID, lang string
 			Pages:    raw.Attributes.Pages,
 			Group:    group,
 			Language: raw.Attributes.TranslatedLanguage,
+			Source:   "mangadex",
 		}
 		if prev, exists := byNum[num]; !exists || ch.Pages > prev.Pages {
 			byNum[num] = ch
@@ -326,7 +336,7 @@ func FetchChapterPages(ctx context.Context, client *http.Client, chapterID strin
 	return urls, nil
 }
 
-// DownloadChapter downloads all pages for ch concurrently into <baseDir>/<manga>/ch_<num>/
+// DownloadChapter downloads all pages for ch from MangaDex into <baseDir>/<manga>/ch_<num>/
 // and returns the chapter directory along with ordered local file paths.
 func DownloadChapter(ctx context.Context, client *http.Client, mangaTitle string, ch Chapter, baseDir string) (string, []string, error) {
 	if client == nil {
@@ -335,6 +345,18 @@ func DownloadChapter(ctx context.Context, client *http.Client, mangaTitle string
 	pageURLs, err := FetchChapterPages(ctx, client, ch.ID)
 	if err != nil {
 		return "", nil, err
+	}
+	return DownloadPages(ctx, client, mangaTitle, ch, pageURLs, "", baseDir)
+}
+
+// DownloadPages downloads ordered page image URLs concurrently into <baseDir>/<manga>/ch_<num>/
+// setting optional Referer and browser User-Agent headers.
+func DownloadPages(ctx context.Context, client *http.Client, mangaTitle string, ch Chapter, pageURLs []string, referer string, baseDir string) (string, []string, error) {
+	if client == nil {
+		client = http.DefaultClient
+	}
+	if len(pageURLs) == 0 {
+		return "", nil, fmt.Errorf("chapter has no image pages")
 	}
 
 	expanded := os.ExpandEnv(strings.TrimSpace(baseDir))
@@ -383,6 +405,10 @@ func DownloadChapter(ctx context.Context, client *http.Client, mangaTitle string
 			if reqErr != nil {
 				errs[idx] = reqErr
 				return
+			}
+			req.Header.Set("User-Agent", defaultMangaUA)
+			if strings.TrimSpace(referer) != "" {
+				req.Header.Set("Referer", strings.TrimSpace(referer))
 			}
 			resp, doErr := client.Do(req)
 			if doErr != nil {

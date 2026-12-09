@@ -587,16 +587,25 @@ func TestAgeRatingAndMangaTabFlow(t *testing.T) {
 		t.Fatalf("expected PG-13 rating in InfoBox")
 	}
 
-	// Verify Video Player setting toggles mpv -> vlc -> iina.
+	// Verify Manga Source & Video Player settings toggle cleanly.
 	m.activeTab = TabSettings
-	m.settingsCursor = 4 // Video Player
+	m.settingsCursor = 3 // Manga Source
+	m, _ = sendKey(m, "enter")
+	if m.settings.MangaProvider != "mangadex" {
+		t.Fatalf("expected MangaProvider 'mangadex', got %q", m.settings.MangaProvider)
+	}
+	m.settingsCursor = 5 // Video Player
 	m, _ = sendKey(m, "enter")
 	if m.settings.Player != "vlc" {
 		t.Fatalf("expected Player 'vlc', got %q", m.settings.Player)
 	}
 
-	// Switch to Manga tab, search MangaDex, load chapters, and open Ch. 1.
+	// Switch to Manga tab, verify 'p' cycles provider, search Manga, load chapters, and open Ch. 1.
 	m.activeTab = TabManga
+	m, _ = sendKey(m, "p")
+	if m.settings.MangaProvider != "weebcentral" {
+		t.Fatalf("expected 'p' to cycle MangaProvider to 'weebcentral', got %q", m.settings.MangaProvider)
+	}
 	m, _ = sendKey(m, "/")
 	for _, ch := range []string{"f", "r", "i", "e", "r", "e", "n"} {
 		m, _ = sendKey(m, ch)

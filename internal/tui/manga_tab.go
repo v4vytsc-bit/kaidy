@@ -174,8 +174,16 @@ func (m Model) handleMangaKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		m.mangaFocus = mangaFocusSearch
 		m.mangaSearch.Focus()
-		m.setStatus("Switched to MangaDex Search (type title & press Enter)", false)
+		m.setStatus("Switched to "+mangaProviderDisplayName(m.settings.MangaProvider)+" Search (type title & press Enter)", false)
 		return m, textinput.Blink
+	case "p":
+		m.settings.MangaProvider = nextSettingsMangaProvider(m.settings.MangaProvider)
+		if err := m.backend.SaveSettings(m.settings); err != nil {
+			m.setStatus("Failed to save manga source: "+err.Error(), true)
+		} else {
+			m.setStatus("Manga source: "+mangaProviderDisplayName(m.settings.MangaProvider), false)
+		}
+		return m, nil
 	}
 
 	switch m.mangaFocus {
@@ -320,12 +328,50 @@ func (m Model) handleMangaMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func normalizeSettingsMangaProvider(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "mangadex", "md":
+		return "mangadex"
+	case "weebcentral", "weeb-central", "wc":
+		return "weebcentral"
+	case "comix", "comix.to", "cx":
+		return "comix"
+	default:
+		return "stacked"
+	}
+}
+
+func nextSettingsMangaProvider(cur string) string {
+	order := []string{"stacked", "mangadex", "weebcentral", "comix"}
+	norm := normalizeSettingsMangaProvider(cur)
+	for i, v := range order {
+		if v == norm {
+			return order[(i+1)%len(order)]
+		}
+	}
+	return "stacked"
+}
+
+func mangaProviderDisplayName(prov string) string {
+	switch normalizeSettingsMangaProvider(prov) {
+	case "mangadex":
+		return "MangaDex (en)"
+	case "weebcentral":
+		return "WeebCentral"
+	case "comix":
+		return "comix.to"
+	default:
+		return "Auto: MD→WC→Comix"
+	}
+}
+
 func (m Model) renderMangaTab() string {
 	bodyH := maxInt(10, m.height-5)
 
-	sourceBadge := m.styles.BadgeSub.Render("[AniList Manga]")
+	provLabel := mangaProviderDisplayName(m.settings.MangaProvider)
+	sourceBadge := m.styles.BadgeSub.Render(fmt.Sprintf("[AniList · %s]", provLabel))
 	if !m.mangaShowingList {
-		sourceBadge = m.styles.BadgeDub.Render("[MangaDex]")
+		sourceBadge = m.styles.BadgeDub.Render(fmt.Sprintf("[%s]", provLabel))
 	}
 	searchBorder := m.styles.PaneInactive
 	if m.mangaFocus == mangaFocusSearch {
@@ -388,8 +434,12 @@ func (m Model) renderMangaTab() string {
 	}
 	listPane := listBorder.Width(leftW - 2).Height(topH - 2).Render(strings.Join(listLines, "\n"))
 
-	// Bottom-left: MangaDex Chapters
-	chapHeader := m.styles.BadgeSub.Render(fmt.Sprintf("3 Chapters (MangaDex) (%d)", len(m.mangaChapters)))
+	// Bottom-left: Chapters (MangaDex / WeebCentral / comix.to)
+	chapSrc := "MangaDex/Fallback"
+	if len(m.mangaChapters) > 0 && strings.TrimSpace(m.mangaChapters[0].Source) != "" {
+		chapSrc = mangaProviderDisplayName(m.mangaChapters[0].Source)
+	}
+	chapHeader := m.styles.BadgeSub.Render(fmt.Sprintf("3 Chapters (%s) (%d)", chapSrc, len(m.mangaChapters)))
 	chapRowsVisible := maxInt(2, chapH-4)
 	cStart := scrollWindow(m.chapterCursor, chapRowsVisible, len(m.mangaChapters))
 	cEnd := minInt(len(m.mangaChapters), cStart+chapRowsVisible)
