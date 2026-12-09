@@ -13,6 +13,7 @@ import (
 
 	"github.com/v4vytsc-bit/kaidy/internal"
 	"github.com/v4vytsc-bit/kaidy/internal/desktop"
+	"github.com/v4vytsc-bit/kaidy/internal/manga"
 	"github.com/v4vytsc-bit/kaidy/internal/theme"
 	"github.com/v4vytsc-bit/kaidy/internal/tui"
 )
@@ -21,7 +22,7 @@ var version string // Will be set by ldflags during build
 
 func resolvedVersion() string {
 	if version == "" {
-		return "1.1.3"
+		return "1.1.4"
 	}
 
 	return version
@@ -30,6 +31,7 @@ func resolvedVersion() string {
 func main() {
 	helpRequested := false
 	updateRequested := false
+	privateRequested := false
 	for _, arg := range os.Args[1:] {
 		switch arg {
 		case "-v", "--version", "-version":
@@ -39,7 +41,12 @@ func main() {
 			helpRequested = true
 		case "-u", "--u", "-u=true", "--u=true":
 			updateRequested = true
+		case "-nh", "--nh", "-no-history", "--no-history", "-private", "--private":
+			privateRequested = true
 		}
+	}
+	if privateRequested {
+		internal.SetPrivateSession(true)
 	}
 
 	var anime internal.Anime
@@ -85,7 +92,7 @@ func main() {
 	}
 	internal.SetGlobalConfig(&userKaidyConfig)
 
-	if !helpRequested && !updateRequested {
+	if !helpRequested && !updateRequested && !internal.IsPrivateSession() {
 		logFile := filepath.Join(os.ExpandEnv(userKaidyConfig.StoragePath), "debug.log")
 		internal.SetGlobalLogFile(logFile)
 		internal.ClearLogFile(logFile)
@@ -114,7 +121,7 @@ func main() {
 	flag.StringVar(&userKaidyConfig.Theme, "theme", userKaidyConfig.Theme, "Dashboard color theme preset (kaizen, catppuccin, tokyo-night, nord, dracula)")
 	flag.StringVar(&userKaidyConfig.ImageProtocol, "image-protocol", userKaidyConfig.ImageProtocol, "Inline cover image protocol (auto, kitty, sixel, ueberzug, halfblock, ascii, off)")
 	flag.StringVar(&userKaidyConfig.MetadataSource, "metadata-source", userKaidyConfig.MetadataSource, "Metadata & synopsis source (auto, anilist, myanimelist)")
-	flag.StringVar(&userKaidyConfig.MangaProvider, "manga-provider", userKaidyConfig.MangaProvider, "Manga source stack (stacked, mangadex, weebcentral, comix)")
+	flag.StringVar(&userKaidyConfig.MangaProvider, "manga-provider", userKaidyConfig.MangaProvider, "Manga source stack (stacked, mangadex, weebcentral, mangadot, comix)")
 	flag.StringVar(&userKaidyConfig.DownloadDir, "download-dir", userKaidyConfig.DownloadDir, "Directory for downloaded anime episodes")
 	flag.StringVar(&userKaidyConfig.StreamQuality, "quality", userKaidyConfig.StreamQuality, "Preferred stream/download quality (best, 1080p, 720p, 480p, 360p, worst)")
 	continueLast := flag.Bool("c", false, "Continue last episode")
@@ -122,6 +129,10 @@ func main() {
 	episodeNumFlag := flag.Int("n", 0, "Episode number to play directly when passing a search query (e.g. kaidy -n 5 \"solo leveling\")")
 	vlcFlag := flag.Bool("vlc", false, "Use VLC as the video player")
 	mangaFlag := flag.Bool("manga", false, "Open directly in the built-in Manga Reader (MangaDex + AniList)")
+	mangaLoginFlag := flag.Bool("manga-login", false, "Configure optional site login session (mangadot, comix, weebcentral, mangadex)")
+	nhFlag := flag.Bool("nh", false, "Private / no-history mode: skip AniList/MAL updates, local history, and Discord RPC")
+	noHistoryFlag := flag.Bool("no-history", false, "Alias for -nh (private / no-history mode)")
+	privateFlag := flag.Bool("private", false, "Alias for -nh (private / no-history mode)")
 	rofiSelection := flag.Bool("rofi", false, "Open selection in rofi")
 	noRofi := flag.Bool("no-rofi", false, "No rofi")
 	imagePreview := flag.Bool("image-preview", false, "Show image preview")
@@ -185,6 +196,26 @@ func main() {
 		}
 		fmt.Println("Removed Kaidy Start Menu / App Launcher icon.")
 		os.Exit(0)
+	}
+
+	if *nhFlag || *noHistoryFlag || *privateFlag || privateRequested {
+		internal.SetPrivateSession(true)
+	}
+	defer internal.CleanupPrivateSession()
+	if internal.IsPrivateSession() {
+		userKaidyConfig.DiscordPresence = false
+		userKaidyConfig.ScoreOnCompletion = false
+	}
+
+	if *mangaLoginFlag {
+		if err := internal.RunMangaLoginCLI(userKaidyConfig.StoragePath, directQuery); err != nil {
+			fmt.Fprintf(os.Stderr, "Error configuring manga login: %v\n", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	if !internal.IsPrivateSession() {
+		_ = manga.LoadSiteSessions(userKaidyConfig.StoragePath)
 	}
 
 	anime.Ep.ContinueLast = *continueLast
@@ -287,12 +318,14 @@ func main() {
 	}
 
 	// Show update found by a previous idle check (no network on the hot path).
-	if internal.HandlePendingUpdatePrompt(&userKaidyConfig, resolvedVersion()) {
-		return
-	}
+	if !internal.IsPrivateSession() {
+		if internal.HandlePendingUpdatePrompt(&userKaidyConfig, resolvedVersion()) {
+			return
+		}
 
-	// Idle background check — does not block startup; stores result for next launch.
-	internal.StartBackgroundUpdateCheck(&userKaidyConfig, resolvedVersion())
+		// Idle background check — does not block startup; stores result for next launch.
+		internal.StartBackgroundUpdateCheck(&userKaidyConfig, resolvedVersion())
+	}
 
 	// Get the token from the token file for the configured remote tracker.
 	if internal.UsesRemoteTracking(&userKaidyConfig) {
@@ -302,9 +335,12 @@ func main() {
 		}
 	}
 
-	// Load animes in database
+	// Load animes in database (skipped in -nh private session).
 	databaseFile := filepath.Join(os.ExpandEnv(userKaidyConfig.StoragePath), "kaidy_history.txt")
-	databaseAnimes := internal.LocalGetAllAnime(databaseFile)
+	var databaseAnimes []internal.Anime
+	if !internal.IsPrivateSession() {
+		databaseAnimes = internal.LocalGetAllAnime(databaseFile)
+	}
 
 	useDashboard := directQuery == "" && !userKaidyConfig.RofiSelection && !userKaidyConfig.ClassicTUI && !*continueLast && !*addNewAnime && !*currentCategory
 

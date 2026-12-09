@@ -102,6 +102,7 @@ func Search(ctx context.Context, client *http.Client, query string, limit int) (
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
+	ApplySiteAuth(req, "mangadex")
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -207,6 +208,7 @@ func ListChapters(ctx context.Context, client *http.Client, mangaID, lang string
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
+	ApplySiteAuth(req, "mangadex")
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -300,6 +302,7 @@ func FetchChapterPages(ctx context.Context, client *http.Client, chapterID strin
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
+	ApplySiteAuth(req, "mangadex")
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -409,6 +412,9 @@ func DownloadPages(ctx context.Context, client *http.Client, mangaTitle string, 
 			req.Header.Set("User-Agent", defaultMangaUA)
 			if strings.TrimSpace(referer) != "" {
 				req.Header.Set("Referer", strings.TrimSpace(referer))
+			}
+			if ch.Source != "" {
+				ApplySiteAuth(req, ch.Source)
 			}
 			resp, doErr := client.Do(req)
 			if doErr != nil {

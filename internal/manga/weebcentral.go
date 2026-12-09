@@ -42,7 +42,7 @@ func SearchWeebCentral(ctx context.Context, client *http.Client, query string, l
 		base, url.QueryEscape(strings.TrimSpace(query)), limit,
 	)
 
-	body, err := doMangaGET(ctx, client, u, base+"/")
+	body, err := doMangaGETForSite(ctx, client, u, base+"/", "weebcentral")
 	if err != nil {
 		return nil, fmt.Errorf("WeebCentral search: %w", err)
 	}
@@ -124,7 +124,7 @@ func ListWeebCentralChapters(ctx context.Context, client *http.Client, seriesID 
 	base := strings.TrimRight(WeebCentralBaseURL, "/")
 	u := fmt.Sprintf("%s/series/%s/full-chapter-list", base, url.PathEscape(seriesID))
 
-	body, err := doMangaGET(ctx, client, u, base+"/series/"+url.PathEscape(seriesID))
+	body, err := doMangaGETForSite(ctx, client, u, base+"/series/"+url.PathEscape(seriesID), "weebcentral")
 	if err != nil {
 		return nil, fmt.Errorf("WeebCentral chapters: %w", err)
 	}
@@ -181,7 +181,7 @@ func FetchWeebCentralPages(ctx context.Context, client *http.Client, chapterID s
 	base := strings.TrimRight(WeebCentralBaseURL, "/")
 	u := fmt.Sprintf("%s/chapters/%s/images?is_prev=False&current_page=1&reading_style=long_strip", base, url.PathEscape(chapterID))
 
-	body, err := doMangaGET(ctx, client, u, base+"/chapters/"+url.PathEscape(chapterID))
+	body, err := doMangaGETForSite(ctx, client, u, base+"/chapters/"+url.PathEscape(chapterID), "weebcentral")
 	if err != nil {
 		return nil, fmt.Errorf("WeebCentral pages: %w", err)
 	}
@@ -207,6 +207,10 @@ func FetchWeebCentralPages(ctx context.Context, client *http.Client, chapterID s
 }
 
 func doMangaGET(ctx context.Context, client *http.Client, targetURL, referer string) ([]byte, error) {
+	return doMangaGETForSite(ctx, client, targetURL, referer, "")
+}
+
+func doMangaGETForSite(ctx context.Context, client *http.Client, targetURL, referer, site string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
 		return nil, err
@@ -215,6 +219,9 @@ func doMangaGET(ctx context.Context, client *http.Client, targetURL, referer str
 	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8")
 	if referer != "" {
 		req.Header.Set("Referer", referer)
+	}
+	if site != "" {
+		ApplySiteAuth(req, site)
 	}
 
 	resp, err := client.Do(req)

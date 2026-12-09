@@ -1116,7 +1116,7 @@ func localHistoryPath(storagePath string) string {
 }
 
 func writeLastPlayedAnimeID(storagePath string, anilistID int) {
-	if anilistID <= 0 {
+	if IsPrivateSession() || anilistID <= 0 {
 		return
 	}
 	storagePath = strings.TrimSpace(os.ExpandEnv(storagePath))

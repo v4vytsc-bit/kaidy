@@ -18,8 +18,9 @@ type mockBackend struct {
 	savedEnts []TrackerEntryUpdate
 	openedURL []AnimeItem
 	mangaList []MangaItem
-	readCalls int
-	dlMgr     *downloader.Manager
+	readCalls   int
+	privateMode bool
+	dlMgr       *downloader.Manager
 	themeDir  string
 }
 
@@ -31,6 +32,7 @@ func (b *mockBackend) DownloadManager() *downloader.Manager     { return b.dlMgr
 func (b *mockBackend) CoverRenderer() *cover.Renderer           { return nil }
 func (b *mockBackend) ThemeConfigDir() string                   { return b.themeDir }
 func (b *mockBackend) Version() string                          { return "1.1.0-test" }
+func (b *mockBackend) PrivateMode() bool                        { return b.privateMode }
 func (b *mockBackend) StartTab() string                         { return "" }
 func (b *mockBackend) ContinueLast() (*AnimeItem, int, bool)    { return nil, 0, false }
 func (b *mockBackend) UpdateProgress(context.Context, AnimeItem, int) error {

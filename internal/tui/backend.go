@@ -37,4 +37,5 @@ type Backend interface {
 	CoverRenderer() *cover.Renderer
 	ThemeConfigDir() string
 	Version() string
+	PrivateMode() bool
 }

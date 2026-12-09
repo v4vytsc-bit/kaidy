@@ -83,6 +83,9 @@ func ClearLogFile(logFile string) error {
 
 // LogData logs the input data into a specified log file with the format [LOG] time lineNumber: logData
 func Log(data interface{}) error {
+	if IsPrivateSession() {
+		return nil
+	}
 	logFile := GetGlobalLogFile()
 	// Open or create the log file
 	file, err := os.OpenFile(logFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0666)
@@ -1328,13 +1331,15 @@ func StartKaidy(userKaidyConfig *KaidyConfig, anime *Anime) string {
 	}()
 
 	// Write anime.AnilistId to kaidy_id in the storage path
-	idFilePath := filepath.Join(os.ExpandEnv(userKaidyConfig.StoragePath), "kaidy_id")
-	Log(fmt.Sprintf("idFilePath: %v", idFilePath))
-	if err := os.MkdirAll(filepath.Dir(idFilePath), 0755); err != nil {
-		Log(fmt.Sprintf("Failed to create directory for kaidy_id: %v", err))
-	} else {
-		if err := os.WriteFile(idFilePath, []byte(fmt.Sprintf("%d", anilistID)), 0644); err != nil {
-			Log(fmt.Sprintf("Failed to write AnilistId to file: %v", err))
+	if !IsPrivateSession() {
+		idFilePath := filepath.Join(os.ExpandEnv(userKaidyConfig.StoragePath), "kaidy_id")
+		Log(fmt.Sprintf("idFilePath: %v", idFilePath))
+		if err := os.MkdirAll(filepath.Dir(idFilePath), 0755); err != nil {
+			Log(fmt.Sprintf("Failed to create directory for kaidy_id: %v", err))
+		} else {
+			if err := os.WriteFile(idFilePath, []byte(fmt.Sprintf("%d", anilistID)), 0644); err != nil {
+				Log(fmt.Sprintf("Failed to write AnilistId to file: %v", err))
+			}
 		}
 	}
 

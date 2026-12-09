@@ -4,15 +4,179 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 )
 
-// ComixBaseURL can be overridden in unit tests for mock comix.to servers.
-var ComixBaseURL = "https://comix.to"
+const (
+	defaultComixBaseURL = "https://comix.li"
+	comixCacheTTL       = 30 * time.Minute
+)
+
+var (
+	// ComixBaseURL can be overridden in unit tests or config for a fixed Comix mirror.
+	ComixBaseURL = defaultComixBaseURL
+	// ComixDirectoryURL hosts the official active mirror list for Comix.
+	ComixDirectoryURL = "https://mycomix.info"
+
+	defaultComixMirrors = []string{
+		"https://comix.li",
+		"https://comix.st",
+		"https://comix.ws",
+	}
+
+	comixDataCopyRE = regexp.MustCompile(`(?i)data-copy=["'](https?://[^"']+)["']`)
+	comixDomainHref = regexp.MustCompile(`(?i)href=["'](https?://(?:[a-z0-9-]+\.)*comix\.[a-z0-9.-]+)["']`)
+
+	comixDomainCache struct {
+		mu        sync.RWMutex
+		domains   []string
+		fetchedAt time.Time
+	}
+)
+
+// ResetComixDomainCache clears the cached mycomix.info domain list (used in tests).
+func ResetComixDomainCache() {
+	comixDomainCache.mu.Lock()
+	defer comixDomainCache.mu.Unlock()
+	comixDomainCache.domains = nil
+	comixDomainCache.fetchedAt = time.Time{}
+}
+
+// ResolveComixDomains discovers currently active Comix domains from mycomix.info
+// with a 30-minute TTL cache and static mirror fallbacks.
+func ResolveComixDomains(ctx context.Context, client *http.Client) []string {
+	trimmed := strings.TrimRight(strings.TrimSpace(ComixBaseURL), "/")
+	if trimmed != "" && trimmed != defaultComixBaseURL {
+		return []string{trimmed}
+	}
+	if sess, ok := GetSiteSession("comix"); ok && sess.BaseURL != "" {
+		return []string{strings.TrimRight(sess.BaseURL, "/")}
+	}
+
+	comixDomainCache.mu.RLock()
+	if len(comixDomainCache.domains) > 0 && time.Since(comixDomainCache.fetchedAt) < comixCacheTTL {
+		out := append([]string(nil), comixDomainCache.domains...)
+		comixDomainCache.mu.RUnlock()
+		return out
+	}
+	comixDomainCache.mu.RUnlock()
+
+	if client == nil {
+		client = http.DefaultClient
+	}
+	dirURL := strings.TrimRight(strings.TrimSpace(ComixDirectoryURL), "/")
+	if dirURL != "" {
+		if body, err := doMangaGETForSite(ctx, client, dirURL, dirURL+"/", ""); err == nil {
+			if parsed := parseComixDirectoryHTML(string(body)); len(parsed) > 0 {
+				comixDomainCache.mu.Lock()
+				comixDomainCache.domains = parsed
+				comixDomainCache.fetchedAt = time.Now()
+				comixDomainCache.mu.Unlock()
+				return append([]string(nil), parsed...)
+			}
+		}
+	}
+
+	return append([]string(nil), defaultComixMirrors...)
+}
+
+func parseComixDirectoryHTML(rawHTML string) []string {
+	var out []string
+	seen := make(map[string]bool)
+	add := func(raw string) {
+		u := strings.TrimRight(strings.TrimSpace(raw), "/")
+		low := strings.ToLower(u)
+		if u == "" || !strings.HasPrefix(low, "http") || strings.Contains(low, "mycomix.info") {
+			return
+		}
+		if !strings.Contains(low, "comix.") {
+			return
+		}
+		if !seen[u] {
+			seen[u] = true
+			out = append(out, u)
+		}
+	}
+	for _, m := range comixDataCopyRE.FindAllStringSubmatch(rawHTML, -1) {
+		if len(m) > 1 {
+			add(m[1])
+		}
+	}
+	for _, m := range comixDomainHref.FindAllStringSubmatch(rawHTML, -1) {
+		if len(m) > 1 {
+			add(m[1])
+		}
+	}
+	return out
+}
+
+func doComixAPI(ctx context.Context, client *http.Client, apiSuffix string) ([]byte, string, error) {
+	if client == nil {
+		client = http.DefaultClient
+	}
+	domains := ResolveComixDomains(ctx, client)
+	versions := []string{"/api/v1", "/api/v2"}
+	if strings.TrimRight(ComixBaseURL, "/") != defaultComixBaseURL {
+		versions = []string{"/api/v2", "/api/v1"}
+	}
+
+	var lastErr error
+	for _, base := range domains {
+		for _, ver := range versions {
+			fullURL := base + ver + apiSuffix
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, fullURL, nil)
+			if err != nil {
+				lastErr = err
+				continue
+			}
+			req.Header.Set("User-Agent", defaultMangaUA)
+			req.Header.Set("Accept", "application/json, text/plain, */*")
+			req.Header.Set("Referer", base+"/")
+			ApplySiteAuth(req, "comix")
+			if sess, ok := GetSiteSession("comix"); ok && sess.Token != "" && req.Header.Get("X-Token") == "" {
+				req.Header.Set("X-Token", sess.Token)
+			}
+
+			resp, err := client.Do(req)
+			if err != nil {
+				lastErr = err
+				break // transport error on this mirror -> try next mirror
+			}
+			body, readErr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+			resp.Body.Close()
+			if readErr != nil {
+				lastErr = readErr
+				continue
+			}
+
+			if resp.StatusCode == http.StatusNotFound {
+				lastErr = fmt.Errorf("HTTP 404")
+				continue // try alternate API version path (/api/v1 <-> /api/v2)
+			}
+			if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden ||
+				strings.Contains(string(body), `"missing_token"`) {
+				return nil, base, fmt.Errorf("comix requires a session token/cookie (run 'kaidy -manga-login comix')")
+			}
+			if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+				lastErr = fmt.Errorf("HTTP %d", resp.StatusCode)
+				break
+			}
+			return body, base, nil
+		}
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("no active Comix mirror reachable")
+	}
+	return nil, defaultComixBaseURL, lastErr
+}
 
 type comixSearchResponse struct {
 	Result struct {
@@ -69,7 +233,7 @@ type comixPagesResponse struct {
 	Images []json.RawMessage `json:"images"`
 }
 
-// SearchComix queries comix.to for English manga, manhwa, and webtoons.
+// SearchComix queries Comix mirrors (resolved via mycomix.info) for English manga/manhwa.
 func SearchComix(ctx context.Context, client *http.Client, query string, limit int) ([]Manga, error) {
 	if client == nil {
 		client = http.DefaultClient
@@ -77,18 +241,17 @@ func SearchComix(ctx context.Context, client *http.Client, query string, limit i
 	if limit <= 0 || limit > 40 {
 		limit = 20
 	}
-	base := strings.TrimRight(ComixBaseURL, "/")
-	u := fmt.Sprintf("%s/api/v2/manga?keyword=%s&limit=%d&order[relevance]=desc",
-		base, url.QueryEscape(strings.TrimSpace(query)), limit)
+	suffix := fmt.Sprintf("/manga?keyword=%s&limit=%d&order[relevance]=desc",
+		url.QueryEscape(strings.TrimSpace(query)), limit)
 
-	body, err := doMangaGET(ctx, client, u, base+"/")
+	body, _, err := doComixAPI(ctx, client, suffix)
 	if err != nil {
-		return nil, fmt.Errorf("comix.to search: %w", err)
+		return nil, fmt.Errorf("comix search: %w", err)
 	}
 
 	var parsed comixSearchResponse
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return nil, fmt.Errorf("comix.to search decode: %w", err)
+		return nil, fmt.Errorf("comix search decode: %w", err)
 	}
 	items := parsed.Result.Items
 	if len(items) == 0 {
@@ -118,35 +281,34 @@ func SearchComix(ctx context.Context, client *http.Client, query string, limit i
 			CoverURL:      firstNonEmpty(it.Poster.Large, it.Poster.Medium),
 			TotalChapters: int(it.LatestChapter),
 			Year:          it.Year,
-			Source:        "comix.to",
+			Source:        "Comix",
 		})
 	}
 	return out, nil
 }
 
-// ListComixChapters lists English chapters for a comix.to manga hash_id sorted ascending.
+// ListComixChapters lists English chapters for a Comix manga hash_id sorted ascending.
 func ListComixChapters(ctx context.Context, client *http.Client, hashID, lang string) ([]Chapter, error) {
 	if client == nil {
 		client = http.DefaultClient
 	}
 	hashID = strings.TrimSpace(hashID)
 	if hashID == "" {
-		return nil, fmt.Errorf("missing comix.to hash ID")
+		return nil, fmt.Errorf("missing comix hash ID")
 	}
 	if strings.TrimSpace(lang) == "" {
 		lang = "en"
 	}
 
-	base := strings.TrimRight(ComixBaseURL, "/")
-	u := fmt.Sprintf("%s/api/v2/manga/%s/chapters?limit=100&page=1&order[number]=asc", base, url.PathEscape(hashID))
-	body, err := doMangaGET(ctx, client, u, base+"/")
+	suffix := fmt.Sprintf("/manga/%s/chapters?limit=100&page=1&order[number]=asc", url.PathEscape(hashID))
+	body, base, err := doComixAPI(ctx, client, suffix)
 	if err != nil {
-		return nil, fmt.Errorf("comix.to chapters: %w", err)
+		return nil, fmt.Errorf("comix chapters: %w", err)
 	}
 
 	var parsed comixChaptersResponse
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return nil, fmt.Errorf("comix.to chapters decode: %w", err)
+		return nil, fmt.Errorf("comix chapters decode: %w", err)
 	}
 	items := parsed.Result.Items
 	if len(items) == 0 {
@@ -203,26 +365,25 @@ func ListComixChapters(ctx context.Context, client *http.Client, hashID, lang st
 	return out, nil
 }
 
-// FetchComixPages resolves ordered page image URLs for one comix.to chapter.
+// FetchComixPages resolves ordered page image URLs for one Comix chapter.
 func FetchComixPages(ctx context.Context, client *http.Client, chapterID string) ([]string, error) {
 	if client == nil {
 		client = http.DefaultClient
 	}
 	chapterID = strings.TrimSpace(chapterID)
 	if chapterID == "" {
-		return nil, fmt.Errorf("missing comix.to chapter ID")
+		return nil, fmt.Errorf("missing comix chapter ID")
 	}
-	base := strings.TrimRight(ComixBaseURL, "/")
-	u := fmt.Sprintf("%s/api/v2/chapters/%s", base, url.PathEscape(chapterID))
 
-	body, err := doMangaGET(ctx, client, u, base+"/")
+	suffix := fmt.Sprintf("/chapters/%s", url.PathEscape(chapterID))
+	body, base, err := doComixAPI(ctx, client, suffix)
 	if err != nil {
-		return nil, fmt.Errorf("comix.to pages: %w", err)
+		return nil, fmt.Errorf("comix pages: %w", err)
 	}
 
 	var parsed comixPagesResponse
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return nil, fmt.Errorf("comix.to pages decode: %w", err)
+		return nil, fmt.Errorf("comix pages decode: %w", err)
 	}
 	rawImages := parsed.Result.Images
 	if len(rawImages) == 0 {
@@ -244,7 +405,7 @@ func FetchComixPages(ctx context.Context, client *http.Client, chapterID string)
 		}
 	}
 	if len(pages) == 0 {
-		return nil, fmt.Errorf("no image pages found for comix.to chapter %s", chapterID)
+		return nil, fmt.Errorf("no image pages found for comix chapter %s", chapterID)
 	}
 	return pages, nil
 }

@@ -64,7 +64,7 @@ func exitWithRestore(code int) {
 		}
 		// Queued tracker writes would die with the process; give them a
 		// bounded moment (shorter when the user interrupted).
-		if PendingProgressWrites() > 0 {
+		if PendingProgressWrites() > 0 && !IsPrivateSession() {
 			timeout := progressFlushTimeout
 			if code == 130 {
 				timeout = 3 * time.Second
@@ -74,6 +74,7 @@ func exitWithRestore(code int) {
 				fmt.Fprintln(os.Stderr, "Tracker did not respond in time; local history is saved.")
 			}
 		}
+		CleanupPrivateSession()
 		os.Exit(code)
 	})
 }

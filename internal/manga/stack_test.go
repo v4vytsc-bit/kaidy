@@ -184,9 +184,16 @@ func TestMangaStackFallbackOnDMCAGaps(t *testing.T) {
 	}))
 	defer cxSrv.Close()
 
-	prevMD, prevWC, prevCX := BaseURL, WeebCentralBaseURL, ComixBaseURL
-	BaseURL, WeebCentralBaseURL, ComixBaseURL = mdSrv.URL, wcSrv.URL, cxSrv.URL
-	defer func() { BaseURL, WeebCentralBaseURL, ComixBaseURL = prevMD, prevWC, prevCX }()
+	mdotSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "down", http.StatusInternalServerError)
+	}))
+	defer mdotSrv.Close()
+
+	prevMD, prevWC, prevMDot, prevCX := BaseURL, WeebCentralBaseURL, MangaDotBaseURL, ComixBaseURL
+	BaseURL, WeebCentralBaseURL, MangaDotBaseURL, ComixBaseURL = mdSrv.URL, wcSrv.URL, mdotSrv.URL, cxSrv.URL
+	defer func() {
+		BaseURL, WeebCentralBaseURL, MangaDotBaseURL, ComixBaseURL = prevMD, prevWC, prevMDot, prevCX
+	}()
 
 	item := Manga{ID: "al-manga:1", Title: "Dandadan"}
 
@@ -196,10 +203,203 @@ func TestMangaStackFallbackOnDMCAGaps(t *testing.T) {
 		t.Fatalf("expected WeebCentral fallback, got prov=%q len=%d err=%v", prov, len(chaps), err)
 	}
 
-	// Case B: WeebCentral also fails -> falls back to comix.to.
+	// Case B: WeebCentral and MangaDot fail -> falls back to Comix.
 	wcFail = true
 	chaps, prov, _, err = FetchChaptersStack(context.Background(), mdSrv.Client(), item, "stacked", "en")
 	if err != nil || prov != "comix" || len(chaps) != 1 {
-		t.Fatalf("expected comix.to fallback, got prov=%q len=%d err=%v", prov, len(chaps), err)
+		t.Fatalf("expected comix fallback, got prov=%q len=%d err=%v", prov, len(chaps), err)
+	}
+}
+
+func TestResolveComixDomainsFromMyComixInfoAndAuth(t *testing.T) {
+	dirSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`
+			<a href="https://comix.li" data-copy="https://comix.li">comix.li</a>
+			<a href="https://comix.st" data-copy="https://comix.st">comix.st</a>
+			<button data-copy="https://mycomix.info/">copy dir</button>
+		`))
+	}))
+	defer dirSrv.Close()
+
+	prevDir, prevBase := ComixDirectoryURL, ComixBaseURL
+	ComixDirectoryURL = dirSrv.URL
+	ComixBaseURL = defaultComixBaseURL
+	SetSiteSessionsForTest(nil)
+	ResetComixDomainCache()
+	t.Cleanup(func() {
+		ComixDirectoryURL = prevDir
+		ComixBaseURL = prevBase
+		SetSiteSessionsForTest(nil)
+		ResetComixDomainCache()
+	})
+
+	domains := ResolveComixDomains(context.Background(), dirSrv.Client())
+	if len(domains) != 2 || domains[0] != "https://comix.li" || domains[1] != "https://comix.st" {
+		t.Fatalf("unexpected resolved Comix domains: %#v", domains)
+	}
+
+	// Verify Comix missing_token gives helpful -manga-login hint, and saved token attaches auth headers.
+	var sawAuth bool
+	comixSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer tok123" || r.Header.Get("Cookie") != "sid=abc" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"message":"Missing token.","code":"missing_token"}`))
+			return
+		}
+		sawAuth = true
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"result": map[string]any{"items": []map[string]any{{"hash_id": "cx1", "title": "Berserk"}}},
+		})
+	}))
+	defer comixSrv.Close()
+
+	ComixBaseURL = comixSrv.URL
+	if _, err := SearchComix(context.Background(), comixSrv.Client(), "berserk", 5); err == nil || !strings.Contains(err.Error(), "kaidy -manga-login comix") {
+		t.Fatalf("expected missing_token login hint, got %v", err)
+	}
+
+	SetSiteSessionsForTest(map[string]SiteSession{"comix": {Cookie: "sid=abc", Token: "tok123"}})
+	items, err := SearchComix(context.Background(), comixSrv.Client(), "berserk", 5)
+	if err != nil || !sawAuth || len(items) != 1 || items[0].Source != "Comix" {
+		t.Fatalf("authenticated SearchComix failed: items=%+v sawAuth=%v err=%v", items, sawAuth, err)
+	}
+}
+
+func TestMangaDotTurboStreamAndSiteSessions(t *testing.T) {
+	// Turbo-stream index array fixtures matching React Router v7 .data responses.
+	searchStream := []any{
+		map[string]any{"_1": 2},
+		"pages/SearchPage",
+		map[string]any{"_3": 4},
+		"data",
+		map[string]any{"_5": 6},
+		"payload",
+		map[string]any{"_7": 8},
+		"manga_list",
+		[]any{9},
+		map[string]any{
+			"_10": 11, "_12": 13, "_14": 15, "_16": 17, "_18": 19,
+			"_20": 21, "_22": 23, "_24": 25, "_26": 27, "_28": 29,
+		},
+		"id", 115,
+		"title", "BERSERK",
+		"title_romanized", "Kenpuu Denki Berserk",
+		"photo", "/uploads/berserk.jpg",
+		"status", "Ongoing",
+		"content_rating", "erotica",
+		"latest_chapter_number", 386,
+		"avg_rating", 9.4,
+		"year", 1989,
+		"genres", []any{30, 31},
+		"Action", "Seinen",
+	}
+
+	chaptersStream := []any{
+		map[string]any{"_1": 2},
+		"pages/MangaDetailPage",
+		map[string]any{"_3": 4},
+		"data",
+		map[string]any{"_5": 6},
+		"chapterHead",
+		map[string]any{"_7": 8},
+		"rows",
+		[]any{9, 10},
+		map[string]any{
+			"_11": 12, "_13": 14, "_15": 16, "_17": 18, "_19": 20, "_21": 22, "_23": 24,
+		},
+		map[string]any{
+			"_11": 25, "_13": 26, "_15": 27, "_17": 28, "_19": 20, "_21": 29, "_23": 24,
+		},
+		"id", 31794,
+		"chapter_number", 1,
+		"chapter_title", "The Black Swordsman",
+		"language", "en",
+		"group_name", "Official",
+		"page_count", 56,
+		"source", "user",
+		99999,
+		2,
+		"Capitulo 2",
+		"es",
+		"SpanishGroup",
+	}
+
+	pagesStream := []any{
+		map[string]any{"_1": 2},
+		"pages/ChapterReaderPage",
+		map[string]any{"_3": 4},
+		"data",
+		map[string]any{"_5": 6},
+		"chapter",
+		map[string]any{"_7": 8},
+		"images",
+		[]any{9},
+		map[string]any{"_10": 11},
+		"url", "/chapters/manga_115/ch1/001.webp",
+	}
+
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/search.data":
+			_ = json.NewEncoder(w).Encode(searchStream)
+		case "/manga/115.data":
+			_ = json.NewEncoder(w).Encode(chaptersStream)
+		case "/chapter/31794.data":
+			if r.URL.Query().Get("source") != "user" {
+				http.Error(w, "missing source", http.StatusBadRequest)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(pagesStream)
+		case "/chapters/manga_115/ch1/001.webp":
+			_, _ = w.Write([]byte("MDOTPAGE"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	prevMDot := MangaDotBaseURL
+	MangaDotBaseURL = srv.URL
+	SetSiteSessionsForTest(nil)
+	t.Cleanup(func() {
+		MangaDotBaseURL = prevMDot
+		SetSiteSessionsForTest(nil)
+	})
+
+	results, err := SearchMangaDot(context.Background(), srv.Client(), "berserk", 10)
+	if err != nil || len(results) != 1 || results[0].Provider != "mangadot" || results[0].ContentRating != "18+" {
+		t.Fatalf("unexpected SearchMangaDot results: %+v err=%v", results, err)
+	}
+	chaps, err := ListMangaDotChapters(context.Background(), srv.Client(), "115", "en")
+	if err != nil || len(chaps) != 1 || chaps[0].ID != "31794|user" {
+		t.Fatalf("expected strict English MangaDot chapter 31794|user, got %+v err=%v", chaps, err)
+	}
+	dir, pages, err := DownloadChapterStack(context.Background(), srv.Client(), "BERSERK", chaps[0], t.TempDir())
+	if err != nil || len(pages) != 1 {
+		t.Fatalf("DownloadChapterStack MangaDot failed: err=%v pages=%v", err, pages)
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, "001.webp")); statErr != nil {
+		t.Fatalf("expected downloaded page 001.webp: %v", statErr)
+	}
+
+	// Test SiteSession persistence & 0600 permissions.
+	storage := t.TempDir()
+	if err := SaveSiteSession(storage, "mangadot", SiteSession{Cookie: "session=xyz", Token: "t1"}); err != nil {
+		t.Fatalf("SaveSiteSession failed: %v", err)
+	}
+	SetSiteSessionsForTest(nil)
+	if err := LoadSiteSessions(storage); err != nil {
+		t.Fatalf("LoadSiteSessions failed: %v", err)
+	}
+	sess, ok := GetSiteSession("mangadot")
+	if !ok || sess.Cookie != "session=xyz" || sess.Token != "t1" {
+		t.Fatalf("loaded session mismatch: %+v ok=%v", sess, ok)
+	}
+	if err := ClearSiteSession(storage, "mangadot"); err != nil {
+		t.Fatalf("ClearSiteSession failed: %v", err)
+	}
+	if _, ok := GetSiteSession("mangadot"); ok {
+		t.Fatal("expected session cleared")
 	}
 }

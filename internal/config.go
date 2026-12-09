@@ -818,14 +818,16 @@ func EffectiveMetadataSource(config *KaidyConfig) string {
 }
 
 // NormalizeMangaProvider normalizes MangaProvider config values into "stacked",
-// "mangadex", "weebcentral", or "comix".
+// "mangadex", "weebcentral", "mangadot", or "comix".
 func NormalizeMangaProvider(value string) string {
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "mangadex", "md":
 		return "mangadex"
 	case "weebcentral", "weeb-central", "wc":
 		return "weebcentral"
-	case "comix", "comix.to", "cx":
+	case "mangadot", "mangadot.net", "mangadot.to", "mdot":
+		return "mangadot"
+	case "comix", "comix.li", "comix.st", "comix.ws", "comix.to", "cx":
 		return "comix"
 	default:
 		return "stacked"

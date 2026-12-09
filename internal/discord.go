@@ -34,6 +34,9 @@ func DiscordPresence(anime Anime, IsPaused bool, currentPosition int, totalDurat
 }
 
 func DiscordPresenceWithForce(anime Anime, IsPaused bool, currentPosition int, totalDuration int, clientId string, forceUpdate bool) error {
+	if IsPrivateSession() {
+		return nil
+	}
 	// Ensure client is logged in
 	if discordClient == nil || !isLoggedIn {
 		if err := LoginClient(clientId); err != nil {

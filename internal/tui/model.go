@@ -490,9 +490,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.setStatus(fmt.Sprintf("Chapter %s: %v", msg.chapter, msg.err), true)
 			return m, nil
 		}
-		if msg.synced {
+		switch {
+		case m.backend.PrivateMode():
+			m.setStatus(fmt.Sprintf("Opened %s Ch. %s (private -nh: not synced or saved)", msg.title, msg.chapter), false)
+		case msg.synced:
 			m.setStatus(fmt.Sprintf("Opened %s Ch. %s (synced to AniList)", msg.title, msg.chapter), false)
-		} else {
+		default:
 			m.setStatus(fmt.Sprintf("Opened %s Ch. %s (%s)", msg.title, msg.chapter, msg.dir), false)
 		}
 		return m, nil
@@ -1669,6 +1672,9 @@ func (m Model) renderHeader() string {
 		}
 	}
 	brand := m.styles.TitleBanner.Render("KAIDY")
+	if m.backend.PrivateMode() {
+		brand = lipgloss.JoinHorizontal(lipgloss.Center, brand, " ", m.styles.Warning.Render("[PRIVATE · -nh]"))
+	}
 	qual := m.settings.StreamQuality
 	if qual == "" {
 		qual = "best"

@@ -63,7 +63,15 @@ func PrepareDirectCLIPlayback(config *KaidyConfig, query string, episodeNum int,
 	}
 
 	mode := normalizeTranslationType(config.SubOrDub)
-	KaidyOut(fmt.Sprintf("Direct launch: %s — Episode %d (%s)", chosen.DisplayTitle(), ep, strings.ToUpper(mode)))
+	prefix := "Direct launch"
+	resume := episodeNum <= 0
+	untracked := !chosen.IsTracked
+	if IsPrivateSession() {
+		prefix = "Private launch (-nh)"
+		resume = false
+		untracked = true
+	}
+	KaidyOut(fmt.Sprintf("%s: %s — Episode %d (%s)", prefix, chosen.DisplayTitle(), ep, strings.ToUpper(mode)))
 
 	return PreparePlaybackFromTUI(config, &tui.PlaybackRequest{
 		Anime: chosen,
@@ -72,8 +80,8 @@ func PrepareDirectCLIPlayback(config *KaidyConfig, query string, episodeNum int,
 			Label:  strconv.Itoa(ep),
 			Mode:   mode,
 		},
-		Resume:    episodeNum <= 0,
-		Untracked: !chosen.IsTracked,
+		Resume:    resume,
+		Untracked: untracked,
 	}, anime, user, databaseAnimes)
 }
 

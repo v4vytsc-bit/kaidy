@@ -255,7 +255,10 @@ kaidy -theme catppuccin       # Launch with a theme preset
 | `-image-preview` / `-no-image-preview` | `false` | Enable / disable Rofi cover art previews |
 | `-quality` | `best` | Preferred stream & download quality: `best`, `1080p`, `720p`, `480p`, `360p`, `worst` |
 | `-theme` | `kaizen` | Theme preset: `kaizen`, `catppuccin`, `tokyo-night`, `nord`, `dracula` |
-| `-image-protocol` | `auto` | Inline cover protocol: `auto`, `kitty`, `sixel`, `halfblock`, `ascii`, `off` |
+| `-image-protocol` | `auto` | Inline cover protocol: `auto`, `kitty`, `sixel`, `ueberzug`, `halfblock`, `ascii`, `off` |
+| `-manga` / `-manga-provider` | `stacked` | Built-in Manga Reader (`MangaDex` → `WeebCentral` → `MangaDot` → `Comix` via `mycomix.info`) |
+| `-manga-login` | `false` | Configure optional site login cookies/tokens for MangaDot, Comix, WeebCentral, or MangaDex |
+| `-nh` / `-no-history` / `-private` | `false` | Private session for anime & manga: disables AniList/MAL updates, local history, and Discord RPC |
 | `-download-dir` | `$HOME/Videos/kaidy` | Base folder for downloaded episodes |
 | `-sub` / `-dub` | `sub` | Preferred audio track |
 | `-softsub` / `-hardsub` | `ask` | Preferred subtitle style when both exist |

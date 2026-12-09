@@ -758,6 +758,9 @@ func SearchAnimeByTitle(jsonData map[string]interface{}, searchTitle string) []m
 
 // Function to update anime progress
 func UpdateAniListAnimeProgress(token string, mediaID, progress int) error {
+	if IsPrivateSession() {
+		return nil
+	}
 	err := SaveAniListAnimeListEntry(token, mediaID, nil, &progress, nil, nil, nil, nil)
 	if err != nil {
 		return err
@@ -768,6 +771,9 @@ func UpdateAniListAnimeProgress(token string, mediaID, progress int) error {
 }
 
 func UpdateAniListAnimeStatus(token string, mediaID int, status string) error {
+	if IsPrivateSession() {
+		return nil
+	}
 	err := SaveAniListAnimeListEntry(token, mediaID, &status, nil, nil, nil, nil, nil)
 	if err != nil {
 		return fmt.Errorf("failed to update anime status: %w", err)
@@ -787,6 +793,9 @@ func UpdateAniListAnimeStatus(token string, mediaID int, status string) error {
 }
 
 func SaveAniListAnimeListEntry(token string, mediaID int, status *string, progress *int, repeat *int, score *float64, startedAt *FuzzyDate, completedAt *FuzzyDate) error {
+	if IsPrivateSession() {
+		return nil
+	}
 	url := "https://graphql.anilist.co"
 	query := `
 	mutation(
@@ -888,6 +897,9 @@ func CompleteAniListAnimeRewatch(token string, anime Anime) error {
 
 // Function to rate an anime on AniList
 func RateAniListAnime(token string, mediaID int) error {
+	if IsPrivateSession() {
+		return nil
+	}
 	score, err := promptAnimeScoreValue()
 	if err != nil {
 		return err
@@ -1611,6 +1623,9 @@ func AddAniListAnimeToList(animeID int, status string, token string) error {
 }
 
 func DeleteAniListListEntry(token string, listID int) error {
+	if IsPrivateSession() {
+		return nil
+	}
 	url := "https://graphql.anilist.co"
 	query := `
 	mutation ($id: Int) {

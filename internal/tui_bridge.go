@@ -58,8 +58,13 @@ func (b *TUIBridge) StartTab() string {
 
 // NewTUIBridge constructs a TUIBridge and wires live library refresh + downloader.
 func NewTUIBridge(config *KaidyConfig, configPath string, user *User, databaseAnimes *[]Anime, version string) *TUIBridge {
-	home, _ := os.UserHomeDir()
-	cacheDir := filepath.Join(home, ".cache", "kaidy", "images")
+	var cacheDir string
+	if IsPrivateSession() {
+		cacheDir = filepath.Join(PrivateSessionDir(), "covers")
+	} else {
+		home, _ := os.UserHomeDir()
+		cacheDir = filepath.Join(home, ".cache", "kaidy", "images")
+	}
 
 	b := &TUIBridge{
 		config:         config,
@@ -996,6 +1001,9 @@ func (b *TUIBridge) resolveStreamForDownload(ctx context.Context, req downloader
 }
 
 func (b *TUIBridge) UpdateProgress(ctx context.Context, item tui.AnimeItem, newProgress int) error {
+	if IsPrivateSession() {
+		return fmt.Errorf("private session (-nh): AniList/MAL updates are disabled")
+	}
 	if item.AnilistID <= 0 {
 		return fmt.Errorf("untracked anime cannot sync remote progress")
 	}
@@ -1046,6 +1054,9 @@ func statusFromCategory(cat string) string {
 }
 
 func (b *TUIBridge) SaveTrackerEntry(ctx context.Context, upd tui.TrackerEntryUpdate) error {
+	if IsPrivateSession() {
+		return fmt.Errorf("private session (-nh): AniList/MAL updates are disabled")
+	}
 	if upd.AnilistID <= 0 && upd.MalID <= 0 {
 		return fmt.Errorf("anime has no AniList or MyAnimeList ID")
 	}
@@ -1204,6 +1215,10 @@ func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 		b.detailsMu.Unlock()
 	}
 
+	if IsPrivateSession() {
+		return fmt.Errorf("private session (-nh): settings applied in memory only (not saved to disk)")
+	}
+
 	// Sync Start Menu / App Launcher icon if its state changed.
 	if s.StartMenuIcon != desktop.IsInstalled("") {
 		if s.StartMenuIcon {
@@ -1251,6 +1266,7 @@ func (b *TUIBridge) DownloadManager() *downloader.Manager { return b.dlManager }
 func (b *TUIBridge) CoverRenderer() *cover.Renderer       { return b.covers }
 func (b *TUIBridge) ThemeConfigDir() string               { return filepath.Dir(b.configPath) }
 func (b *TUIBridge) Version() string                      { return b.version }
+func (b *TUIBridge) PrivateMode() bool                    { return IsPrivateSession() }
 
 func mangaToTUI(m manga.Manga) tui.MangaItem {
 	return tui.MangaItem{
@@ -1356,6 +1372,9 @@ func (b *TUIBridge) ReadMangaChapter(ctx context.Context, item tui.MangaItem, ch
 			viewer = b.config.MangaViewer
 		}
 	}
+	if IsPrivateSession() {
+		baseDir = filepath.Join(PrivateSessionDir(), "manga")
+	}
 	src := ch.Source
 	if src == "" {
 		src = item.Provider
@@ -1374,8 +1393,10 @@ func (b *TUIBridge) ReadMangaChapter(ctx context.Context, item tui.MangaItem, ch
 	if err != nil {
 		return "", err
 	}
-	if chNum := int(ch.NumFloat); chNum > 0 && item.AnilistID > 0 {
-		_ = b.UpdateMangaProgress(ctx, item, chNum)
+	if !IsPrivateSession() {
+		if chNum := int(ch.NumFloat); chNum > 0 && item.AnilistID > 0 {
+			_ = b.UpdateMangaProgress(ctx, item, chNum)
+		}
 	}
 	if openErr := manga.OpenChapter(dir, pages, viewer); openErr != nil {
 		return dir, openErr
@@ -1384,6 +1405,9 @@ func (b *TUIBridge) ReadMangaChapter(ctx context.Context, item tui.MangaItem, ch
 }
 
 func (b *TUIBridge) UpdateMangaProgress(ctx context.Context, item tui.MangaItem, chapter int) error {
+	if IsPrivateSession() {
+		return fmt.Errorf("private session (-nh): AniList manga progress updates are disabled")
+	}
 	if item.AnilistID <= 0 || b.user == nil {
 		return nil
 	}
@@ -1427,10 +1451,10 @@ func PreparePlaybackFromTUI(config *KaidyConfig, req *tui.PlaybackRequest, anime
 	if anime.Ep.Number < 1 {
 		anime.Ep.Number = 1
 	}
-	anime.SkipRemoteSync = req.Untracked || item.AnilistID <= 0
+	anime.SkipRemoteSync = IsPrivateSession() || req.Untracked || item.AnilistID <= 0
 
 	// Restore local playback resume timestamp if watching the saved episode.
-	if req.Resume && databaseAnimes != nil && anime.AnilistId > 0 {
+	if !IsPrivateSession() && req.Resume && databaseAnimes != nil && anime.AnilistId > 0 {
 		if saved := LocalFindAnime(*databaseAnimes, anime.AnilistId, ""); saved != nil {
 			if anime.ProviderId == "" {
 				anime.ProviderId = saved.ProviderId
@@ -1466,7 +1490,7 @@ func PreparePlaybackFromTUI(config *KaidyConfig, req *tui.PlaybackRequest, anime
 	}
 
 	// Persist local history mapping.
-	if anime.AnilistId > 0 {
+	if !IsPrivateSession() && anime.AnilistId > 0 {
 		historyFile := filepath.Join(os.ExpandEnv(config.StoragePath), "kaidy_history.txt")
 		_ = LocalUpdateAnime(historyFile, anime.AnilistId, anime.ProviderId, anime.Ep.Number, anime.Ep.Player.PlaybackTime, anime.Ep.Duration, anime.ProviderName, GetAnimeName(*anime))
 	}

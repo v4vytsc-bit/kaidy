@@ -218,6 +218,10 @@ func (m Model) handleMangaKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				return m, tea.Batch(m.spinner.Tick, m.loadMangaChaptersCmd(sel))
 			}
 		case "+":
+			if m.backend.PrivateMode() {
+				m.setStatus("Private session (-nh): progress is not synced to AniList", false)
+				return m, nil
+			}
 			if m.mangaCursor >= 0 && m.mangaCursor < len(m.mangaList) {
 				sel := &m.mangaList[m.mangaCursor]
 				if sel.AnilistID <= 0 {
@@ -334,7 +338,9 @@ func normalizeSettingsMangaProvider(v string) string {
 		return "mangadex"
 	case "weebcentral", "weeb-central", "wc":
 		return "weebcentral"
-	case "comix", "comix.to", "cx":
+	case "mangadot", "mangadot.net", "mangadot.to", "mdot":
+		return "mangadot"
+	case "comix", "comix.li", "comix.st", "comix.ws", "comix.to", "cx":
 		return "comix"
 	default:
 		return "stacked"
@@ -342,7 +348,7 @@ func normalizeSettingsMangaProvider(v string) string {
 }
 
 func nextSettingsMangaProvider(cur string) string {
-	order := []string{"stacked", "mangadex", "weebcentral", "comix"}
+	order := []string{"stacked", "mangadex", "weebcentral", "mangadot", "comix"}
 	norm := normalizeSettingsMangaProvider(cur)
 	for i, v := range order {
 		if v == norm {
@@ -358,10 +364,12 @@ func mangaProviderDisplayName(prov string) string {
 		return "MangaDex (en)"
 	case "weebcentral":
 		return "WeebCentral"
+	case "mangadot":
+		return "MangaDot"
 	case "comix":
-		return "comix.to"
+		return "Comix"
 	default:
-		return "Auto: MD→WC→Comix"
+		return "Auto: MD→WC→MDot→Comix"
 	}
 }
 
@@ -434,7 +442,7 @@ func (m Model) renderMangaTab() string {
 	}
 	listPane := listBorder.Width(leftW - 2).Height(topH - 2).Render(strings.Join(listLines, "\n"))
 
-	// Bottom-left: Chapters (MangaDex / WeebCentral / comix.to)
+	// Bottom-left: Chapters (MangaDex / WeebCentral / MangaDot / Comix)
 	chapSrc := "MangaDex/Fallback"
 	if len(m.mangaChapters) > 0 && strings.TrimSpace(m.mangaChapters[0].Source) != "" {
 		chapSrc = mangaProviderDisplayName(m.mangaChapters[0].Source)

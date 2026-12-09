@@ -10,17 +10,19 @@ import (
 const defaultMangaUA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
 // ProviderOrder returns the ordered list of manga providers to query.
-// Default ("stacked") order: MangaDex (en) -> WeebCentral -> comix.to.
+// Default ("stacked") order: MangaDex (en) -> WeebCentral -> MangaDot -> Comix.
 func ProviderOrder(configured string) []string {
 	switch strings.ToLower(strings.TrimSpace(configured)) {
 	case "mangadex", "md":
 		return []string{"mangadex"}
 	case "weebcentral", "weeb-central", "wc":
 		return []string{"weebcentral"}
-	case "comix", "comix.to", "cx":
+	case "mangadot", "mangadot.net", "mangadot.to", "mdot":
+		return []string{"mangadot"}
+	case "comix", "comix.li", "comix.st", "comix.ws", "comix.to", "cx":
 		return []string{"comix"}
 	default:
-		return []string{"mangadex", "weebcentral", "comix"}
+		return []string{"mangadex", "weebcentral", "mangadot", "comix"}
 	}
 }
 
@@ -121,7 +123,7 @@ func FetchChaptersStack(ctx context.Context, client *http.Client, item Manga, co
 	if lastErr != nil {
 		return nil, "", "", lastErr
 	}
-	return nil, "", "", fmt.Errorf("no English chapters found for %q across MangaDex, WeebCentral, or comix.to", item.Title)
+	return nil, "", "", fmt.Errorf("no English chapters found for %q across MangaDex, WeebCentral, MangaDot, or Comix", item.Title)
 }
 
 // DownloadChapterStack resolves page URLs for ch according to ch.Source and downloads
@@ -139,7 +141,10 @@ func DownloadChapterStack(ctx context.Context, client *http.Client, mangaTitle s
 	case "weebcentral":
 		pages, err = FetchWeebCentralPages(ctx, client, ch.ID)
 		referer = firstNonEmpty(ch.Referer, strings.TrimRight(WeebCentralBaseURL, "/")+"/")
-	case "comix", "comix.to":
+	case "mangadot", "mangadot.net", "mangadot.to", "mdot":
+		pages, err = FetchMangaDotPages(ctx, client, ch.ID)
+		referer = firstNonEmpty(ch.Referer, strings.TrimRight(MangaDotBaseURL, "/")+"/")
+	case "comix", "comix.li", "comix.st", "comix.ws", "comix.to":
 		pages, err = FetchComixPages(ctx, client, ch.ID)
 		referer = firstNonEmpty(ch.Referer, strings.TrimRight(ComixBaseURL, "/")+"/")
 	default:
@@ -155,6 +160,8 @@ func searchProvider(ctx context.Context, client *http.Client, prov, query string
 	switch prov {
 	case "weebcentral":
 		return SearchWeebCentral(ctx, client, query, limit)
+	case "mangadot":
+		return SearchMangaDot(ctx, client, query, limit)
 	case "comix":
 		return SearchComix(ctx, client, query, limit)
 	default:
@@ -166,6 +173,8 @@ func listProviderChapters(ctx context.Context, client *http.Client, prov, provID
 	switch prov {
 	case "weebcentral":
 		return ListWeebCentralChapters(ctx, client, provID)
+	case "mangadot":
+		return ListMangaDotChapters(ctx, client, provID, lang)
 	case "comix":
 		return ListComixChapters(ctx, client, provID, lang)
 	default:
