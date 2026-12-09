@@ -3,7 +3,34 @@ package tui
 import (
 	"fmt"
 	"strings"
+	"time"
 )
+
+// DateValue represents a tracker FuzzyDate without coupling TUI to internal structs.
+type DateValue struct {
+	Year  int
+	Month int
+	Day   int
+}
+
+// IsZero reports whether all date fields are unset.
+func (d DateValue) IsZero() bool {
+	return d.Year == 0 && d.Month == 0 && d.Day == 0
+}
+
+// String formats DateValue as YYYY-MM-DD or "Not set".
+func (d DateValue) String() string {
+	if d.IsZero() {
+		return "Not set"
+	}
+	return fmt.Sprintf("%04d-%02d-%02d", d.Year, d.Month, d.Day)
+}
+
+// TodayDate returns today's local calendar date as a DateValue.
+func TodayDate() DateValue {
+	now := time.Now()
+	return DateValue{Year: now.Year(), Month: int(now.Month()), Day: now.Day()}
+}
 
 // AnimeItem is the unified metadata record shown in Library, Browse, and InfoBox.
 type AnimeItem struct {
@@ -18,16 +45,40 @@ type AnimeItem struct {
 	CoverURL       string
 	Format         string
 	Status         string
+	ListStatus     string
 	Score          float64
+	CommunityScore float64
+	MetaSource     string
 	TotalEpisodes  int
 	Progress       int
+	Repeat         int
+	StartedAt      DateValue
+	CompletedAt    DateValue
 	HasNewEpisodes bool
 	Genres         []string
+	Studios        []string
+	Season         string
+	Rank           int
 	Description    string
 	ListCategory   string
 	Year           int
 	IsTracked      bool
 	Rewatching     bool
+	DetailsLoaded  bool
+}
+
+// TrackerEntryUpdate describes a full entry edit saved to AniList / MyAnimeList / local history.
+type TrackerEntryUpdate struct {
+	AnilistID     int
+	MalID         int
+	Title         string
+	Status        string
+	Progress      int
+	TotalEpisodes int
+	Score         float64
+	Repeat        int
+	StartedAt     DateValue
+	CompletedAt   DateValue
 }
 
 // DisplayTitle returns the preferred non-empty display title.
@@ -103,6 +154,7 @@ type SettingsState struct {
 	SkipRecap                  bool
 	MpvEpisodePlaylist         bool
 	ImageProtocol              string
+	MetadataSource             string
 	Theme                      string
 	Provider                   string
 	TrackingRemote             string

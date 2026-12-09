@@ -57,14 +57,14 @@ func (b *InfoBox) SetSize(width, height int) {
 	if innerW < 10 {
 		innerW = 10
 	}
-	vpH := height - 12
+	vpH := height - 17
 	if vpH < 3 {
 		vpH = 3
 	}
 	b.viewport.Width = innerW
 	b.viewport.Height = vpH
 	if b.item != nil {
-		b.viewport.SetContent(wrapText(cleanSynopsis(b.item.Description), innerW))
+		b.viewport.SetContent(wrapText(b.synopsisText(), innerW))
 	}
 }
 
@@ -101,7 +101,7 @@ func (b *InfoBox) SetAnime(item *AnimeItem) {
 	if innerW < 10 {
 		innerW = 28
 	}
-	b.viewport.SetContent(wrapText(cleanSynopsis(cp.Description), innerW))
+	b.viewport.SetContent(wrapText(b.synopsisText(), innerW))
 	b.viewport.GotoTop()
 }
 
@@ -124,15 +124,13 @@ func (b *InfoBox) SetCoverError(url string) {
 	b.coverStatus = ""
 }
 
-// CoverDimensions returns the ideal cell dimensions for the cover pane.
+// CoverDimensions returns portrait 2:3 cell dimensions for the cover pane.
 func (b *InfoBox) CoverDimensions() (cols, rows int) {
-	cols = 18
-	if b.width < 46 {
-		cols = 12
-	}
-	rows = 9
-	if b.height < 16 {
-		rows = 6
+	cols = 22
+	rows = 14
+	if b.width < 52 || b.height < 18 {
+		cols = 16
+		rows = 10
 	}
 	return cols, rows
 }
@@ -208,14 +206,31 @@ func (b *InfoBox) View(proto cover.Protocol) string {
 	if item.Status != "" {
 		facts = append(facts, item.Status)
 	}
-	if item.Score > 0 {
-		facts = append(facts, fmt.Sprintf("★ %.1f", item.Score))
-	}
-	if item.Year > 0 {
+	if item.Season != "" && item.Year > 0 {
+		facts = append(facts, fmt.Sprintf("%s %d", strings.ToUpper(item.Season), item.Year))
+	} else if item.Year > 0 {
 		facts = append(facts, fmt.Sprintf("%d", item.Year))
 	}
 	if len(facts) > 0 {
 		metaLines = append(metaLines, b.styles.Accent.Render(truncateRunes(strings.Join(facts, " · "), metaWidth)))
+	}
+
+	if item.CommunityScore > 0 || item.Rank > 0 {
+		var ratingParts []string
+		if item.CommunityScore > 0 {
+			srcTag := ""
+			switch strings.ToLower(item.MetaSource) {
+			case "anilist":
+				srcTag = " (AL)"
+			case "mal", "myanimelist":
+				srcTag = " (MAL)"
+			}
+			ratingParts = append(ratingParts, fmt.Sprintf("★ %.1f%s", item.CommunityScore, srcTag))
+		}
+		if item.Rank > 0 {
+			ratingParts = append(ratingParts, fmt.Sprintf("#%d", item.Rank))
+		}
+		metaLines = append(metaLines, b.styles.Warning.Render(truncateRunes(strings.Join(ratingParts, " · "), metaWidth)))
 	}
 
 	epStr := "?"
@@ -223,18 +238,24 @@ func (b *InfoBox) View(proto cover.Protocol) string {
 		epStr = fmt.Sprintf("%d", item.TotalEpisodes)
 	}
 	progLine := fmt.Sprintf("Progress: %d / %s", item.Progress, epStr)
+	if item.Score > 0 {
+		progLine += fmt.Sprintf(" · Yours: %.1f/10", item.Score)
+	}
 	if item.HasNewEpisodes {
 		progLine += " " + b.styles.BadgeNew.Render("[NEW]")
 	}
-	metaLines = append(metaLines, b.styles.Foreground.Render(progLine))
+	metaLines = append(metaLines, b.styles.Foreground.Render(truncateRunes(progLine, metaWidth)))
 
+	if len(item.Studios) > 0 {
+		metaLines = append(metaLines, b.styles.Muted.Render("Studio: "+truncateRunes(strings.Join(item.Studios, ", "), maxInt(8, metaWidth-8))))
+	}
+	if len(item.Genres) > 0 {
+		metaLines = append(metaLines, b.styles.Muted.Render("Genres: "+truncateRunes(strings.Join(item.Genres, ", "), maxInt(8, metaWidth-8))))
+	}
 	if item.ProviderName != "" {
 		metaLines = append(metaLines, b.styles.Muted.Render("Provider: "+item.ProviderName))
 	}
-	if len(item.Genres) > 0 {
-		metaLines = append(metaLines, b.styles.Muted.Render("Genres: "+truncateRunes(strings.Join(item.Genres, ", "), metaWidth-8)))
-	}
-	metaLines = append(metaLines, b.styles.Download.Render("Enter: Watch  •  d: Download"))
+	metaLines = append(metaLines, b.styles.Download.Render("Enter / Click: Actions & Edit  •  w: Watch  •  d: Download"))
 
 	metaCol := lipgloss.NewStyle().Width(metaWidth).Render(strings.Join(metaLines, "\n"))
 
@@ -258,9 +279,13 @@ func (b *InfoBox) View(proto cover.Protocol) string {
 		topSection = metaCol
 	}
 
-	synHeader := b.styles.PaneTitleMuted.Render("Synopsis")
+	synTitle := "Synopsis"
+	if item.MetaSource != "" {
+		synTitle = fmt.Sprintf("Synopsis (%s)", item.MetaSource)
+	}
+	synHeader := b.styles.PaneTitleMuted.Render(synTitle)
 	if b.focused {
-		synHeader = b.styles.PaneTitle.Render("Synopsis (↑/↓ scroll)")
+		synHeader = b.styles.PaneTitle.Render(synTitle + " (↑/↓ scroll)")
 	}
 	synBody := b.viewport.View()
 
@@ -268,21 +293,43 @@ func (b *InfoBox) View(proto cover.Protocol) string {
 	return border.Width(b.width - 2).Height(innerH).Render(content)
 }
 
+func (b *InfoBox) synopsisText() string {
+	if b.item == nil {
+		return ""
+	}
+	if strings.TrimSpace(b.item.Description) != "" {
+		return cleanSynopsis(b.item.Description)
+	}
+	if !b.item.DetailsLoaded && (b.item.AnilistID > 0 || b.item.MalID > 0) {
+		return "Loading synopsis..."
+	}
+	return "No synopsis available."
+}
+
+var malRewriteRE = regexp.MustCompile(`(?i)\s*\[written by mal rewrite\]\s*$`)
+var sourceNoteRE = regexp.MustCompile(`(?i)\s*\(source:\s*[^)]+\)\s*$`)
+var multiNewlineRE = regexp.MustCompile(`\n{3,}`)
+
 func cleanSynopsis(raw string) string {
 	s := strings.TrimSpace(raw)
 	if s == "" {
-		return "No synopsis available yet. Select an anime to view details."
+		return "No synopsis available."
 	}
 	s = strings.ReplaceAll(s, "<br>", "\n")
 	s = strings.ReplaceAll(s, "<br/>", "\n")
 	s = strings.ReplaceAll(s, "<br />", "\n")
+	s = strings.ReplaceAll(s, "&nbsp;", " ")
 	s = htmlTagRE.ReplaceAllString(s, "")
 	s = strings.ReplaceAll(s, "&quot;", `"`)
 	s = strings.ReplaceAll(s, "&amp;", "&")
 	s = strings.ReplaceAll(s, "&#039;", "'")
+	s = strings.ReplaceAll(s, "&#39;", "'")
 	s = strings.ReplaceAll(s, "&apos;", "'")
 	s = strings.ReplaceAll(s, "&lt;", "<")
 	s = strings.ReplaceAll(s, "&gt;", ">")
+	s = malRewriteRE.ReplaceAllString(s, "")
+	s = sourceNoteRE.ReplaceAllString(s, "")
+	s = multiNewlineRE.ReplaceAllString(s, "\n\n")
 	return strings.TrimSpace(s)
 }
 

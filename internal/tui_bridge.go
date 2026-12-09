@@ -14,12 +14,16 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/pkg/browser"
 	"github.com/v4vytsc-bit/kaidy/internal/desktop"
 	"github.com/v4vytsc-bit/kaidy/internal/downloader"
 	"github.com/v4vytsc-bit/kaidy/internal/providers"
 	"github.com/v4vytsc-bit/kaidy/internal/tui"
 	"github.com/v4vytsc-bit/kaidy/internal/tui/cover"
 )
+
+// aniListGraphQLURL can be overridden in unit tests for mock AniList GraphQL endpoints.
+var aniListGraphQLURL = "https://graphql.anilist.co"
 
 // TUIBridge adapts Kaidy's core engine (trackers, 10-provider stack, history,
 // config, downloader, cover cache) to the cycle-free internal/tui.Backend interface.
@@ -35,6 +39,9 @@ type TUIBridge struct {
 	libCh     chan tui.LibrarySnapshot
 	closeOnce sync.Once
 	done      chan struct{}
+
+	detailsMu    sync.RWMutex
+	detailsCache map[string]tui.AnimeItem
 }
 
 // NewTUIBridge constructs a TUIBridge and wires live library refresh + downloader.
@@ -50,6 +57,7 @@ func NewTUIBridge(config *KaidyConfig, configPath string, user *User, databaseAn
 		version:        version,
 		covers:         cover.NewRenderer(cacheDir, sharedHTTPClient),
 		done:           make(chan struct{}),
+		detailsCache:   make(map[string]tui.AnimeItem),
 	}
 
 	b.dlManager = downloader.NewManager(downloader.Options{
@@ -134,6 +142,10 @@ func (b *TUIBridge) snapshotFromAnimeList(list AnimeList) tui.LibrarySnapshot {
 				e.Media.NextAiringEpisode != nil &&
 				e.Media.NextAiringEpisode.Episode > e.Progress+1
 
+			listStatus := strings.ToUpper(strings.TrimSpace(e.Status))
+			if listStatus == "" {
+				listStatus = statusFromCategory(category)
+			}
 			item := tui.AnimeItem{
 				ID:             fmt.Sprintf("al:%d", e.Media.ID),
 				AnilistID:      e.Media.ID,
@@ -144,13 +156,17 @@ func (b *TUIBridge) snapshotFromAnimeList(list AnimeList) tui.LibrarySnapshot {
 				CoverURL:       e.CoverImage,
 				Format:         e.Media.Format,
 				Status:         e.Media.Status,
+				ListStatus:     listStatus,
 				Score:          e.Score,
 				TotalEpisodes:  e.Media.Episodes,
 				Progress:       e.Progress,
+				Repeat:         e.Repeat,
+				StartedAt:      tui.DateValue{Year: e.StartedAt.Year, Month: e.StartedAt.Month, Day: e.StartedAt.Day},
+				CompletedAt:    tui.DateValue{Year: e.CompletedAt.Year, Month: e.CompletedAt.Month, Day: e.CompletedAt.Day},
 				HasNewEpisodes: hasNew,
 				ListCategory:   category,
 				IsTracked:      true,
-				Rewatching:     e.Status == "REPEATING",
+				Rewatching:     listStatus == "REPEATING",
 			}
 			if h, ok := historyByID[e.Media.ID]; ok {
 				item.ProviderID = h.ProviderId
@@ -189,10 +205,17 @@ type aniListRichMedia struct {
 	Format       string   `json:"format"`
 	Status       string   `json:"status"`
 	AverageScore int      `json:"averageScore"`
+	MeanScore    int      `json:"meanScore"`
+	Season       string   `json:"season"`
 	SeasonYear   int      `json:"seasonYear"`
 	Genres       []string `json:"genres"`
 	Description  string   `json:"description"`
-	Title        struct {
+	Studios      struct {
+		Nodes []struct {
+			Name string `json:"name"`
+		} `json:"nodes"`
+	} `json:"studios"`
+	Title struct {
 		Romaji  string `json:"romaji"`
 		English string `json:"english"`
 		Native  string `json:"native"`
@@ -214,26 +237,40 @@ func (b *TUIBridge) mediaToTUIItem(m aniListRichMedia) tui.AnimeItem {
 	if title == "" {
 		title = m.Title.Native
 	}
-	coverURL := m.CoverImage.Large
+	coverURL := m.CoverImage.ExtraLarge
 	if coverURL == "" {
-		coverURL = m.CoverImage.ExtraLarge
+		coverURL = m.CoverImage.Large
+	}
+	community := float64(m.AverageScore) / 10.0
+	if community <= 0 && m.MeanScore > 0 {
+		community = float64(m.MeanScore) / 10.0
+	}
+	studios := make([]string, 0, len(m.Studios.Nodes))
+	for _, st := range m.Studios.Nodes {
+		if name := strings.TrimSpace(st.Name); name != "" {
+			studios = append(studios, name)
+		}
 	}
 	return tui.AnimeItem{
-		ID:            fmt.Sprintf("al:%d", m.ID),
-		AnilistID:     m.ID,
-		MalID:         m.IDMal,
-		Title:         title,
-		EnglishTitle:  m.Title.English,
-		RomajiTitle:   m.Title.Romaji,
-		CoverURL:      coverURL,
-		Format:        m.Format,
-		Status:        m.Status,
-		Score:         float64(m.AverageScore) / 10.0,
-		TotalEpisodes: m.Episodes,
-		Genres:        m.Genres,
-		Description:   m.Description,
-		Year:          m.SeasonYear,
-		IsTracked:     true,
+		ID:             fmt.Sprintf("al:%d", m.ID),
+		AnilistID:      m.ID,
+		MalID:          m.IDMal,
+		Title:          title,
+		EnglishTitle:   m.Title.English,
+		RomajiTitle:    m.Title.Romaji,
+		CoverURL:       coverURL,
+		Format:         m.Format,
+		Status:         m.Status,
+		CommunityScore: community,
+		MetaSource:     "AniList",
+		TotalEpisodes:  m.Episodes,
+		Genres:         m.Genres,
+		Studios:        studios,
+		Season:         m.Season,
+		Description:    m.Description,
+		Year:           m.SeasonYear,
+		IsTracked:      true,
+		DetailsLoaded:  m.Description != "" || community > 0,
 	}
 }
 
@@ -247,11 +284,14 @@ func (b *TUIBridge) SearchTracked(ctx context.Context, query string) ([]tui.Anim
 				format
 				status
 				averageScore
+				meanScore
+				season
 				seasonYear
 				genres
 				description(asHtml: false)
+				studios(isMain: true) { nodes { name } }
 				title { romaji english native }
-				coverImage { large }
+				coverImage { extraLarge large }
 			}
 		}
 	}`
@@ -263,7 +303,7 @@ func (b *TUIBridge) SearchTracked(ctx context.Context, query string) ([]tui.Anim
 		return nil, err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://graphql.anilist.co", bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, aniListGraphQLURL, bytes.NewReader(payload))
 	if err != nil {
 		return nil, err
 	}
@@ -333,37 +373,147 @@ func (b *TUIBridge) SearchProviders(ctx context.Context, query, mode string) ([]
 }
 
 func (b *TUIBridge) FetchDetails(ctx context.Context, item tui.AnimeItem) (tui.AnimeItem, error) {
-	if item.AnilistID <= 0 {
+	if item.AnilistID <= 0 && item.MalID <= 0 {
+		item.DetailsLoaded = true
 		return item, nil
 	}
-	gql := `query ($id: Int) {
-		Media(id: $id, type: ANIME) {
-			id
-			idMal
-			episodes
-			format
-			status
-			averageScore
-			seasonYear
-			genres
-			description(asHtml: false)
-			title { romaji english native }
-			coverImage { large }
+
+	source := EffectiveMetadataSource(b.config)
+	cacheKey := fmt.Sprintf("%s|%d|%d", source, item.AnilistID, item.MalID)
+
+	b.detailsMu.RLock()
+	if cached, ok := b.detailsCache[cacheKey]; ok {
+		b.detailsMu.RUnlock()
+		return applyCachedDetails(item, cached), nil
+	}
+	b.detailsMu.RUnlock()
+
+	var (
+		enriched tui.AnimeItem
+		err      error
+	)
+	if source == "myanimelist" {
+		enriched, err = b.fetchMALDetails(ctx, item)
+		if err != nil && item.AnilistID > 0 {
+			if fallback, fbErr := b.fetchAniListDetails(ctx, item); fbErr == nil {
+				enriched, err = fallback, nil
+			}
 		}
-	}`
+	} else {
+		enriched, err = b.fetchAniListDetails(ctx, item)
+		if err != nil {
+			if fallback, fbErr := b.fetchMALDetails(ctx, item); fbErr == nil {
+				enriched, err = fallback, nil
+			}
+		}
+	}
+	if err != nil {
+		return item, err
+	}
+
+	b.detailsMu.Lock()
+	if b.detailsCache != nil {
+		b.detailsCache[cacheKey] = enriched
+	}
+	b.detailsMu.Unlock()
+	return applyCachedDetails(item, enriched), nil
+}
+
+func applyCachedDetails(base, meta tui.AnimeItem) tui.AnimeItem {
+	out := base
+	out.DetailsLoaded = meta.DetailsLoaded
+	out.MetaSource = meta.MetaSource
+	if meta.AnilistID > 0 && out.AnilistID <= 0 {
+		out.AnilistID = meta.AnilistID
+	}
+	if meta.MalID > 0 && out.MalID <= 0 {
+		out.MalID = meta.MalID
+	}
+	if meta.CommunityScore > 0 {
+		out.CommunityScore = meta.CommunityScore
+	}
+	if meta.Rank > 0 {
+		out.Rank = meta.Rank
+	}
+	if strings.TrimSpace(meta.Description) != "" {
+		out.Description = meta.Description
+	}
+	if len(meta.Studios) > 0 {
+		out.Studios = meta.Studios
+	}
+	if len(meta.Genres) > 0 {
+		out.Genres = meta.Genres
+	}
+	if meta.Season != "" {
+		out.Season = meta.Season
+	}
+	if meta.Year > 0 {
+		out.Year = meta.Year
+	}
+	if out.Format == "" && meta.Format != "" {
+		out.Format = meta.Format
+	}
+	if out.Status == "" && meta.Status != "" {
+		out.Status = meta.Status
+	}
+	if out.TotalEpisodes <= 0 && meta.TotalEpisodes > 0 {
+		out.TotalEpisodes = meta.TotalEpisodes
+	}
+	if out.CoverURL == "" && meta.CoverURL != "" {
+		out.CoverURL = meta.CoverURL
+	}
+	return out
+}
+
+func (b *TUIBridge) fetchAniListDetails(ctx context.Context, item tui.AnimeItem) (tui.AnimeItem, error) {
+	var (
+		gql  string
+		vars map[string]any
+	)
+	const selection = `
+		id
+		idMal
+		episodes
+		format
+		status
+		averageScore
+		meanScore
+		season
+		seasonYear
+		genres
+		description(asHtml: false)
+		studios(isMain: true) { nodes { name } }
+		title { romaji english native }
+		coverImage { extraLarge large }
+	`
+	if item.AnilistID > 0 {
+		gql = "query ($id: Int) { Media(id: $id, type: ANIME) { " + selection + " } }"
+		vars = map[string]any{"id": item.AnilistID}
+	} else if item.MalID > 0 {
+		gql = "query ($idMal: Int) { Media(idMal: $idMal, type: ANIME) { " + selection + " } }"
+		vars = map[string]any{"idMal": item.MalID}
+	} else {
+		return item, fmt.Errorf("no AniList or MAL ID available")
+	}
+
 	payload, err := json.Marshal(map[string]any{
 		"query":     gql,
-		"variables": map[string]any{"id": item.AnilistID},
+		"variables": vars,
 	})
 	if err != nil {
 		return item, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://graphql.anilist.co", bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, aniListGraphQLURL, bytes.NewReader(payload))
 	if err != nil {
 		return item, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
+	if b.user != nil {
+		if tok := anilistTokenForAPI(b.config, b.user.Token); tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+	}
 
 	resp, err := sharedHTTPClient.Do(req)
 	if err != nil {
@@ -378,15 +528,105 @@ func (b *TUIBridge) FetchDetails(ctx context.Context, item tui.AnimeItem) (tui.A
 		return item, err
 	}
 	var parsed aniListRichSearchResponse
-	if err := json.Unmarshal(body, &parsed); err != nil || parsed.Data.Media == nil {
+	if err := json.Unmarshal(body, &parsed); err != nil {
 		return item, err
 	}
-	enriched := b.mediaToTUIItem(*parsed.Data.Media)
-	enriched.ID = item.ID
-	enriched.ProviderID = item.ProviderID
-	enriched.ProviderName = item.ProviderName
-	enriched.Progress = item.Progress
-	return enriched, nil
+	if parsed.Data.Media == nil {
+		return item, fmt.Errorf("AniList media not found")
+	}
+	meta := b.mediaToTUIItem(*parsed.Data.Media)
+	meta.DetailsLoaded = true
+	return applyCachedDetails(item, meta), nil
+}
+
+type jikanAnimeDetailResponse struct {
+	Data struct {
+		MalID    int     `json:"mal_id"`
+		Score    float64 `json:"score"`
+		Rank     int     `json:"rank"`
+		Season   string  `json:"season"`
+		Year     int     `json:"year"`
+		Episodes int     `json:"episodes"`
+		Type     string  `json:"type"`
+		Status   string  `json:"status"`
+		Synopsis string  `json:"synopsis"`
+		Genres   []struct {
+			Name string `json:"name"`
+		} `json:"genres"`
+		Studios []struct {
+			Name string `json:"name"`
+		} `json:"studios"`
+		Images struct {
+			JPG struct {
+				LargeImageURL string `json:"large_image_url"`
+			} `json:"jpg"`
+		} `json:"images"`
+	} `json:"data"`
+}
+
+func (b *TUIBridge) fetchMALDetails(ctx context.Context, item tui.AnimeItem) (tui.AnimeItem, error) {
+	malID := item.MalID
+	if malID <= 0 && item.AnilistID > 0 {
+		resolved, err := GetAnimeMalID(item.AnilistID)
+		if err == nil && resolved > 0 {
+			malID = resolved
+		}
+	}
+	if malID <= 0 {
+		return item, fmt.Errorf("no MyAnimeList ID available")
+	}
+
+	endpoint := strings.TrimRight(jikanBaseURL, "/") + "/anime/" + strconv.Itoa(malID)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return item, err
+	}
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := jikanHTTPClient().Do(req)
+	if err != nil {
+		return item, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return item, fmt.Errorf("MAL/Jikan detail HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if err != nil {
+		return item, err
+	}
+
+	var parsed jikanAnimeDetailResponse
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return item, err
+	}
+
+	d := parsed.Data
+	meta := tui.AnimeItem{
+		MalID:          malID,
+		CommunityScore: d.Score,
+		Rank:           d.Rank,
+		MetaSource:     "MAL",
+		Description:    strings.TrimSpace(d.Synopsis),
+		Season:         strings.ToUpper(strings.TrimSpace(d.Season)),
+		Year:           d.Year,
+		Format:         strings.TrimSpace(d.Type),
+		Status:         strings.TrimSpace(d.Status),
+		TotalEpisodes:  d.Episodes,
+		CoverURL:       strings.TrimSpace(d.Images.JPG.LargeImageURL),
+		DetailsLoaded:  true,
+	}
+	for _, g := range d.Genres {
+		if name := strings.TrimSpace(g.Name); name != "" {
+			meta.Genres = append(meta.Genres, name)
+		}
+	}
+	for _, st := range d.Studios {
+		if name := strings.TrimSpace(st.Name); name != "" {
+			meta.Studios = append(meta.Studios, name)
+		}
+	}
+	return applyCachedDetails(item, meta), nil
 }
 
 func (b *TUIBridge) FetchEpisodes(ctx context.Context, item tui.AnimeItem) ([]tui.EpisodeItem, []tui.EpisodeItem, string, string, error) {
@@ -582,6 +822,93 @@ func (b *TUIBridge) UpdateProgress(ctx context.Context, item tui.AnimeItem, newP
 	return nil
 }
 
+func statusFromCategory(cat string) string {
+	switch cat {
+	case "Planning":
+		return "PLANNING"
+	case "Completed":
+		return "COMPLETED"
+	case "Paused":
+		return "PAUSED"
+	case "Dropped":
+		return "DROPPED"
+	case "Rewatching":
+		return "REPEATING"
+	default:
+		return "CURRENT"
+	}
+}
+
+func (b *TUIBridge) SaveTrackerEntry(ctx context.Context, upd tui.TrackerEntryUpdate) error {
+	if upd.AnilistID <= 0 && upd.MalID <= 0 {
+		return fmt.Errorf("anime has no AniList or MyAnimeList ID")
+	}
+	token := ""
+	if b.user != nil {
+		token = b.user.Token
+	}
+
+	var existing *Entry
+	if b.user != nil && upd.AnilistID > 0 {
+		existing, _ = FindAnimeByAnilistID(b.user.AnimeList, strconv.Itoa(upd.AnilistID))
+	}
+
+	entry := Entry{
+		Status:      upd.Status,
+		Progress:    upd.Progress,
+		Score:       upd.Score,
+		Repeat:      upd.Repeat,
+		StartedAt:   FuzzyDate{Year: upd.StartedAt.Year, Month: upd.StartedAt.Month, Day: upd.StartedAt.Day},
+		CompletedAt: FuzzyDate{Year: upd.CompletedAt.Year, Month: upd.CompletedAt.Month, Day: upd.CompletedAt.Day},
+	}
+	if existing != nil {
+		entry.ListID = existing.ListID
+		entry.Media = existing.Media
+		entry.CoverImage = existing.CoverImage
+	} else {
+		entry.Media = Media{
+			ID:       upd.AnilistID,
+			MalID:    upd.MalID,
+			Episodes: upd.TotalEpisodes,
+			Title:    AnimeTitle{English: upd.Title, Romaji: upd.Title},
+		}
+	}
+
+	if err := SaveTrackedEntry(b.config, token, entry); err != nil {
+		return err
+	}
+
+	if b.user != nil {
+		UpsertEntryInAnimeList(&b.user.AnimeList, entry)
+		if b.user.ListSync != nil {
+			b.user.ListSync.Replace(b.user.AnimeList, false)
+		}
+		if b.libCh != nil {
+			select {
+			case b.libCh <- b.snapshotFromAnimeList(b.user.AnimeList):
+			default:
+			}
+		}
+	}
+	return nil
+}
+
+func (b *TUIBridge) OpenInBrowser(item tui.AnimeItem) error {
+	var targetURL string
+	preferMAL := EffectiveMetadataSource(b.config) == "myanimelist"
+	switch {
+	case preferMAL && item.MalID > 0:
+		targetURL = fmt.Sprintf("https://myanimelist.net/anime/%d", item.MalID)
+	case item.AnilistID > 0:
+		targetURL = fmt.Sprintf("https://anilist.co/anime/%d", item.AnilistID)
+	case item.MalID > 0:
+		targetURL = fmt.Sprintf("https://myanimelist.net/anime/%d", item.MalID)
+	default:
+		return fmt.Errorf("no AniList or MyAnimeList URL available")
+	}
+	return browser.OpenURL(targetURL)
+}
+
 func (b *TUIBridge) ContinueLast() (*tui.AnimeItem, int, bool) {
 	idPath := filepath.Join(os.ExpandEnv(b.config.StoragePath), "kaidy_id")
 	raw, err := os.ReadFile(idPath)
@@ -627,6 +954,7 @@ func (b *TUIBridge) LoadSettings() tui.SettingsState {
 		SkipRecap:                  b.config.SkipRecap,
 		MpvEpisodePlaylist:         b.config.MpvEpisodePlaylist,
 		ImageProtocol:              b.config.ImageProtocol,
+		MetadataSource:             NormalizeMetadataSource(b.config.MetadataSource),
 		Theme:                      b.config.Theme,
 		Provider:                   b.config.Provider,
 		TrackingRemote:             RemoteTrackingDisplayName(b.config),
@@ -639,6 +967,9 @@ func (b *TUIBridge) LoadSettings() tui.SettingsState {
 }
 
 func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
+	nextMetaSource := NormalizeMetadataSource(s.MetadataSource)
+	metaSourceChanged := b.config.MetadataSource != nextMetaSource
+
 	b.config.SubOrDub = s.SubOrDub
 	b.config.SubStyle = s.SubStyle
 	b.config.StreamQuality = NormalizeStreamQuality(s.StreamQuality)
@@ -648,11 +979,18 @@ func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 	b.config.SkipRecap = s.SkipRecap
 	b.config.MpvEpisodePlaylist = s.MpvEpisodePlaylist
 	b.config.ImageProtocol = s.ImageProtocol
+	b.config.MetadataSource = nextMetaSource
 	b.config.Theme = s.Theme
 	b.config.VimKeys = s.VimKeys
 	b.config.DiscordPresence = s.DiscordPresence
 	b.config.DownloadToWorkingDirectory = s.DownloadToWorkingDirectory
 	SetGlobalConfig(b.config)
+
+	if metaSourceChanged {
+		b.detailsMu.Lock()
+		b.detailsCache = make(map[string]tui.AnimeItem)
+		b.detailsMu.Unlock()
+	}
 
 	// Sync Start Menu / App Launcher icon if its state changed.
 	if s.StartMenuIcon != desktop.IsInstalled("") {
@@ -685,6 +1023,7 @@ func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 	cfgMap["SkipRecap"] = strconv.FormatBool(s.SkipRecap)
 	cfgMap["MpvEpisodePlaylist"] = strconv.FormatBool(s.MpvEpisodePlaylist)
 	cfgMap["ImageProtocol"] = s.ImageProtocol
+	cfgMap["MetadataSource"] = NormalizeMetadataSource(s.MetadataSource)
 	cfgMap["Theme"] = s.Theme
 	cfgMap["VimKeys"] = strconv.FormatBool(s.VimKeys)
 	cfgMap["DiscordPresence"] = strconv.FormatBool(s.DiscordPresence)

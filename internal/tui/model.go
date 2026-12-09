@@ -73,6 +73,13 @@ type progressUpdatedMsg struct {
 	newProgress int
 	err         error
 }
+type entrySavedMsg struct {
+	title string
+	err   error
+}
+type browserOpenedMsg struct {
+	err error
+}
 
 // Model is the root Bubble Tea model for Kaidy's Kaizen-inspired dashboard.
 type Model struct {
@@ -84,10 +91,12 @@ type Model struct {
 	width  int
 	height int
 
-	activeTab Tab
-	showHelp  bool
-	statusMsg string
-	statusErr bool
+	activeTab   Tab
+	showHelp    bool
+	actionModal *actionModal
+	editModal   *editModal
+	statusMsg   string
+	statusErr   bool
 
 	spinner spinner.Model
 	loading bool
@@ -211,8 +220,8 @@ func (m Model) Init() tea.Cmd {
 		cmds = append(cmds, waitForLibraryUpdate(ch))
 	}
 	if m.activeTab == TabLibrary {
-		if item, ok := m.currentLibraryItem(); ok {
-			cmds = append(cmds, m.fetchCoverCmd(item.CoverURL, &m.libInfo))
+		if cmd := m.loadLibrarySelectionCmd(); cmd != nil {
+			cmds = append(cmds, cmd)
 		}
 	}
 	if dm := m.backend.DownloadManager(); dm != nil && len(dm.Snapshots()) > 0 {
@@ -278,8 +287,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmds = append(cmds, waitForLibraryUpdate(ch))
 		}
 		if m.activeTab == TabLibrary {
-			if item, ok := m.currentLibraryItem(); ok {
-				cmds = append(cmds, m.fetchCoverCmd(item.CoverURL, &m.libInfo))
+			if cmd := m.loadLibrarySelectionCmd(); cmd != nil {
+				cmds = append(cmds, cmd)
 			}
 		}
 		return m, tea.Batch(cmds...)
@@ -334,21 +343,36 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case detailsLoadedMsg:
 		if msg.err != nil {
+			if m.selectedAnime != nil && !m.selectedAnime.DetailsLoaded {
+				m.selectedAnime.DetailsLoaded = true
+				m.browseInfo.SetAnime(m.selectedAnime)
+			}
+			if libItem, ok := m.currentLibraryItem(); ok && !libItem.DetailsLoaded {
+				libItem.DetailsLoaded = true
+				m.libInfo.SetAnime(&libItem)
+			}
 			return m, nil
 		}
-		if m.selectedAnime != nil && (m.selectedAnime.ID == msg.item.ID || (m.selectedAnime.AnilistID > 0 && m.selectedAnime.AnilistID == msg.item.AnilistID)) {
+		var cmds []tea.Cmd
+		m.cacheDetailsInLibrary(msg.item)
+		if m.selectedAnime != nil && animeItemsMatch(*m.selectedAnime, msg.item) {
+			prevCover := m.selectedAnime.CoverURL
 			merged := mergeAnimeDetails(*m.selectedAnime, msg.item)
 			m.selectedAnime = &merged
 			m.browseInfo.SetAnime(m.selectedAnime)
-			if merged.CoverURL != "" {
-				return m, m.fetchCoverCmd(merged.CoverURL, &m.browseInfo)
+			if merged.CoverURL != "" && (merged.CoverURL != prevCover || m.activeTab == TabBrowse) {
+				cmds = append(cmds, m.fetchCoverCmd(merged.CoverURL, &m.browseInfo))
 			}
 		}
-		if libItem, ok := m.currentLibraryItem(); ok && libItem.ID == msg.item.ID {
+		if libItem, ok := m.currentLibraryItem(); ok && animeItemsMatch(libItem, msg.item) {
+			prevCover := libItem.CoverURL
 			merged := mergeAnimeDetails(libItem, msg.item)
 			m.libInfo.SetAnime(&merged)
+			if merged.CoverURL != "" && merged.CoverURL != prevCover {
+				cmds = append(cmds, m.fetchCoverCmd(merged.CoverURL, &m.libInfo))
+			}
 		}
-		return m, nil
+		return m, tea.Batch(cmds...)
 
 	case coverLoadedMsg:
 		if msg.err != nil {
@@ -388,6 +412,29 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.setStatus(fmt.Sprintf("Updated %s -> Ep %d", msg.title, msg.newProgress), false)
 		return m, nil
 
+	case entrySavedMsg:
+		m.loading = false
+		m.loadMsg = ""
+		if msg.err != nil {
+			m.setStatus("Save failed: "+msg.err.Error(), true)
+			return m, nil
+		}
+		m.library = m.backend.LoadLibrary()
+		m.syncLibrarySelection()
+		m.setStatus("Saved tracker entry for "+msg.title, false)
+		return m, nil
+
+	case browserOpenedMsg:
+		if msg.err != nil {
+			m.setStatus("Open browser failed: "+msg.err.Error(), true)
+		} else {
+			m.setStatus("Opened anime page in browser", false)
+		}
+		return m, nil
+
+	case tea.MouseMsg:
+		return m.handleMouse(msg)
+
 	case tea.KeyMsg:
 		return m.handleKey(msg)
 	}
@@ -402,6 +449,16 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if key == "ctrl+c" {
 		m.result = ActionResult{Kind: ActionQuit}
 		return m, tea.Quit
+	}
+
+	// Entry editor modal intercepts keys when active.
+	if m.editModal != nil {
+		return m.handleEditModalKey(msg)
+	}
+
+	// Action menu modal intercepts keys when active.
+	if m.actionModal != nil {
+		return m.handleActionModalKey(msg)
 	}
 
 	// Help overlay intercepts keys when visible.
@@ -497,10 +554,7 @@ func (m Model) handleTypingKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.libCursor = 0
 			m.libScroll = 0
 			m.syncLibrarySelection()
-			if item, ok := m.currentLibraryItem(); ok {
-				return m, m.fetchCoverCmd(item.CoverURL, &m.libInfo)
-			}
-			return m, nil
+			return m, m.loadLibrarySelectionCmd()
 		}
 		var cmd tea.Cmd
 		m.libFilter, cmd = m.libFilter.Update(msg)
@@ -536,6 +590,7 @@ func (m Model) handleLibraryKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.libCursor = 0
 			m.libScroll = 0
 			m.syncLibrarySelection()
+			return m, m.loadLibrarySelectionCmd()
 		}
 		return m, nil
 	case "h", "[", "left":
@@ -543,19 +598,13 @@ func (m Model) handleLibraryKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.libCursor = 0
 		m.libScroll = 0
 		m.syncLibrarySelection()
-		if item, ok := m.currentLibraryItem(); ok {
-			return m, m.fetchCoverCmd(item.CoverURL, &m.libInfo)
-		}
-		return m, nil
+		return m, m.loadLibrarySelectionCmd()
 	case "l", "]", "right":
 		m.libCatIdx = (m.libCatIdx + 1) % len(libraryCategories)
 		m.libCursor = 0
 		m.libScroll = 0
 		m.syncLibrarySelection()
-		if item, ok := m.currentLibraryItem(); ok {
-			return m, m.fetchCoverCmd(item.CoverURL, &m.libInfo)
-		}
-		return m, nil
+		return m, m.loadLibrarySelectionCmd()
 	case "i":
 		m.libInfoFocus = true
 		m.libInfo.Focus()
@@ -564,18 +613,14 @@ func (m Model) handleLibraryKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.libCursor > 0 {
 			m.libCursor--
 			m.syncLibrarySelection()
-			if item, ok := m.currentLibraryItem(); ok {
-				return m, m.fetchCoverCmd(item.CoverURL, &m.libInfo)
-			}
+			return m, m.loadLibrarySelectionCmd()
 		}
 		return m, nil
 	case "down", "j":
 		if m.libCursor+1 < len(items) {
 			m.libCursor++
 			m.syncLibrarySelection()
-			if item, ok := m.currentLibraryItem(); ok {
-				return m, m.fetchCoverCmd(item.CoverURL, &m.libInfo)
-			}
+			return m, m.loadLibrarySelectionCmd()
 		}
 		return m, nil
 	case "enter":
@@ -583,30 +628,21 @@ func (m Model) handleLibraryKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if !ok {
 			return m, nil
 		}
-		nextEp := item.Progress + 1
-		if item.TotalEpisodes > 0 && nextEp > item.TotalEpisodes {
-			nextEp = item.TotalEpisodes
+		m.actionModal = newActionModal(item, m.settings.SubOrDub)
+		return m, nil
+	case "w":
+		item, ok := m.currentLibraryItem()
+		if !ok {
+			return m, nil
 		}
-		if nextEp < 1 {
-			nextEp = 1
+		return m.launchWatchNext(item)
+	case "E", "u":
+		item, ok := m.currentLibraryItem()
+		if !ok {
+			return m, nil
 		}
-		mode := m.settings.SubOrDub
-		if mode != "dub" {
-			mode = "sub"
-		}
-		m.result = ActionResult{
-			Kind: ActionPlay,
-			Playback: &PlaybackRequest{
-				Anime: item,
-				Episode: EpisodeItem{
-					Number: nextEp,
-					Label:  fmt.Sprintf("%d", nextEp),
-					Mode:   mode,
-				},
-				Resume: true,
-			},
-		}
-		return m, tea.Quit
+		m.editModal = newEditModal(item)
+		return m, nil
 	case "e":
 		item, ok := m.currentLibraryItem()
 		if !ok {
@@ -712,6 +748,11 @@ func (m Model) handleBrowseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.setStatus("Browse source: Direct 10-Provider Stack (Untracked)", false)
 		} else {
 			m.setStatus("Browse source: AniList Metadata (Tracked)", false)
+		}
+		return m, nil
+	case "m":
+		if m.selectedAnime != nil {
+			m.actionModal = newActionModal(*m.selectedAnime, m.settings.SubOrDub)
 		}
 		return m, nil
 	}
@@ -902,6 +943,21 @@ var settingsRows = []settingRow{
 		},
 	},
 	{
+		label: "Synopsis & Score Source",
+		value: func(s SettingsState) string { return normalizeSettingsMetadataSource(s.MetadataSource) },
+		apply: func(s *SettingsState) {
+			order := []string{"auto", "anilist", "myanimelist"}
+			cur := normalizeSettingsMetadataSource(s.MetadataSource)
+			for i, v := range order {
+				if v == cur {
+					s.MetadataSource = order[(i+1)%len(order)]
+					return
+				}
+			}
+			s.MetadataSource = "auto"
+		},
+	},
+	{
 		label: "Stream Quality",
 		value: func(s SettingsState) string {
 			if strings.TrimSpace(s.StreamQuality) == "" {
@@ -1012,12 +1068,16 @@ func (m Model) handleSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "enter", " ":
 		if m.settingsCursor < len(settingsRows) {
+			prevMeta := normalizeSettingsMetadataSource(m.settings.MetadataSource)
 			settingsRows[m.settingsCursor].apply(&m.settings)
 			m.styles = theme.Load(m.backend.ThemeConfigDir(), m.settings.Theme)
 			m.proto = cover.DetectProtocol(m.settings.ImageProtocol, nil)
 			m.libInfo.SetStyles(m.styles)
 			m.browseInfo.SetStyles(m.styles)
 			m.spinner.Style = m.styles.Spinner
+			if normalizeSettingsMetadataSource(m.settings.MetadataSource) != prevMeta {
+				m.resetCachedMetadata()
+			}
 			if err := m.backend.SaveSettings(m.settings); err != nil {
 				m.setStatus("Failed to save setting: "+err.Error(), true)
 			} else {
@@ -1044,9 +1104,7 @@ func (m *Model) onTabEntered() tea.Cmd {
 
 	switch m.activeTab {
 	case TabLibrary:
-		if item, ok := m.currentLibraryItem(); ok {
-			return m.fetchCoverCmd(item.CoverURL, &m.libInfo)
-		}
+		return m.loadLibrarySelectionCmd()
 	case TabBrowse:
 		if len(m.searchResults) == 0 {
 			m.browseFocus = FocusSearch
@@ -1137,7 +1195,7 @@ func (m *Model) selectBrowseRowCmd() tea.Cmd {
 		}
 	}
 	detailCmd := func() tea.Msg {
-		if cp.Description != "" && len(cp.Genres) > 0 && cp.CoverURL != "" {
+		if cp.DetailsLoaded && cp.Description != "" && cp.MetaSource != "" {
 			return nil
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -1146,6 +1204,35 @@ func (m *Model) selectBrowseRowCmd() tea.Cmd {
 		return detailsLoadedMsg{item: item, err: err}
 	}
 	return tea.Batch(m.spinner.Tick, epCmd, detailCmd, m.fetchCoverCmd(cp.CoverURL, &m.browseInfo))
+}
+
+func (m *Model) fetchDetailsCmd(item AnimeItem) tea.Cmd {
+	if item.AnilistID <= 0 && item.MalID <= 0 {
+		return nil
+	}
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		enriched, err := m.backend.FetchDetails(ctx, item)
+		return detailsLoadedMsg{item: enriched, err: err}
+	}
+}
+
+func (m *Model) loadLibrarySelectionCmd() tea.Cmd {
+	item, ok := m.currentLibraryItem()
+	if !ok {
+		return nil
+	}
+	var cmds []tea.Cmd
+	if cmd := m.fetchCoverCmd(item.CoverURL, &m.libInfo); cmd != nil {
+		cmds = append(cmds, cmd)
+	}
+	if !item.DetailsLoaded || strings.TrimSpace(item.Description) == "" {
+		if cmd := m.fetchDetailsCmd(item); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+	}
+	return tea.Batch(cmds...)
 }
 
 func (m *Model) fetchCoverCmd(imgURL string, box *InfoBox) tea.Cmd {
@@ -1239,13 +1326,20 @@ func (m *Model) resizeComponents() {
 	m.browseInfo.SetSize(browseInfoW, bottomH)
 }
 
-// View renders the active dashboard tab, status bar, and optional help modal.
+// View renders the active dashboard tab, status bar, and any active modal.
 func (m Model) View() string {
 	var prefix string
-	if m.proto == cover.ProtocolKitty && (m.showHelp || m.activeTab == TabDownloads || m.activeTab == TabSettings) {
+	modalOpen := m.showHelp || m.actionModal != nil || m.editModal != nil
+	if m.proto == cover.ProtocolKitty && (modalOpen || m.activeTab == TabDownloads || m.activeTab == TabSettings) {
 		prefix = cover.ClearKitty(cover.DefaultKittyImageID)
 	}
 
+	if m.editModal != nil {
+		return prefix + m.editModal.render(m.styles, m.width, m.height)
+	}
+	if m.actionModal != nil {
+		return prefix + m.actionModal.render(m.styles, m.width, m.height)
+	}
 	if m.showHelp {
 		return prefix + renderHelpOverlay(m.styles, m.width, m.height)
 	}
@@ -1304,9 +1398,9 @@ func (m Model) renderStatusBar() string {
 	left := "Tab: tabs  •  ?: help  •  q: quit"
 	switch m.activeTab {
 	case TabLibrary:
-		left = "h/l: category  •  Enter: watch  •  e: episodes  •  d: download  •  c: continue  •  /: filter  •  ?: help"
+		left = "Enter/Click: actions  •  w: watch  •  E: edit  •  e: episodes  •  d: download  •  h/l: category  •  ?: help"
 	case TabBrowse:
-		left = "/: search  •  1-5: panes  •  t: AniList/Providers  •  Enter: watch  •  d: download  •  ?: help"
+		left = "/: search  •  1-5: panes  •  m: actions/edit  •  t: AniList/Providers  •  Enter: watch  •  d: download"
 	case TabDownloads:
 		left = "j/k: select  •  p: pause/resume  •  x: cancel  •  c: clear finished  •  ?: help"
 	case TabSettings:
@@ -1450,8 +1544,12 @@ func (m Model) renderBrowseTab() string {
 				eps = fmt.Sprintf("%d", it.TotalEpisodes)
 			}
 			sc := "-"
-			if it.Score > 0 {
-				sc = fmt.Sprintf("%.1f", it.Score)
+			rating := it.CommunityScore
+			if rating <= 0 {
+				rating = it.Score
+			}
+			if rating > 0 {
+				sc = fmt.Sprintf("%.1f", rating)
 			}
 			row := fmt.Sprintf("%-3d %-*s %6s %6s %-8s %-10s",
 				idx+1, titleW, truncateRunes(it.DisplayTitle(), titleW),
@@ -1649,20 +1747,114 @@ func (m Model) renderSettingsTab() string {
 	return lipgloss.JoinHorizontal(lipgloss.Top, leftPane, rightPane)
 }
 
+func normalizeSettingsMetadataSource(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "anilist", "al":
+		return "anilist"
+	case "myanimelist", "mal":
+		return "myanimelist"
+	default:
+		return "auto"
+	}
+}
+
+func animeItemsMatch(a, b AnimeItem) bool {
+	if a.ID != "" && b.ID != "" && a.ID == b.ID {
+		return true
+	}
+	if a.AnilistID > 0 && b.AnilistID > 0 && a.AnilistID == b.AnilistID {
+		return true
+	}
+	if a.MalID > 0 && b.MalID > 0 && a.MalID == b.MalID {
+		return true
+	}
+	return false
+}
+
+func (m *Model) cacheDetailsInLibrary(enriched AnimeItem) {
+	lists := []*[]AnimeItem{
+		&m.library.Watching,
+		&m.library.Planning,
+		&m.library.Completed,
+		&m.library.Paused,
+		&m.library.Dropped,
+		&m.library.Rewatching,
+	}
+	for _, listPtr := range lists {
+		list := *listPtr
+		for i := range list {
+			if animeItemsMatch(list[i], enriched) {
+				list[i] = mergeAnimeDetails(list[i], enriched)
+			}
+		}
+	}
+}
+
+func (m *Model) resetCachedMetadata() {
+	clear := func(it *AnimeItem) {
+		it.Description = ""
+		it.CommunityScore = 0
+		it.MetaSource = ""
+		it.Studios = nil
+		it.Rank = 0
+		it.DetailsLoaded = false
+	}
+	lists := []*[]AnimeItem{
+		&m.library.Watching,
+		&m.library.Planning,
+		&m.library.Completed,
+		&m.library.Paused,
+		&m.library.Dropped,
+		&m.library.Rewatching,
+	}
+	for _, listPtr := range lists {
+		list := *listPtr
+		for i := range list {
+			clear(&list[i])
+		}
+	}
+	for i := range m.searchResults {
+		clear(&m.searchResults[i])
+	}
+	if m.selectedAnime != nil {
+		clear(m.selectedAnime)
+		m.browseInfo.SetAnime(m.selectedAnime)
+	}
+	m.syncLibrarySelection()
+}
+
 func mergeAnimeDetails(base, extra AnimeItem) AnimeItem {
 	out := base
-	if out.CoverURL == "" {
-		out.CoverURL = extra.CoverURL
+	if out.CoverURL == "" || (extra.CoverURL != "" && strings.Contains(extra.CoverURL, "large")) {
+		if extra.CoverURL != "" {
+			out.CoverURL = extra.CoverURL
+		}
 	}
-	if out.Description == "" {
+	if strings.TrimSpace(extra.Description) != "" {
 		out.Description = extra.Description
 	}
-	if len(out.Genres) == 0 {
+	if len(extra.Genres) > 0 {
 		out.Genres = extra.Genres
 	}
-	if out.Score == 0 {
-		out.Score = extra.Score
+	if len(extra.Studios) > 0 {
+		out.Studios = extra.Studios
 	}
+	if extra.CommunityScore > 0 {
+		out.CommunityScore = extra.CommunityScore
+	}
+	if extra.Rank > 0 {
+		out.Rank = extra.Rank
+	}
+	if extra.MetaSource != "" {
+		out.MetaSource = extra.MetaSource
+	}
+	if extra.Season != "" {
+		out.Season = extra.Season
+	}
+	if extra.DetailsLoaded {
+		out.DetailsLoaded = true
+	}
+	// Preserve personal Score on base unless base has no personal score and extra isn't community-only.
 	if out.Format == "" {
 		out.Format = extra.Format
 	}

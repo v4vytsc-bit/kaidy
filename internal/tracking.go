@@ -1571,3 +1571,94 @@ func ChangeTracker(config *KaidyConfig, user *User) {
 	}
 	KaidyOut(fmt.Sprintf("Tracker changed to %s.", selected.Label))
 }
+
+// SaveTrackedEntry writes a full tracker entry (status, progress, score, repeat,
+// start/finish dates) to whichever tracker mode is configured (AniList, MAL, both, or local).
+func SaveTrackedEntry(config *KaidyConfig, token string, entry Entry) error {
+	switch strings.ToUpper(strings.TrimSpace(entry.Status)) {
+	case "CURRENT", "PLANNING", "COMPLETED", "PAUSED", "DROPPED", "REPEATING":
+		entry.Status = strings.ToUpper(strings.TrimSpace(entry.Status))
+	default:
+		entry.Status = "CURRENT"
+	}
+	if entry.Progress < 0 {
+		entry.Progress = 0
+	}
+	if entry.Repeat < 0 {
+		entry.Repeat = 0
+	}
+	if entry.Score < 0 {
+		entry.Score = 0
+	}
+	if entry.Score > 10 {
+		entry.Score = 10
+	}
+
+	switch {
+	case UsesDualRemoteTracking(config):
+		var errs []string
+		if err := saveAniListTrackedEntry(anilistTokenForAPI(config, token), entry); err != nil {
+			errs = append(errs, "AniList: "+err.Error())
+		}
+		if err := saveMyAnimeListTrackedEntry(config, entry); err != nil {
+			errs = append(errs, "MyAnimeList: "+err.Error())
+		}
+		if len(errs) > 0 {
+			return fmt.Errorf("%s", strings.Join(errs, "; "))
+		}
+		return nil
+	case UsesAniListTracking(config):
+		return saveAniListTrackedEntry(anilistTokenForAPI(config, token), entry)
+	case UsesMyAnimeListTracking(config):
+		return saveMyAnimeListTrackedEntry(config, entry)
+	default:
+		if config == nil {
+			return nil
+		}
+		historyFile := filepath.Join(os.ExpandEnv(config.StoragePath), "kaidy_history.txt")
+		name := entry.Media.Title.English
+		if name == "" {
+			name = entry.Media.Title.Romaji
+		}
+		return LocalUpdateAnime(historyFile, entry.Media.ID, "", entry.Progress, 0, 0, "", name)
+	}
+}
+
+// UpsertEntryInAnimeList removes any existing copy of updated.Media.ID across all
+// category slices and places updated into the slice matching updated.Status.
+func UpsertEntryInAnimeList(list *AnimeList, updated Entry) {
+	if list == nil || updated.Media.ID <= 0 {
+		return
+	}
+	removeByID := func(slice []Entry) []Entry {
+		out := slice[:0]
+		for _, e := range slice {
+			if e.Media.ID != updated.Media.ID {
+				out = append(out, e)
+			}
+		}
+		return out
+	}
+	list.Watching = removeByID(list.Watching)
+	list.Planning = removeByID(list.Planning)
+	list.Completed = removeByID(list.Completed)
+	list.Paused = removeByID(list.Paused)
+	list.Dropped = removeByID(list.Dropped)
+	list.Rewatching = removeByID(list.Rewatching)
+
+	switch strings.ToUpper(strings.TrimSpace(updated.Status)) {
+	case "PLANNING":
+		list.Planning = append(list.Planning, updated)
+	case "COMPLETED":
+		list.Completed = append(list.Completed, updated)
+	case "PAUSED":
+		list.Paused = append(list.Paused, updated)
+	case "DROPPED":
+		list.Dropped = append(list.Dropped, updated)
+	case "REPEATING":
+		list.Rewatching = append(list.Rewatching, updated)
+	default:
+		updated.Status = "CURRENT"
+		list.Watching = append(list.Watching, updated)
+	}
+}

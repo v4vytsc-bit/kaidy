@@ -23,14 +23,22 @@ func EncodeKitty(img image.Image, imageID uint32, cols, rows int) (string, error
 		imageID = DefaultKittyImageID
 	}
 	if cols < 4 {
-		cols = 16
+		cols = 22
 	}
 	if rows < 3 {
-		rows = 10
+		rows = 14
 	}
 
-	// Scale to crisp pixel dimensions (~8x16 px per cell).
-	resized := resizeImage(img, cols*8, rows*16)
+	// Scale to crisp high-DPI pixel dimensions (~14x28 px per cell, min 160x220).
+	pixW := cols * 14
+	pixH := rows * 28
+	if pixW < 160 {
+		pixW = 160
+	}
+	if pixH < 220 {
+		pixH = 220
+	}
+	resized := resizeImage(img, pixW, pixH)
 
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, resized); err != nil {
@@ -39,6 +47,8 @@ func EncodeKitty(img image.Image, imageID uint32, cols, rows int) (string, error
 	encoded := base64.StdEncoding.EncodeToString(buf.Bytes())
 
 	var out strings.Builder
+	// Clear any previous image in this slot before transmitting the new cover.
+	out.WriteString(ClearKitty(imageID))
 	for offset := 0; offset < len(encoded); offset += kittyChunkSize {
 		end := offset + kittyChunkSize
 		if end > len(encoded) {
@@ -50,7 +60,7 @@ func EncodeKitty(img image.Image, imageID uint32, cols, rows int) (string, error
 			more = 1
 		}
 		if offset == 0 {
-			fmt.Fprintf(&out, "\x1b_Gi=%d,f=100,a=T,c=%d,r=%d,z=1,C=1,q=2,m=%d;%s\x1b\\",
+			fmt.Fprintf(&out, "\x1b_Gi=%d,f=100,t=d,a=T,c=%d,r=%d,z=1,C=1,q=2,m=%d;%s\x1b\\",
 				imageID, cols, rows, more, chunk)
 		} else {
 			fmt.Fprintf(&out, "\x1b_Gm=%d;%s\x1b\\", more, chunk)

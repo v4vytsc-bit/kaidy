@@ -47,9 +47,14 @@ func TestDetectProtocol(t *testing.T) {
 		{"explicit kitty", "kitty", nil, ProtocolKitty},
 		{"explicit off", "off", map[string]string{"KITTY_WINDOW_ID": "1"}, ProtocolOff},
 		{"auto kitty", "auto", map[string]string{"KITTY_WINDOW_ID": "1"}, ProtocolKitty},
+		{"auto ghostty env", "auto", map[string]string{"GHOSTTY_RESOURCES_DIR": "/usr/share/ghostty"}, ProtocolKitty},
 		{"auto ghostty", "auto", map[string]string{"TERM_PROGRAM": "ghostty"}, ProtocolKitty},
+		{"auto konsole", "auto", map[string]string{"KONSOLE_VERSION": "240200"}, ProtocolKitty},
+		{"auto wezterm", "auto", map[string]string{"WEZTERM_PANE": "0"}, ProtocolKitty},
 		{"auto kitty inside tmux falls back to halfblock", "auto", map[string]string{"KITTY_WINDOW_ID": "1", "TMUX": "/tmp/tmux-1", "COLORTERM": "truecolor"}, ProtocolHalfBlock},
 		{"auto foot sixel", "auto", map[string]string{"TERM": "foot"}, ProtocolSixel},
+		{"auto windows terminal sixel", "auto", map[string]string{"WT_SESSION": "abc"}, ProtocolSixel},
+		{"auto iterm sixel", "auto", map[string]string{"ITERM_SESSION_ID": "w0t0p0"}, ProtocolSixel},
 		{"auto truecolor halfblock", "auto", map[string]string{"TERM": "xterm-256color", "COLORTERM": "truecolor"}, ProtocolHalfBlock},
 		{"auto dumb terminal ascii", "auto", map[string]string{"TERM": "dumb"}, ProtocolASCII},
 	}
@@ -75,8 +80,8 @@ func TestEncoders(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EncodeKitty failed: %v", err)
 	}
-	if !strings.HasPrefix(kittyOut, "\x1b_Gi=42,f=100,a=T,c=12,r=6") || !strings.HasSuffix(kittyOut, "\x1b\\") {
-		t.Fatalf("unexpected kitty framing: %q", kittyOut[:min(60, len(kittyOut))])
+	if !strings.HasPrefix(kittyOut, ClearKitty(DefaultKittyImageID)) || !strings.Contains(kittyOut, "\x1b_Gi=42,f=100,t=d,a=T,c=12,r=6") || !strings.HasSuffix(kittyOut, "\x1b\\") {
+		t.Fatalf("unexpected kitty framing: %q", kittyOut[:min(80, len(kittyOut))])
 	}
 	if clr := ClearKitty(DefaultKittyImageID); !strings.Contains(clr, "a=d") {
 		t.Fatalf("unexpected ClearKitty: %q", clr)

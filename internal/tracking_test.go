@@ -249,3 +249,26 @@ func TestBuildDualRemoteSyncPlanUsesNewestEntryAndPropagatesMissingAnime(t *test
 		t.Fatalf("expected merged entry to keep latest MAL state, got %+v", *mergedFirst)
 	}
 }
+
+func TestUpsertEntryInAnimeListMovesCategories(t *testing.T) {
+	list := AnimeList{
+		Watching: []Entry{
+			{Media: Media{ID: 42}, Status: "CURRENT", Progress: 5},
+		},
+	}
+
+	UpsertEntryInAnimeList(&list, Entry{
+		Media:    Media{ID: 42},
+		Status:   "COMPLETED",
+		Progress: 12,
+		Score:    9.5,
+		Repeat:   1,
+	})
+
+	if len(list.Watching) != 0 {
+		t.Fatalf("expected ID 42 removed from Watching, got %d", len(list.Watching))
+	}
+	if len(list.Completed) != 1 || list.Completed[0].Progress != 12 || list.Completed[0].Score != 9.5 || list.Completed[0].Repeat != 1 {
+		t.Fatalf("expected ID 42 moved into Completed with updated fields, got %+v", list.Completed)
+	}
+}

@@ -12,16 +12,16 @@ type rgbColor struct {
 	r, g, b uint8
 }
 
-// EncodeSixel encodes img into a compact 64-color Sixel DCS sequence.
+// EncodeSixel encodes img into a crisp 256-color Floyd-Steinberg dithered Sixel DCS sequence.
 func EncodeSixel(img image.Image, pixelW, pixelH int) string {
 	if img == nil {
 		return ""
 	}
 	if pixelW < 16 {
-		pixelW = 128
+		pixelW = 160
 	}
 	if pixelH < 16 {
-		pixelH = 192
+		pixelH = 240
 	}
 
 	resized := resizeImage(img, pixelW, pixelH)
@@ -31,8 +31,8 @@ func EncodeSixel(img image.Image, pixelW, pixelH int) string {
 		return ""
 	}
 
-	// Build a fast 64-color adaptive palette (top quantized buckets by frequency).
-	palette, indexed := quantizeImage(resized, 64)
+	// Build a 256-color adaptive palette and map with Floyd-Steinberg dithering.
+	palette, indexed := quantizeDithered(resized, 256)
 
 	var out strings.Builder
 	// DCS + raster attributes ("1;1;w;h)
@@ -122,7 +122,7 @@ func writeSixelRLE(out *strings.Builder, row []byte) {
 	}
 }
 
-func quantizeImage(img *image.RGBA, maxColors int) ([]rgbColor, []uint8) {
+func quantizeDithered(img *image.RGBA, maxColors int) ([]rgbColor, []uint8) {
 	b := img.Bounds()
 	w, h := b.Dx(), b.Dy()
 
@@ -134,7 +134,7 @@ func quantizeImage(img *image.RGBA, maxColors int) ([]rgbColor, []uint8) {
 		sumG  int64
 		sumB  int64
 	}
-	counts := make(map[uint16]*bucket, 256)
+	counts := make(map[uint16]*bucket, 512)
 	for y := 0; y < h; y++ {
 		for x := 0; x < w; x++ {
 			c := img.RGBAAt(b.Min.X+x, b.Min.Y+y)
@@ -177,19 +177,57 @@ func quantizeImage(img *image.RGBA, maxColors int) ([]rgbColor, []uint8) {
 		}
 	}
 
-	// Cache bucket -> nearest palette entry for fast pixel mapping.
-	nearestCache := make(map[uint16]uint8, len(counts))
-	indexed := make([]uint8, w*h)
+	// Copy pixels into signed working buffer for Floyd-Steinberg error diffusion.
+	buf := make([]int32, w*h*3)
 	for y := 0; y < h; y++ {
 		for x := 0; x < w; x++ {
 			c := img.RGBAAt(b.Min.X+x, b.Min.Y+y)
-			key := (uint16(c.R>>4) << 8) | (uint16(c.G>>4) << 4) | uint16(c.B>>4)
-			idx, ok := nearestCache[key]
-			if !ok {
-				idx = nearestColorIndex(c, palette)
-				nearestCache[key] = idx
-			}
+			off := (y*w + x) * 3
+			buf[off] = int32(c.R)
+			buf[off+1] = int32(c.G)
+			buf[off+2] = int32(c.B)
+		}
+	}
+
+	clampU8 := func(v int32) uint8 {
+		if v < 0 {
+			return 0
+		}
+		if v > 255 {
+			return 255
+		}
+		return uint8(v)
+	}
+
+	indexed := make([]uint8, w*h)
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			off := (y*w + x) * 3
+			cr := clampU8(buf[off])
+			cg := clampU8(buf[off+1])
+			cb := clampU8(buf[off+2])
+
+			idx := nearestColorIndex(color.RGBA{R: cr, G: cg, B: cb, A: 255}, palette)
 			indexed[y*w+x] = idx
+			p := palette[idx]
+
+			errR := int32(cr) - int32(p.r)
+			errG := int32(cg) - int32(p.g)
+			errB := int32(cb) - int32(p.b)
+
+			diffuse := func(nx, ny int, num int32) {
+				if nx < 0 || nx >= w || ny >= h {
+					return
+				}
+				no := (ny*w + nx) * 3
+				buf[no] += (errR * num) >> 4
+				buf[no+1] += (errG * num) >> 4
+				buf[no+2] += (errB * num) >> 4
+			}
+			diffuse(x+1, y, 7)
+			diffuse(x-1, y+1, 3)
+			diffuse(x, y+1, 5)
+			diffuse(x+1, y+1, 1)
 		}
 	}
 	return palette, indexed

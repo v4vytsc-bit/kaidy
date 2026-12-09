@@ -80,6 +80,7 @@ type KaidyConfig struct {
 	ShowNewEpisodes            bool     `config:"ShowNewEpisodes"`
 	ClassicTUI                 bool     `config:"ClassicTUI"`
 	ImageProtocol              string   `config:"ImageProtocol"`
+	MetadataSource             string   `config:"MetadataSource"`
 	Theme                      string   `config:"Theme"`
 	DownloadDir                string   `config:"DownloadDir"`
 	DownloadToWorkingDirectory bool     `config:"DownloadToWorkingDirectory"`
@@ -148,6 +149,7 @@ func defaultConfigMap() map[string]string {
 		"ShowNewEpisodes":            "true",
 		"ClassicTUI":                 "false",
 		"ImageProtocol":              "auto",
+		"MetadataSource":             "auto",
 		"Theme":                      "kaizen",
 		"DownloadDir":                "$HOME/Videos/kaidy",
 		"DownloadToWorkingDirectory": "false",
@@ -776,6 +778,35 @@ func normalizeTrackingConfig(config *KaidyConfig) {
 
 	config.TrackingRemote = remote
 	config.TrackingLocal = true
+}
+
+// NormalizeMetadataSource normalizes MetadataSource config values into "auto", "anilist", or "myanimelist".
+func NormalizeMetadataSource(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "al", "anilist":
+		return "anilist"
+	case "mal", "myanimelist":
+		return "myanimelist"
+	default:
+		return "auto"
+	}
+}
+
+// EffectiveMetadataSource resolves the metadata & synopsis source ("anilist" or "myanimelist"),
+// defaulting to whichever tracker the user is signed into when set to "auto".
+func EffectiveMetadataSource(config *KaidyConfig) string {
+	if config != nil {
+		switch NormalizeMetadataSource(config.MetadataSource) {
+		case "anilist":
+			return "anilist"
+		case "myanimelist":
+			return "myanimelist"
+		}
+		if normalizeRemoteTracker(config.TrackingRemote) == TrackingRemoteMyAnimeList {
+			return "myanimelist"
+		}
+	}
+	return "anilist"
 }
 
 func getOrderedCategories(userKaidyConfig *KaidyConfig) []SelectionOption {

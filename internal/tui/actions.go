@@ -1,0 +1,483 @@
+package tui
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/charmbracelet/bubbles/textinput"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+)
+
+func (m Model) handleActionModalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	am := m.actionModal
+	if am == nil {
+		return m, nil
+	}
+	key := msg.String()
+	switch key {
+	case "esc", "q":
+		m.actionModal = nil
+		return m, nil
+	case "up", "k":
+		if am.cursor > 0 {
+			am.cursor--
+		}
+		return m, nil
+	case "down", "j":
+		if am.cursor+1 < len(am.options) {
+			am.cursor++
+		}
+		return m, nil
+	case "enter", " ":
+		if am.cursor >= 0 && am.cursor < len(am.options) {
+			return m.executeActionOption(am.item, am.options[am.cursor].id)
+		}
+		return m, nil
+	default:
+		if len(key) == 1 && key[0] >= '1' && key[0] <= '9' {
+			idx := int(key[0] - '1')
+			if idx >= 0 && idx < len(am.options) {
+				am.cursor = idx
+				return m.executeActionOption(am.item, am.options[idx].id)
+			}
+		}
+	}
+	return m, nil
+}
+
+func (m Model) handleEditModalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	em := m.editModal
+	if em == nil {
+		return m, nil
+	}
+	save, closeModal := em.handleKey(msg)
+	if closeModal {
+		m.editModal = nil
+	}
+	if !save {
+		return m, nil
+	}
+
+	upd := em.toUpdate()
+	m.loading = true
+	m.loadMsg = fmt.Sprintf("Syncing %s to tracker...", upd.Title)
+	return m, tea.Batch(m.spinner.Tick, func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		err := m.backend.SaveTrackerEntry(ctx, upd)
+		return entrySavedMsg{title: upd.Title, err: err}
+	})
+}
+
+func (m Model) executeActionOption(item AnimeItem, optID string) (tea.Model, tea.Cmd) {
+	m.actionModal = nil
+	switch optID {
+	case "watch":
+		return m.launchWatchNext(item)
+	case "episodes":
+		m.activeTab = TabBrowse
+		m.searchResults = []AnimeItem{item}
+		m.tableCursor = 0
+		m.tableScroll = 0
+		m.browseFocus = FocusSubList
+		return m, m.selectBrowseRowCmd()
+	case "edit":
+		m.editModal = newEditModal(item)
+		return m, nil
+	case "download":
+		nextEp := item.Progress + 1
+		if nextEp < 1 {
+			nextEp = 1
+		}
+		mode := m.settings.SubOrDub
+		if mode != "dub" {
+			mode = "sub"
+		}
+		return m, m.enqueueDownload(item, EpisodeItem{
+			Number: nextEp,
+			Label:  fmt.Sprintf("%d", nextEp),
+			Mode:   mode,
+		})
+	case "remap":
+		cp := item
+		m.result = ActionResult{Kind: ActionRemapProvider, Anime: &cp}
+		return m, tea.Quit
+	case "browser":
+		return m, func() tea.Msg {
+			return browserOpenedMsg{err: m.backend.OpenInBrowser(item)}
+		}
+	case "close":
+		return m, nil
+	}
+	return m, nil
+}
+
+func (m Model) launchWatchNext(item AnimeItem) (tea.Model, tea.Cmd) {
+	nextEp := item.Progress + 1
+	if item.TotalEpisodes > 0 && nextEp > item.TotalEpisodes {
+		nextEp = item.TotalEpisodes
+	}
+	if nextEp < 1 {
+		nextEp = 1
+	}
+	mode := m.settings.SubOrDub
+	if mode != "dub" {
+		mode = "sub"
+	}
+	m.result = ActionResult{
+		Kind: ActionPlay,
+		Playback: &PlaybackRequest{
+			Anime: item,
+			Episode: EpisodeItem{
+				Number: nextEp,
+				Label:  fmt.Sprintf("%d", nextEp),
+				Mode:   mode,
+			},
+			Resume:    true,
+			Untracked: !item.IsTracked,
+		},
+	}
+	return m, tea.Quit
+}
+
+func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+	// Wheel scrolling works cleanly across lists, tables, and InfoBox.
+	if msg.Action == tea.MouseActionPress && (msg.Button == tea.MouseButtonWheelUp || msg.Button == tea.MouseButtonWheelDown) {
+		up := msg.Button == tea.MouseButtonWheelUp
+		if m.actionModal != nil {
+			if up && m.actionModal.cursor > 0 {
+				m.actionModal.cursor--
+			} else if !up && m.actionModal.cursor+1 < len(m.actionModal.options) {
+				m.actionModal.cursor++
+			}
+			return m, nil
+		}
+		if m.editModal != nil {
+			if up && m.editModal.fieldIdx > 0 {
+				m.editModal.fieldIdx--
+			} else if !up && m.editModal.fieldIdx < 7 {
+				m.editModal.fieldIdx++
+			}
+			return m, nil
+		}
+		switch m.activeTab {
+		case TabLibrary:
+			if m.libInfoFocus {
+				return m, m.libInfo.Update(msg)
+			}
+			items := m.filteredLibraryItems()
+			if up && m.libCursor > 0 {
+				m.libCursor--
+				m.syncLibrarySelection()
+				return m, m.loadLibrarySelectionCmd()
+			} else if !up && m.libCursor+1 < len(items) {
+				m.libCursor++
+				m.syncLibrarySelection()
+				return m, m.loadLibrarySelectionCmd()
+			}
+		case TabBrowse:
+			switch m.browseFocus {
+			case FocusInfoBox:
+				return m, m.browseInfo.Update(msg)
+			case FocusSubList:
+				if up && m.subCursor > 0 {
+					m.subCursor--
+				} else if !up && m.subCursor+1 < len(m.subEpisodes) {
+					m.subCursor++
+				}
+			case FocusDubList:
+				if up && m.dubCursor > 0 {
+					m.dubCursor--
+				} else if !up && m.dubCursor+1 < len(m.dubEpisodes) {
+					m.dubCursor++
+				}
+			default:
+				if up && m.tableCursor > 0 {
+					m.tableCursor--
+					return m, m.selectBrowseRowCmd()
+				} else if !up && m.tableCursor+1 < len(m.searchResults) {
+					m.tableCursor++
+					return m, m.selectBrowseRowCmd()
+				}
+			}
+		case TabDownloads:
+			if dm := m.backend.DownloadManager(); dm != nil {
+				snaps := dm.Snapshots()
+				if up && m.dlCursor > 0 {
+					m.dlCursor--
+				} else if !up && m.dlCursor+1 < len(snaps) {
+					m.dlCursor++
+				}
+			}
+		case TabSettings:
+			if up && m.settingsCursor > 0 {
+				m.settingsCursor--
+			} else if !up && m.settingsCursor+1 < len(settingsRows) {
+				m.settingsCursor++
+			}
+		}
+		return m, nil
+	}
+
+	if msg.Action != tea.MouseActionPress || msg.Button != tea.MouseButtonLeft {
+		return m, nil
+	}
+
+	// Modal clicks
+	if m.actionModal != nil {
+		return m.handleActionModalMouse(msg)
+	}
+	if m.editModal != nil {
+		return m.handleEditModalMouse(msg)
+	}
+	if m.showHelp {
+		m.showHelp = false
+		return m, nil
+	}
+
+	// Top header tab bar click (row 0)
+	if msg.Y == 0 {
+		x := lipgloss.Width(m.styles.TitleBanner.Render("KAIDY")) + 1
+		for i, name := range tabNames {
+			lbl := name
+			if Tab(i) == TabDownloads {
+				if dm := m.backend.DownloadManager(); dm != nil {
+					if n := len(dm.Snapshots()); n > 0 {
+						lbl = fmt.Sprintf("%s (%d)", name, n)
+					}
+				}
+			}
+			w := lipgloss.Width(m.styles.TabInactive.Render(lbl))
+			if Tab(i) == m.activeTab {
+				w = lipgloss.Width(m.styles.TabActive.Render(lbl))
+			}
+			if msg.X >= x && msg.X < x+w {
+				m.activeTab = Tab(i)
+				return m, m.onTabEntered()
+			}
+			x += w
+		}
+		return m, nil
+	}
+
+	switch m.activeTab {
+	case TabLibrary:
+		return m.handleLibraryMouse(msg)
+	case TabBrowse:
+		return m.handleBrowseMouse(msg)
+	case TabSettings:
+		// Settings rows start at row 4 (header 2 + border 1 + title 1 + blank 1)
+		idx := msg.Y - 5
+		if idx >= 0 && idx < len(settingsRows) {
+			m.settingsCursor = idx
+			return m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
+		}
+	}
+	return m, nil
+}
+
+func (m Model) handleActionModalMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+	am := m.actionModal
+	if am == nil {
+		return m, nil
+	}
+	// Modal height = 2 (double border) + 2 (padding) + 3 (header+blank) + len(options) + 2 (blank+footer)
+	totalH := 9 + len(am.options)
+	topY := maxInt(0, (m.height-totalH)/2)
+	// First option starts after border(1) + pad(1) + header(2) + blank(1) = +5
+	optIdx := msg.Y - (topY + 5)
+	if optIdx >= 0 && optIdx < len(am.options) {
+		am.cursor = optIdx
+		return m.executeActionOption(am.item, am.options[optIdx].id)
+	}
+	return m, nil
+}
+
+func (m Model) handleEditModalMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+	em := m.editModal
+	if em == nil {
+		return m, nil
+	}
+	// Modal height = 2 (border) + 2 (pad) + 3 (header+blank) + 6 (fields) + 2 (blank+buttons) + 2 (blank+footer) = 17
+	totalH := 17
+	topY := maxInt(0, (m.height-totalH)/2)
+	relY := msg.Y - (topY + 5)
+	if relY >= 0 && relY < 6 {
+		em.fieldIdx = relY
+		return m, nil
+	}
+	// Buttons row at relY == 7
+	if relY == 7 {
+		if msg.X < m.width/2+4 {
+			em.fieldIdx = 6
+			return m.handleEditModalKey(tea.KeyMsg{Type: tea.KeyEnter})
+		}
+		em.fieldIdx = 7
+		return m.handleEditModalKey(tea.KeyMsg{Type: tea.KeyEnter})
+	}
+	return m, nil
+}
+
+func (m Model) handleLibraryMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+	// Category pills sit on row 2.
+	if msg.Y == 2 {
+		x := 0
+		for i, cat := range libraryCategories {
+			cnt := len(m.library.CategoryList(cat))
+			lbl := fmt.Sprintf("%s (%d)", cat, cnt)
+			w := lipgloss.Width(m.styles.PillInactive.Render(lbl))
+			if i == m.libCatIdx {
+				w = lipgloss.Width(m.styles.PillActive.Render(lbl))
+			}
+			if msg.X >= x && msg.X < x+w {
+				m.libCatIdx = i
+				m.libCursor = 0
+				m.libScroll = 0
+				m.syncLibrarySelection()
+				return m, m.loadLibrarySelectionCmd()
+			}
+			x += w
+		}
+		return m, nil
+	}
+
+	leftW := m.width / 2
+	if m.width < 95 {
+		leftW = m.width
+	}
+
+	// Click inside InfoBox area on the right focuses InfoBox (or opens action menu on button line).
+	if msg.X >= leftW && m.width >= 95 {
+		m.libInfoFocus = true
+		m.libInfo.Focus()
+		return m, nil
+	}
+
+	m.libInfoFocus = false
+	m.libInfo.Blur()
+
+	bodyH := maxInt(10, m.height-5)
+	listPaneH := maxInt(8, bodyH-3)
+	rowsVisible := maxInt(3, listPaneH-4)
+	items := m.filteredLibraryItems()
+	start := scrollWindow(m.libCursor, rowsVisible, len(items))
+
+	// Rows start at Y == 6 (header=2, pills=1, pane border=1, tableHeader+border=2)
+	rowOffset := msg.Y - 6
+	if rowOffset >= 0 && rowOffset < rowsVisible {
+		idx := start + rowOffset
+		if idx >= 0 && idx < len(items) {
+			if idx == m.libCursor {
+				// Clicking the selected anime opens the interactive Action Menu (Watch / Edit / Download / etc.)
+				m.actionModal = newActionModal(items[idx], m.settings.SubOrDub)
+				return m, nil
+			}
+			m.libCursor = idx
+			m.syncLibrarySelection()
+			return m, m.loadLibrarySelectionCmd()
+		}
+	}
+	return m, nil
+}
+
+func (m Model) handleBrowseMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+	bodyH := maxInt(12, m.height-5)
+	tableH := maxInt(6, (bodyH-4)/2)
+
+	// Search bar sits at Y = 2..4
+	if msg.Y >= 2 && msg.Y <= 4 {
+		m.browseFocus = FocusSearch
+		m.browseInfo.Blur()
+		m.searchInput.Focus()
+		return m, textinput.Blink
+	}
+
+	// Results table sits at Y = 5 .. 5+tableH-1; rows start at Y = 8
+	if msg.Y >= 5 && msg.Y < 5+tableH {
+		m.browseFocus = FocusTable
+		m.searchInput.Blur()
+		m.browseInfo.Blur()
+		tableRowsVisible := maxInt(2, tableH-4)
+		tStart := scrollWindow(m.tableCursor, tableRowsVisible, len(m.searchResults))
+		rowOffset := msg.Y - 8
+		if rowOffset >= 0 && rowOffset < tableRowsVisible {
+			idx := tStart + rowOffset
+			if idx >= 0 && idx < len(m.searchResults) {
+				if idx == m.tableCursor && m.selectedAnime != nil {
+					m.actionModal = newActionModal(*m.selectedAnime, m.settings.SubOrDub)
+					return m, nil
+				}
+				m.tableCursor = idx
+				return m, m.selectBrowseRowCmd()
+			}
+		}
+		return m, nil
+	}
+
+	// Bottom row: Sub | Dub | InfoBox
+	epW := 22
+	if m.width < 110 {
+		epW = 18
+	}
+	if m.width < 80 {
+		epW = m.width / 2
+	}
+	bottomStartY := 5 + tableH
+	bottomH := maxInt(8, bodyH-tableH-3)
+	epRowsVisible := maxInt(2, bottomH-4)
+	epRowOffset := msg.Y - (bottomStartY + 2)
+
+	switch {
+	case msg.X < epW:
+		m.browseFocus = FocusSubList
+		m.searchInput.Blur()
+		m.browseInfo.Blur()
+		subStart := scrollWindow(m.subCursor, epRowsVisible, len(m.subEpisodes))
+		if epRowOffset >= 0 && epRowOffset < epRowsVisible {
+			idx := subStart + epRowOffset
+			if idx >= 0 && idx < len(m.subEpisodes) {
+				if idx == m.subCursor && m.selectedAnime != nil {
+					m.result = ActionResult{
+						Kind: ActionPlay,
+						Playback: &PlaybackRequest{
+							Anime:     *m.selectedAnime,
+							Episode:   m.subEpisodes[idx],
+							Untracked: m.searchProvider,
+						},
+					}
+					return m, tea.Quit
+				}
+				m.subCursor = idx
+			}
+		}
+	case msg.X < epW*2:
+		m.browseFocus = FocusDubList
+		m.searchInput.Blur()
+		m.browseInfo.Blur()
+		dubStart := scrollWindow(m.dubCursor, epRowsVisible, len(m.dubEpisodes))
+		if epRowOffset >= 0 && epRowOffset < epRowsVisible {
+			idx := dubStart + epRowOffset
+			if idx >= 0 && idx < len(m.dubEpisodes) {
+				if idx == m.dubCursor && m.selectedAnime != nil {
+					m.result = ActionResult{
+						Kind: ActionPlay,
+						Playback: &PlaybackRequest{
+							Anime:     *m.selectedAnime,
+							Episode:   m.dubEpisodes[idx],
+							Untracked: m.searchProvider,
+						},
+					}
+					return m, tea.Quit
+				}
+				m.dubCursor = idx
+			}
+		}
+	default:
+		m.browseFocus = FocusInfoBox
+		m.searchInput.Blur()
+		m.browseInfo.Focus()
+	}
+	return m, nil
+}
