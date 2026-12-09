@@ -91,11 +91,12 @@ type Model struct {
 	width  int
 	height int
 
-	activeTab   Tab
-	showHelp    bool
-	actionModal *actionModal
-	editModal   *editModal
-	statusMsg   string
+	activeTab    Tab
+	showHelp     bool
+	actionModal  *actionModal
+	editModal    *editModal
+	relatedModal *relatedModal
+	statusMsg    string
 	statusErr   bool
 
 	spinner spinner.Model
@@ -456,6 +457,11 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleEditModalKey(msg)
 	}
 
+	// Related anime modal intercepts keys when active.
+	if m.relatedModal != nil {
+		return m.handleRelatedModalKey(msg)
+	}
+
 	// Action menu modal intercepts keys when active.
 	if m.actionModal != nil {
 		return m.handleActionModalKey(msg)
@@ -708,6 +714,17 @@ func (m Model) handleLibraryKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		cp := item
 		m.result = ActionResult{Kind: ActionRemapProvider, Anime: &cp}
 		return m, tea.Quit
+	case "R":
+		item, ok := m.currentLibraryItem()
+		if !ok {
+			return m, nil
+		}
+		if len(item.Related) == 0 {
+			m.setStatus("No related anime found for this title", false)
+			return m, nil
+		}
+		m.relatedModal = newRelatedModal(item)
+		return m, nil
 	}
 	return m, nil
 }
@@ -753,6 +770,15 @@ func (m Model) handleBrowseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "m":
 		if m.selectedAnime != nil {
 			m.actionModal = newActionModal(*m.selectedAnime, m.settings.SubOrDub)
+		}
+		return m, nil
+	case "R":
+		if m.selectedAnime != nil {
+			if len(m.selectedAnime.Related) == 0 {
+				m.setStatus("No related anime found for this title", false)
+				return m, nil
+			}
+			m.relatedModal = newRelatedModal(*m.selectedAnime)
 		}
 		return m, nil
 	}
@@ -1329,13 +1355,16 @@ func (m *Model) resizeComponents() {
 // View renders the active dashboard tab, status bar, and any active modal.
 func (m Model) View() string {
 	var prefix string
-	modalOpen := m.showHelp || m.actionModal != nil || m.editModal != nil
+	modalOpen := m.showHelp || m.actionModal != nil || m.editModal != nil || m.relatedModal != nil
 	if m.proto == cover.ProtocolKitty && (modalOpen || m.activeTab == TabDownloads || m.activeTab == TabSettings) {
 		prefix = cover.ClearKitty(cover.DefaultKittyImageID)
 	}
 
 	if m.editModal != nil {
 		return prefix + m.editModal.render(m.styles, m.width, m.height)
+	}
+	if m.relatedModal != nil {
+		return prefix + m.relatedModal.render(m.styles, m.width, m.height)
 	}
 	if m.actionModal != nil {
 		return prefix + m.actionModal.render(m.styles, m.width, m.height)
@@ -1796,6 +1825,7 @@ func (m *Model) resetCachedMetadata() {
 		it.CommunityScore = 0
 		it.MetaSource = ""
 		it.Studios = nil
+		it.Related = nil
 		it.Rank = 0
 		it.DetailsLoaded = false
 	}
@@ -1850,6 +1880,9 @@ func mergeAnimeDetails(base, extra AnimeItem) AnimeItem {
 	}
 	if extra.Season != "" {
 		out.Season = extra.Season
+	}
+	if len(extra.Related) > 0 {
+		out.Related = extra.Related
 	}
 	if extra.DetailsLoaded {
 		out.DetailsLoaded = true

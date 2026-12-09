@@ -1,6 +1,6 @@
 [Setup]
 AppName=Kaidy
-AppVersion=1.0.1
+AppVersion=1.0.2
 DefaultDirName={userappdata}\Kaidy
 DefaultGroupName=Kaidy
 PrivilegesRequired=lowest

@@ -255,7 +255,13 @@ func (b *InfoBox) View(proto cover.Protocol) string {
 	if item.ProviderName != "" {
 		metaLines = append(metaLines, b.styles.Muted.Render("Provider: "+item.ProviderName))
 	}
-	metaLines = append(metaLines, b.styles.Download.Render("Enter / Click: Actions & Edit  •  w: Watch  •  d: Download"))
+	if len(item.Related) > 0 {
+		metaLines = append(metaLines, b.styles.Download.Render(
+			fmt.Sprintf("Enter / Click: Actions  •  R: Related (%d)  •  w: Watch  •  d: Download", len(item.Related)),
+		))
+	} else {
+		metaLines = append(metaLines, b.styles.Download.Render("Enter / Click: Actions & Edit  •  w: Watch  •  d: Download"))
+	}
 
 	metaCol := lipgloss.NewStyle().Width(metaWidth).Render(strings.Join(metaLines, "\n"))
 
@@ -297,13 +303,39 @@ func (b *InfoBox) synopsisText() string {
 	if b.item == nil {
 		return ""
 	}
+	var body string
 	if strings.TrimSpace(b.item.Description) != "" {
-		return cleanSynopsis(b.item.Description)
+		body = cleanSynopsis(b.item.Description)
+	} else if !b.item.DetailsLoaded && (b.item.AnilistID > 0 || b.item.MalID > 0) {
+		body = "Loading synopsis..."
+	} else {
+		body = "No synopsis available."
 	}
-	if !b.item.DetailsLoaded && (b.item.AnilistID > 0 || b.item.MalID > 0) {
-		return "Loading synopsis..."
+
+	if len(b.item.Related) > 0 {
+		var sb strings.Builder
+		sb.WriteString(body)
+		sb.WriteString(fmt.Sprintf("\n\nRelated Anime (%d) [press R to open]:", len(b.item.Related)))
+		for _, rel := range b.item.Related {
+			line := fmt.Sprintf("\n  • [%s] %s", rel.RelationType, rel.Title)
+			var meta []string
+			if rel.Format != "" {
+				meta = append(meta, rel.Format)
+			}
+			if rel.Year > 0 {
+				meta = append(meta, fmt.Sprintf("%d", rel.Year))
+			}
+			if rel.Score > 0 {
+				meta = append(meta, fmt.Sprintf("★ %.1f", rel.Score))
+			}
+			if len(meta) > 0 {
+				line += " (" + strings.Join(meta, " · ") + ")"
+			}
+			sb.WriteString(line)
+		}
+		return sb.String()
 	}
-	return "No synopsis available."
+	return body
 }
 
 var malRewriteRE = regexp.MustCompile(`(?i)\s*\[written by mal rewrite\]\s*$`)

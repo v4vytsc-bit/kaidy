@@ -39,11 +39,19 @@ func newActionModal(item AnimeItem, defaultMode string) *actionModal {
 		{id: "watch", label: fmt.Sprintf("▶ Watch Next Episode (Ep %d · %s)", nextEp, modeTag)},
 		{id: "episodes", label: "📺 Pick Episode (Sub / Dub)"},
 		{id: "edit", label: "✏️  Edit Entry (Episodes, Score, Status, Rewatches, Dates)"},
-		{id: "download", label: fmt.Sprintf("⬇️  Download Next Episode (Ep %d · %s)", nextEp, modeTag)},
-		{id: "remap", label: "🔄 Remap Streaming Provider"},
-		{id: "browser", label: "🌐 Open on AniList / MyAnimeList"},
-		{id: "close", label: "✕ Close"},
 	}
+	if len(item.Related) > 0 {
+		opts = append(opts, actionOption{
+			id:    "related",
+			label: fmt.Sprintf("🔗 Related Anime (%d)", len(item.Related)),
+		})
+	}
+	opts = append(opts,
+		actionOption{id: "download", label: fmt.Sprintf("⬇️  Download Next Episode (Ep %d · %s)", nextEp, modeTag)},
+		actionOption{id: "remap", label: "🔄 Remap Streaming Provider"},
+		actionOption{id: "browser", label: "🌐 Open on AniList / MyAnimeList"},
+		actionOption{id: "close", label: "✕ Close"},
+	)
 
 	return &actionModal{
 		item:    item,
@@ -91,7 +99,7 @@ func (m *actionModal) render(styles theme.Styles, width, height int) string {
 		}
 	}
 
-	lines = append(lines, "", styles.Muted.Render("↑/↓ or 1-7: choose  •  Enter: confirm  •  Esc: close"))
+	lines = append(lines, "", styles.Muted.Render(fmt.Sprintf("↑/↓ or 1-%d: choose  •  Enter: confirm  •  Esc: close", len(m.options))))
 	box := styles.ModalBox.Width(boxW).Render(strings.Join(lines, "\n"))
 	return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, box)
 }
@@ -419,6 +427,77 @@ func (e *editModal) render(styles theme.Styles, width, height int) string {
 	lines = append(lines, lipgloss.JoinHorizontal(lipgloss.Center, " ", saveBtn, "   ", cancelBtn))
 	lines = append(lines, "", styles.Muted.Render("↑/↓: field  •  ←/→ or +/-: adjust  •  s: save  •  Esc: cancel"))
 
+	box := styles.ModalBox.Width(boxW).Render(strings.Join(lines, "\n"))
+	return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, box)
+}
+
+type relatedModal struct {
+	parentTitle string
+	items       []RelatedAnime
+	cursor      int
+}
+
+func newRelatedModal(item AnimeItem) *relatedModal {
+	return &relatedModal{
+		parentTitle: item.DisplayTitle(),
+		items:       append([]RelatedAnime(nil), item.Related...),
+		cursor:      0,
+	}
+}
+
+func (r *relatedModal) visibleCount() int {
+	return minInt(10, len(r.items))
+}
+
+func (r *relatedModal) render(styles theme.Styles, width, height int) string {
+	boxW := 76
+	if width-6 < boxW {
+		boxW = width - 6
+	}
+	if boxW < 42 {
+		boxW = 42
+	}
+	innerW := boxW - 6
+
+	visible := r.visibleCount()
+	start := scrollWindow(r.cursor, visible, len(r.items))
+	end := minInt(len(r.items), start+visible)
+
+	sub := "Select a sequel, prequel, movie, or spin-off to load episodes & details"
+	if len(r.items) > visible {
+		sub = fmt.Sprintf("Showing %d-%d of %d related titles — select to open in Browse", start+1, end, len(r.items))
+	}
+	lines := []string{
+		styles.Accent.Render("Related Anime — " + truncateRunes(r.parentTitle, innerW-16)),
+		styles.Muted.Render(truncateRunes(sub, innerW)),
+		"",
+	}
+
+	for i := start; i < end; i++ {
+		rel := r.items[i]
+		var meta []string
+		if rel.Format != "" {
+			meta = append(meta, rel.Format)
+		}
+		if rel.Year > 0 {
+			meta = append(meta, fmt.Sprintf("%d", rel.Year))
+		}
+		if rel.Score > 0 {
+			meta = append(meta, fmt.Sprintf("★ %.1f", rel.Score))
+		}
+		suffix := ""
+		if len(meta) > 0 {
+			suffix = " (" + strings.Join(meta, " · ") + ")"
+		}
+		row := fmt.Sprintf(" %d. [%s] %s%s", i+1, rel.RelationType, rel.Title, suffix)
+		if i == r.cursor {
+			lines = append(lines, styles.TableSelected.Width(innerW).Render(truncateRunes(row, innerW)))
+		} else {
+			lines = append(lines, styles.Foreground.Render(truncateRunes(row, innerW)))
+		}
+	}
+
+	lines = append(lines, "", styles.Muted.Render("↑/↓ or 1-9: select  •  Enter / Click: open in Browse  •  Esc: close"))
 	box := styles.ModalBox.Width(boxW).Render(strings.Join(lines, "\n"))
 	return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, box)
 }
