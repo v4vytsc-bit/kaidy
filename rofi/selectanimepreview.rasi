@@ -15,13 +15,14 @@ configuration {
 }
 
 window {
-    fullscreen:                     true;  /* The window will open in fullscreen */
-    height:                         100%;  /* Full window height */
-    width:                          100%;  /* Full window width */
+    fullscreen:                     false;  /* Normal window instead of fullscreen grab */
+    height:                         85%;    /* Window height */
+    width:                          85%;    /* Window width */
     transparency:                   "real";  /* Real transparency effect */
     background-color:               @background-transparent;  /* Transparent background */
     border:                         0px;  /* No border around the window */
     border-color:                   @primary;  /* Border color set to the primary color */
+    border-radius:                  18px;
 }
 
 mainbox {
