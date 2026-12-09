@@ -19,6 +19,7 @@ var htmlTagRE = regexp.MustCompile(`<[^>]+>`)
 // InfoBox displays cover art, structured metadata, and a scrollable synopsis viewport.
 type InfoBox struct {
 	item        *AnimeItem
+	nameLang    string
 	cover       *cover.RenderedCover
 	coverStatus string
 	viewport    viewport.Model
@@ -41,6 +42,22 @@ func NewInfoBox(styles theme.Styles) InfoBox {
 // SetStyles updates the InfoBox palette live when the user switches themes.
 func (b *InfoBox) SetStyles(styles theme.Styles) {
 	b.styles = styles
+}
+
+// SetNameLanguage updates the preferred title language ("english" or "romaji") and refreshes content.
+func (b *InfoBox) SetNameLanguage(lang string) {
+	if strings.EqualFold(strings.TrimSpace(lang), "romaji") {
+		b.nameLang = "romaji"
+	} else {
+		b.nameLang = "english"
+	}
+	if b.item != nil {
+		innerW := b.viewport.Width
+		if innerW < 10 {
+			innerW = 28
+		}
+		b.viewport.SetContent(wrapText(b.synopsisText(), innerW))
+	}
 }
 
 // SetSize updates dimensions cleanly without risking negative viewport sizes.
@@ -208,9 +225,14 @@ func (b *InfoBox) View(proto cover.Protocol) string {
 	}
 
 	var metaLines []string
-	metaLines = append(metaLines, titleStyle.Render(truncateRunes(item.DisplayTitle(), metaWidth)))
-	if item.RomajiTitle != "" && !strings.EqualFold(item.RomajiTitle, item.DisplayTitle()) {
-		metaLines = append(metaLines, b.styles.Muted.Render(truncateRunes(item.RomajiTitle, metaWidth)))
+	primaryTitle := item.DisplayTitleFor(b.nameLang)
+	metaLines = append(metaLines, titleStyle.Render(truncateRunes(primaryTitle, metaWidth)))
+	altTitle := item.RomajiTitle
+	if strings.EqualFold(strings.TrimSpace(b.nameLang), "romaji") {
+		altTitle = item.EnglishTitle
+	}
+	if altTitle != "" && !strings.EqualFold(altTitle, primaryTitle) {
+		metaLines = append(metaLines, b.styles.Muted.Render(truncateRunes(altTitle, metaWidth)))
 	}
 
 	var facts []string
@@ -344,7 +366,7 @@ func (b *InfoBox) synopsisText() string {
 		sb.WriteString(body)
 		sb.WriteString(fmt.Sprintf("\n\nRelated Anime (%d) [press R to open]:", len(b.item.Related)))
 		for _, rel := range b.item.Related {
-			line := fmt.Sprintf("\n  • [%s] %s", rel.RelationType, rel.Title)
+			line := fmt.Sprintf("\n  • [%s] %s", rel.RelationType, rel.DisplayTitle(b.nameLang))
 			var meta []string
 			if rel.Format != "" {
 				meta = append(meta, rel.Format)

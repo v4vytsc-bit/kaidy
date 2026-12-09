@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
+	"unicode"
 
 	"github.com/pkg/browser"
 	"github.com/v4vytsc-bit/kaidy/internal/desktop"
@@ -220,6 +222,28 @@ type aniListRichSearchResponse struct {
 	} `json:"data"`
 }
 
+type aniListRelationNode struct {
+	ID           int      `json:"id"`
+	IDMal        int      `json:"idMal"`
+	Type         string   `json:"type"`
+	Format       string   `json:"format"`
+	Status       string   `json:"status"`
+	Episodes     int      `json:"episodes"`
+	AverageScore int      `json:"averageScore"`
+	SeasonYear   int      `json:"seasonYear"`
+	IsAdult      bool     `json:"isAdult"`
+	Synonyms     []string `json:"synonyms"`
+	Title        struct {
+		Romaji  string `json:"romaji"`
+		English string `json:"english"`
+		Native  string `json:"native"`
+	} `json:"title"`
+	CoverImage struct {
+		Large      string `json:"large"`
+		ExtraLarge string `json:"extraLarge"`
+	} `json:"coverImage"`
+}
+
 type aniListRichMedia struct {
 	ID           int      `json:"id"`
 	IDMal        int      `json:"idMal"`
@@ -240,27 +264,8 @@ type aniListRichMedia struct {
 	} `json:"studios"`
 	Relations struct {
 		Edges []struct {
-			RelationType string `json:"relationType"`
-			Node         struct {
-				ID           int    `json:"id"`
-				IDMal        int    `json:"idMal"`
-				Type         string `json:"type"`
-				Format       string `json:"format"`
-				Status       string `json:"status"`
-				Episodes     int    `json:"episodes"`
-				AverageScore int    `json:"averageScore"`
-				SeasonYear   int    `json:"seasonYear"`
-				IsAdult      bool   `json:"isAdult"`
-				Title        struct {
-					Romaji  string `json:"romaji"`
-					English string `json:"english"`
-					Native  string `json:"native"`
-				} `json:"title"`
-				CoverImage struct {
-					Large      string `json:"large"`
-					ExtraLarge string `json:"extraLarge"`
-				} `json:"coverImage"`
-			} `json:"node"`
+			RelationType string                `json:"relationType"`
+			Node         aniListRelationNode `json:"node"`
 		} `json:"edges"`
 	} `json:"relations"`
 	Title struct {
@@ -274,17 +279,51 @@ type aniListRichMedia struct {
 	} `json:"coverImage"`
 }
 
+func isLatinPrintable(s string) bool {
+	hasLetter := false
+	for _, r := range s {
+		if unicode.IsLetter(r) {
+			hasLetter = true
+			if !unicode.In(r, unicode.Latin) {
+				return false
+			}
+		}
+	}
+	return hasLetter
+}
+
+func bestRelatedEnglishTitle(parentEnglish, nodeEnglish string, synonyms []string) string {
+	if s := strings.TrimSpace(nodeEnglish); s != "" {
+		return s
+	}
+	if parent := strings.TrimSpace(parentEnglish); parent != "" {
+		parentLower := strings.ToLower(parent)
+		for _, raw := range synonyms {
+			syn := strings.TrimSpace(raw)
+			if syn != "" && isLatinPrintable(syn) && strings.Contains(strings.ToLower(syn), parentLower) {
+				return syn
+			}
+		}
+	}
+	return ""
+}
+
+func pickPreferredAnimeTitle(english, romaji, native string, preferEnglish bool) string {
+	order := []string{english, romaji, native}
+	if !preferEnglish {
+		order = []string{romaji, english, native}
+	}
+	for _, cand := range order {
+		if s := strings.TrimSpace(cand); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
 func (b *TUIBridge) mediaToTUIItem(m aniListRichMedia) tui.AnimeItem {
-	title := m.Title.English
-	if !useEnglishAnimeNames(b.config) && m.Title.Romaji != "" {
-		title = m.Title.Romaji
-	}
-	if title == "" {
-		title = m.Title.Romaji
-	}
-	if title == "" {
-		title = m.Title.Native
-	}
+	preferEnglish := useEnglishAnimeNames(b.config)
+	title := pickPreferredAnimeTitle(m.Title.English, m.Title.Romaji, m.Title.Native, preferEnglish)
 	coverURL := m.CoverImage.ExtraLarge
 	if coverURL == "" {
 		coverURL = m.CoverImage.Large
@@ -308,16 +347,9 @@ func (b *TUIBridge) mediaToTUIItem(m aniListRichMedia) tui.AnimeItem {
 		if HideMatureContentEnabled(b.config) && n.IsAdult {
 			continue
 		}
-		relTitle := n.Title.English
-		if !useEnglishAnimeNames(b.config) && n.Title.Romaji != "" {
-			relTitle = n.Title.Romaji
-		}
-		if relTitle == "" {
-			relTitle = n.Title.Romaji
-		}
-		if relTitle == "" {
-			relTitle = n.Title.Native
-		}
+		relEnglish := bestRelatedEnglishTitle(m.Title.English, n.Title.English, n.Synonyms)
+		relRomaji := strings.TrimSpace(n.Title.Romaji)
+		relTitle := pickPreferredAnimeTitle(relEnglish, relRomaji, n.Title.Native, preferEnglish)
 		relCover := n.CoverImage.ExtraLarge
 		if relCover == "" {
 			relCover = n.CoverImage.Large
@@ -327,6 +359,8 @@ func (b *TUIBridge) mediaToTUIItem(m aniListRichMedia) tui.AnimeItem {
 			AnilistID:     n.ID,
 			MalID:         n.IDMal,
 			Title:         relTitle,
+			EnglishTitle:  relEnglish,
+			RomajiTitle:   relRomaji,
 			Format:        n.Format,
 			Status:        n.Status,
 			TotalEpisodes: n.Episodes,
@@ -483,7 +517,7 @@ func (b *TUIBridge) FetchDetails(ctx context.Context, item tui.AnimeItem) (tui.A
 	}
 
 	source := EffectiveMetadataSource(b.config)
-	cacheKey := fmt.Sprintf("%s|%d|%d", source, item.AnilistID, item.MalID)
+	cacheKey := fmt.Sprintf("%s|%s|%d|%d", source, NormalizeAnimeNameLanguage(b.config.AnimeNameLanguage), item.AnilistID, item.MalID)
 
 	b.detailsMu.RLock()
 	if cached, ok := b.detailsCache[cacheKey]; ok {
@@ -653,6 +687,7 @@ func (b *TUIBridge) fetchAniListDetails(ctx context.Context, item tui.AnimeItem)
 					averageScore
 					seasonYear
 					isAdult
+					synonyms
 					title { romaji english native }
 					coverImage { extraLarge large }
 				}
@@ -716,8 +751,9 @@ func (b *TUIBridge) fetchAniListDetails(ctx context.Context, item tui.AnimeItem)
 
 type jikanAnimeDetailResponse struct {
 	Data struct {
-		MalID    int     `json:"mal_id"`
-		Score    float64 `json:"score"`
+		MalID        int     `json:"mal_id"`
+		TitleEnglish string  `json:"title_english"`
+		Score        float64 `json:"score"`
 		Rank     int     `json:"rank"`
 		Season   string  `json:"season"`
 		Year     int     `json:"year"`
@@ -822,15 +858,150 @@ func (b *TUIBridge) fetchMALDetails(ctx context.Context, item tui.AnimeItem) (tu
 				RelationType: relType,
 				MalID:        entry.MalID,
 				Title:        strings.TrimSpace(entry.Name),
+				RomajiTitle:  strings.TrimSpace(entry.Name),
 			})
 		}
 	}
+	related = b.enrichMALRelatedTitles(ctx, strings.TrimSpace(d.TitleEnglish), related)
 	sortRelatedAnime(related)
 	if len(related) > 12 {
 		related = related[:12]
 	}
 	meta.Related = related
 	return applyCachedDetails(item, meta), nil
+}
+
+func (b *TUIBridge) enrichMALRelatedTitles(ctx context.Context, parentEnglish string, items []tui.RelatedAnime) []tui.RelatedAnime {
+	if len(items) == 0 {
+		return items
+	}
+	malIDs := make([]int, 0, len(items))
+	seen := make(map[int]struct{}, len(items))
+	for _, it := range items {
+		if it.MalID > 0 {
+			if _, ok := seen[it.MalID]; !ok {
+				seen[it.MalID] = struct{}{}
+				malIDs = append(malIDs, it.MalID)
+			}
+		}
+	}
+	if len(malIDs) == 0 {
+		return items
+	}
+
+	subCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+
+	const gql = `query ($ids: [Int]) {
+		Page(perPage: 12) {
+			media(idMal_in: $ids, type: ANIME) {
+				id
+				idMal
+				format
+				status
+				episodes
+				averageScore
+				seasonYear
+				isAdult
+				synonyms
+				title { romaji english native }
+				coverImage { extraLarge large }
+			}
+		}
+	}`
+	payload, err := json.Marshal(map[string]any{
+		"query":     gql,
+		"variables": map[string]any{"ids": malIDs},
+	})
+	if err != nil {
+		return items
+	}
+	req, err := http.NewRequestWithContext(subCtx, http.MethodPost, aniListGraphQLURL, bytes.NewReader(payload))
+	if err != nil {
+		return items
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	if b.user != nil {
+		if tok := anilistTokenForAPI(b.config, b.user.Token); tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+	}
+	resp, err := sharedHTTPClient.Do(req)
+	if err != nil {
+		return items
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return items
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return items
+	}
+	var parsed struct {
+		Data struct {
+			Page struct {
+				Media []aniListRelationNode `json:"media"`
+			} `json:"Page"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return items
+	}
+	byMal := make(map[int]aniListRelationNode, len(parsed.Data.Page.Media))
+	for _, n := range parsed.Data.Page.Media {
+		if n.IDMal > 0 {
+			byMal[n.IDMal] = n
+		}
+	}
+
+	preferEnglish := useEnglishAnimeNames(b.config)
+	hideMature := HideMatureContentEnabled(b.config)
+	enriched := make([]tui.RelatedAnime, 0, len(items))
+	for _, it := range items {
+		node, ok := byMal[it.MalID]
+		if !ok {
+			enriched = append(enriched, it)
+			continue
+		}
+		if hideMature && node.IsAdult {
+			continue
+		}
+		relEnglish := bestRelatedEnglishTitle(parentEnglish, node.Title.English, node.Synonyms)
+		relRomaji := strings.TrimSpace(node.Title.Romaji)
+		if relRomaji == "" {
+			relRomaji = it.RomajiTitle
+		}
+		if t := pickPreferredAnimeTitle(relEnglish, relRomaji, node.Title.Native, preferEnglish); t != "" {
+			it.Title = t
+		}
+		it.AnilistID = node.ID
+		it.EnglishTitle = relEnglish
+		it.RomajiTitle = relRomaji
+		if node.Format != "" {
+			it.Format = node.Format
+		}
+		if node.Status != "" {
+			it.Status = node.Status
+		}
+		if node.Episodes > 0 {
+			it.TotalEpisodes = node.Episodes
+		}
+		if node.SeasonYear > 0 {
+			it.Year = node.SeasonYear
+		}
+		if node.AverageScore > 0 {
+			it.Score = float64(node.AverageScore) / 10.0
+		}
+		if node.CoverImage.ExtraLarge != "" {
+			it.CoverURL = node.CoverImage.ExtraLarge
+		} else if node.CoverImage.Large != "" {
+			it.CoverURL = node.CoverImage.Large
+		}
+		enriched = append(enriched, it)
+	}
+	return enriched
 }
 
 func shortAgeRating(raw string) string {
@@ -1192,6 +1363,7 @@ func (b *TUIBridge) LoadSettings() tui.SettingsState {
 		MpvEpisodePlaylist:         b.config.MpvEpisodePlaylist,
 		ImageProtocol:              b.config.ImageProtocol,
 		MetadataSource:             NormalizeMetadataSource(b.config.MetadataSource),
+		AnimeNameLanguage:          NormalizeAnimeNameLanguage(b.config.AnimeNameLanguage),
 		MangaProvider:              NormalizeMangaProvider(b.config.MangaProvider),
 		Theme:                      b.config.Theme,
 		Provider:                   b.config.Provider,
@@ -1208,6 +1380,11 @@ func (b *TUIBridge) LoadSettings() tui.SettingsState {
 func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 	nextMetaSource := NormalizeMetadataSource(s.MetadataSource)
 	metaSourceChanged := b.config.MetadataSource != nextMetaSource
+	nextLang := NormalizeAnimeNameLanguage(b.config.AnimeNameLanguage)
+	if strings.TrimSpace(s.AnimeNameLanguage) != "" {
+		nextLang = NormalizeAnimeNameLanguage(s.AnimeNameLanguage)
+	}
+	nameLangChanged := NormalizeAnimeNameLanguage(b.config.AnimeNameLanguage) != nextLang
 
 	if strings.TrimSpace(s.Player) != "" {
 		b.config.Player = strings.TrimSpace(s.Player)
@@ -1222,6 +1399,7 @@ func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 	b.config.MpvEpisodePlaylist = s.MpvEpisodePlaylist
 	b.config.ImageProtocol = s.ImageProtocol
 	b.config.MetadataSource = nextMetaSource
+	b.config.AnimeNameLanguage = nextLang
 	b.config.MangaProvider = NormalizeMangaProvider(s.MangaProvider)
 	b.config.Theme = s.Theme
 	b.config.VimKeys = s.VimKeys
@@ -1230,7 +1408,7 @@ func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 	b.config.DownloadToWorkingDirectory = s.DownloadToWorkingDirectory
 	SetGlobalConfig(b.config)
 
-	if metaSourceChanged {
+	if metaSourceChanged || nameLangChanged {
 		b.detailsMu.Lock()
 		b.detailsCache = make(map[string]tui.AnimeItem)
 		b.detailsMu.Unlock()
@@ -1275,6 +1453,7 @@ func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 	cfgMap["MpvEpisodePlaylist"] = strconv.FormatBool(s.MpvEpisodePlaylist)
 	cfgMap["ImageProtocol"] = s.ImageProtocol
 	cfgMap["MetadataSource"] = NormalizeMetadataSource(s.MetadataSource)
+	cfgMap["AnimeNameLanguage"] = nextLang
 	cfgMap["MangaProvider"] = NormalizeMangaProvider(s.MangaProvider)
 	cfgMap["Theme"] = s.Theme
 	cfgMap["VimKeys"] = strconv.FormatBool(s.VimKeys)

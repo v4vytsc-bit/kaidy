@@ -38,12 +38,32 @@ type RelatedAnime struct {
 	AnilistID     int
 	MalID         int
 	Title         string
+	EnglishTitle  string
+	RomajiTitle   string
 	Format        string
 	Status        string
 	TotalEpisodes int
 	Year          int
 	Score         float64
 	CoverURL      string
+}
+
+// DisplayTitle returns the title matching lang ("english" or "romaji"), falling back gracefully.
+func (r RelatedAnime) DisplayTitle(lang string) string {
+	if strings.EqualFold(strings.TrimSpace(lang), "romaji") {
+		for _, cand := range []string{r.RomajiTitle, r.Title, r.EnglishTitle} {
+			if s := strings.TrimSpace(cand); s != "" {
+				return s
+			}
+		}
+		return "Unknown Anime"
+	}
+	for _, cand := range []string{r.EnglishTitle, r.Title, r.RomajiTitle} {
+		if s := strings.TrimSpace(cand); s != "" {
+			return s
+		}
+	}
+	return "Unknown Anime"
 }
 
 // AnimeItem is the unified metadata record shown in Library, Browse, and InfoBox.
@@ -108,6 +128,24 @@ func (a AnimeItem) DisplayTitle() string {
 	}
 	if s := strings.TrimSpace(a.RomajiTitle); s != "" {
 		return s
+	}
+	return "Unknown Anime"
+}
+
+// DisplayTitleFor returns the title matching lang ("english" or "romaji"), falling back gracefully.
+func (a AnimeItem) DisplayTitleFor(lang string) string {
+	if strings.EqualFold(strings.TrimSpace(lang), "romaji") {
+		for _, cand := range []string{a.RomajiTitle, a.Title, a.EnglishTitle} {
+			if s := strings.TrimSpace(cand); s != "" {
+				return s
+			}
+		}
+		return "Unknown Anime"
+	}
+	for _, cand := range []string{a.EnglishTitle, a.Title, a.RomajiTitle} {
+		if s := strings.TrimSpace(cand); s != "" {
+			return s
+		}
 	}
 	return "Unknown Anime"
 }
@@ -224,6 +262,7 @@ type SettingsState struct {
 	MpvEpisodePlaylist         bool
 	ImageProtocol              string
 	MetadataSource             string
+	AnimeNameLanguage          string
 	MangaProvider              string
 	Theme                      string
 	Provider                   string

@@ -196,8 +196,16 @@ func GetGlobalConfig() *KaidyConfig {
 	return globalConfig
 }
 
+// NormalizeAnimeNameLanguage returns "romaji" if selected, otherwise "english".
+func NormalizeAnimeNameLanguage(raw string) string {
+	if strings.EqualFold(strings.TrimSpace(raw), "romaji") {
+		return "romaji"
+	}
+	return "english"
+}
+
 func useEnglishAnimeNames(config *KaidyConfig) bool {
-	return config == nil || strings.EqualFold(strings.TrimSpace(config.AnimeNameLanguage), "english")
+	return config == nil || NormalizeAnimeNameLanguage(config.AnimeNameLanguage) == "english"
 }
 
 // Helper function to parse string array from config

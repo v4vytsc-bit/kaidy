@@ -299,3 +299,199 @@ func TestFetchDetailsAniListAndFallbackToMAL(t *testing.T) {
 		t.Fatalf("unexpected fallback details: %+v", fb)
 	}
 }
+
+func TestRelatedAnimeLanguageAndSynonymEnrichment(t *testing.T) {
+	alSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Query string `json:"query"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(body.Query, "idMal_in") {
+			_, _ = w.Write([]byte(`{
+				"data": {
+					"Page": {
+						"media": [
+							{
+								"id": 9001,
+								"idMal": 33333,
+								"format": "OVA",
+								"status": "FINISHED",
+								"episodes": 1,
+								"averageScore": 59,
+								"seasonYear": 2016,
+								"isAdult": false,
+								"synonyms": ["Girls Beyond the Wasteland OVA"],
+								"title": {
+									"romaji": "Shoujo-tachi wa Kouya wo Mezasu: Iubeki Monokashira",
+									"english": "",
+									"native": "少女たちは荒野を目指す OVA"
+								},
+								"coverImage": {"extraLarge": "https://img/ova.jpg"}
+							}
+						]
+					}
+				}
+			}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{
+			"data": {
+				"Media": {
+					"id": 1001,
+					"idMal": 31914,
+					"episodes": 12,
+					"format": "TV",
+					"status": "FINISHED",
+					"averageScore": 60,
+					"season": "WINTER",
+					"seasonYear": 2016,
+					"title": {
+						"romaji": "Shoujo-tachi wa Kouya wo Mezasu",
+						"english": "Girls Beyond the Wasteland",
+						"native": "少女たちは荒野を目指す"
+					},
+					"relations": {
+						"edges": [
+							{
+								"relationType": "SEQUEL",
+								"node": {
+									"id": 182255,
+									"idMal": 59978,
+									"type": "ANIME",
+									"format": "TV",
+									"status": "FINISHED",
+									"episodes": 24,
+									"averageScore": 88,
+									"seasonYear": 2026,
+									"isAdult": false,
+									"synonyms": [],
+									"title": {
+										"romaji": "Sousou no Frieren 2",
+										"english": "Frieren Season 2",
+										"native": "葬送のフリーレン 2"
+									}
+								}
+							},
+							{
+								"relationType": "OTHER",
+								"node": {
+									"id": 9001,
+									"idMal": 33333,
+									"type": "ANIME",
+									"format": "OVA",
+									"status": "FINISHED",
+									"episodes": 1,
+									"averageScore": 59,
+									"seasonYear": 2016,
+									"isAdult": false,
+									"synonyms": ["少女たちは荒野を目指す OVA", "Girls Beyond the Wasteland OVA"],
+									"title": {
+										"romaji": "Shoujo-tachi wa Kouya wo Mezasu: Iubeki Monokashira",
+										"english": "",
+										"native": "少女たちは荒野を目指す OVA"
+									}
+								}
+							}
+						]
+					}
+				}
+			}
+		}`))
+	}))
+	defer alSrv.Close()
+
+	jikanSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"data": {
+				"mal_id": 31914,
+				"title_english": "Girls Beyond the Wasteland",
+				"score": 5.9,
+				"synopsis": "MAL synopsis.",
+				"relations": [
+					{
+						"relation": "Other",
+						"entry": [
+							{"mal_id": 33333, "type": "anime", "name": "Shoujo-tachi wa Kouya wo Mezasu: Iubeki Monokashira"}
+						]
+					}
+				]
+			}
+		}`))
+	}))
+	defer jikanSrv.Close()
+
+	prevAL := aniListGraphQLURL
+	prevJikan := jikanBaseURL
+	aniListGraphQLURL = alSrv.URL
+	jikanBaseURL = jikanSrv.URL
+	defer func() {
+		aniListGraphQLURL = prevAL
+		jikanBaseURL = prevJikan
+	}()
+
+	cfg := KaidyConfig{
+		MetadataSource:    "anilist",
+		StreamQuality:     "best",
+		AnimeNameLanguage: "english",
+		HideMatureContent: true,
+	}
+	bridge := NewTUIBridge(&cfg, "", nil, nil, "1.1.7-test")
+	defer bridge.Close()
+
+	in := tui.AnimeItem{ID: "al:1001", AnilistID: 1001, MalID: 31914, Title: "Girls Beyond the Wasteland"}
+	gotEN, err := bridge.FetchDetails(context.Background(), in)
+	if err != nil {
+		t.Fatalf("FetchDetails AniList EN failed: %v", err)
+	}
+	if len(gotEN.Related) != 2 {
+		t.Fatalf("expected 2 related entries, got %+v", gotEN.Related)
+	}
+	if gotEN.Related[0].Title != "Frieren Season 2" || gotEN.Related[0].RomajiTitle != "Sousou no Frieren 2" {
+		t.Fatalf("unexpected sequel titles in EN mode: %+v", gotEN.Related[0])
+	}
+	if gotEN.Related[1].Title != "Girls Beyond the Wasteland OVA" || gotEN.Related[1].EnglishTitle != "Girls Beyond the Wasteland OVA" {
+		t.Fatalf("expected parent-English synonym fallback for OVA, got %+v", gotEN.Related[1])
+	}
+
+	// Switching AnimeNameLanguage to romaji clears cache and returns Romaji titles.
+	if err := bridge.SaveSettings(tui.SettingsState{
+		MetadataSource:    "anilist",
+		AnimeNameLanguage: "romaji",
+		StreamQuality:     "best",
+		ImageProtocol:     "ascii",
+		Theme:             "kaizen",
+		SubOrDub:          "sub",
+		SubStyle:          "ask",
+	}); err != nil {
+		t.Fatalf("SaveSettings romaji failed: %v", err)
+	}
+	gotRO, err := bridge.FetchDetails(context.Background(), in)
+	if err != nil {
+		t.Fatalf("FetchDetails AniList RO failed: %v", err)
+	}
+	if gotRO.Related[0].Title != "Sousou no Frieren 2" || gotRO.Related[1].Title != "Shoujo-tachi wa Kouya wo Mezasu: Iubeki Monokashira" {
+		t.Fatalf("expected Romaji related titles, got %+v", gotRO.Related)
+	}
+
+	// Switching to MAL in English mode enriches Jikan relation titles via AniList batch query.
+	if err := bridge.SaveSettings(tui.SettingsState{
+		MetadataSource:    "myanimelist",
+		AnimeNameLanguage: "english",
+		StreamQuality:     "best",
+		ImageProtocol:     "ascii",
+		Theme:             "kaizen",
+		SubOrDub:          "sub",
+		SubStyle:          "ask",
+	}); err != nil {
+		t.Fatalf("SaveSettings MAL failed: %v", err)
+	}
+	gotMAL, err := bridge.FetchDetails(context.Background(), in)
+	if err != nil {
+		t.Fatalf("FetchDetails MAL failed: %v", err)
+	}
+	if len(gotMAL.Related) != 1 || gotMAL.Related[0].Title != "Girls Beyond the Wasteland OVA" {
+		t.Fatalf("expected MAL related entry enriched with English title, got %+v", gotMAL.Related)
+	}
+}

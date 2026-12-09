@@ -91,6 +91,8 @@ func (b *mockBackend) FetchDetails(_ context.Context, item AnimeItem) (AnimeItem
 			AnilistID:     182255,
 			MalID:         59978,
 			Title:         "Frieren Season 2",
+			EnglishTitle:  "Frieren Season 2",
+			RomajiTitle:   "Sousou no Frieren 2",
 			Format:        "TV",
 			TotalEpisodes: 24,
 			Year:          2026,
@@ -100,6 +102,8 @@ func (b *mockBackend) FetchDetails(_ context.Context, item AnimeItem) (AnimeItem
 			RelationType:  "SIDE STORY",
 			AnilistID:     999001,
 			Title:         "Frieren Special",
+			EnglishTitle:  "Frieren Special",
+			RomajiTitle:   "Sousou no Frieren Special",
 			Format:        "SPECIAL",
 			TotalEpisodes: 1,
 			Year:          2024,
@@ -152,6 +156,8 @@ func newTestMockBackend(t *testing.T) *mockBackend {
 					ID:             "al:154587",
 					AnilistID:      154587,
 					Title:          "Frieren: Beyond Journey's End",
+					EnglishTitle:   "Frieren: Beyond Journey's End",
+					RomajiTitle:    "Sousou no Frieren",
 					TotalEpisodes:  28,
 					Progress:       10,
 					Score:          9.1,
@@ -742,5 +748,68 @@ func TestLibraryFrontPageHidesMatureContentByDefault(t *testing.T) {
 	}
 	if got := len(m.filteredLibraryItems()); got != 3 {
 		t.Fatalf("expected all 3 items visible when HideMatureContent=false, got %d", got)
+	}
+}
+
+func TestAnimeTitleLanguageToggleUpdatesRelatedAnimeLive(t *testing.T) {
+	b := newTestMockBackend(t)
+	m := NewModel(b)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 130, Height: 42})
+	m = next.(Model)
+
+	if m.settings.AnimeNameLanguage != "english" {
+		t.Fatalf("expected default AnimeNameLanguage 'english', got %q", m.settings.AnimeNameLanguage)
+	}
+
+	// Switch to Library tab and load details (cover + related anime).
+	var cmd tea.Cmd
+	m, cmd = sendKey(m, "tab")
+	if cmd != nil {
+		msg := cmd()
+		if batch, ok := msg.(tea.BatchMsg); ok {
+			for _, sub := range batch {
+				if sub != nil {
+					if res := sub(); res != nil {
+						upd, _ := m.Update(res)
+						m = upd.(Model)
+					}
+				}
+			}
+		} else if msg != nil {
+			upd, _ := m.Update(msg)
+			m = upd.(Model)
+		}
+	}
+	if !strings.Contains(m.libInfo.View(cover.ProtocolASCII), "[SEQUEL] Frieren Season 2") {
+		t.Fatalf("expected English related title in InfoBox initially")
+	}
+
+	// Toggle Anime Title Language (settingsRows[8]) from english -> romaji.
+	m.activeTab = TabSettings
+	m.settingsCursor = 8
+	m, _ = sendKey(m, "enter")
+	if m.settings.AnimeNameLanguage != "romaji" {
+		t.Fatalf("expected AnimeNameLanguage 'romaji', got %q", m.settings.AnimeNameLanguage)
+	}
+	if len(b.saved) == 0 || b.saved[len(b.saved)-1].AnimeNameLanguage != "romaji" {
+		t.Fatalf("expected SaveSettings called with AnimeNameLanguage='romaji'")
+	}
+
+	// Library list, InfoBox Related Anime, and Related Modal must now display Romaji titles live.
+	m.activeTab = TabLibrary
+	libView := m.renderLibraryTab()
+	if !strings.Contains(libView, "Sousou no Frieren") {
+		t.Fatalf("expected Romaji title in Library table after toggle:\n%s", libView)
+	}
+	infoView := m.libInfo.View(cover.ProtocolASCII)
+	if !strings.Contains(infoView, "[SEQUEL] Sousou no Frieren 2") || !strings.Contains(infoView, "[SIDE STORY] Sousou no Frieren Special") {
+		t.Fatalf("expected Romaji related titles in InfoBox after toggle:\n%s", infoView)
+	}
+	m, _ = sendKey(m, "R")
+	if m.relatedModal == nil {
+		t.Fatalf("expected relatedModal opened")
+	}
+	if modalOut := m.View(); !strings.Contains(modalOut, "Sousou no Frieren 2") {
+		t.Fatalf("expected Romaji related title in relatedModal:\n%s", modalOut)
 	}
 }

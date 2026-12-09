@@ -157,6 +157,7 @@ type Model struct {
 // NewModel builds the dashboard model backed by b.
 func NewModel(b Backend) Model {
 	settings := b.LoadSettings()
+	settings.AnimeNameLanguage = normalizeSettingsAnimeNameLanguage(settings.AnimeNameLanguage)
 	styles := theme.Load(b.ThemeConfigDir(), settings.Theme)
 	proto := cover.DetectProtocol(settings.ImageProtocol, nil)
 
@@ -195,6 +196,11 @@ func NewModel(b Backend) Model {
 		searchIn.Blur()
 	}
 
+	libInfo := NewInfoBox(styles)
+	libInfo.SetNameLanguage(settings.AnimeNameLanguage)
+	browseInfo := NewInfoBox(styles)
+	browseInfo.SetNameLanguage(settings.AnimeNameLanguage)
+
 	m := Model{
 		backend:          b,
 		styles:           styles,
@@ -207,10 +213,10 @@ func NewModel(b Backend) Model {
 		spinner:          sp,
 		library:          lib,
 		libFilter:        libFilter,
-		libInfo:          NewInfoBox(styles),
+		libInfo:          libInfo,
 		browseFocus:      FocusSearch,
 		searchInput:      searchIn,
-		browseInfo:       NewInfoBox(styles),
+		browseInfo:       browseInfo,
 		mangaFocus:       mangaFocusList,
 		mangaSearch:      mangaIn,
 		mangaShowingList: true,
@@ -855,7 +861,7 @@ func (m Model) handleLibraryKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.setStatus("No related anime found for this title", false)
 			return m, nil
 		}
-		m.relatedModal = newRelatedModal(item)
+		m.relatedModal = newRelatedModal(item, m.settings.AnimeNameLanguage)
 		return m, nil
 	}
 	return m, nil
@@ -910,7 +916,7 @@ func (m Model) handleBrowseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.setStatus("No related anime found for this title", false)
 				return m, nil
 			}
-			m.relatedModal = newRelatedModal(*m.selectedAnime)
+			m.relatedModal = newRelatedModal(*m.selectedAnime, m.settings.AnimeNameLanguage)
 		}
 		return m, nil
 	}
@@ -1063,6 +1069,13 @@ func (m Model) handleDownloadsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func normalizeSettingsAnimeNameLanguage(raw string) string {
+	if strings.EqualFold(strings.TrimSpace(raw), "romaji") {
+		return "romaji"
+	}
+	return "english"
+}
+
 type settingRow struct {
 	label string
 	value func(SettingsState) string
@@ -1189,6 +1202,17 @@ var settingsRows = []settingRow{
 		},
 	},
 	{
+		label: "Anime Title Language",
+		value: func(s SettingsState) string { return normalizeSettingsAnimeNameLanguage(s.AnimeNameLanguage) },
+		apply: func(s *SettingsState) {
+			if normalizeSettingsAnimeNameLanguage(s.AnimeNameLanguage) == "romaji" {
+				s.AnimeNameLanguage = "english"
+			} else {
+				s.AnimeNameLanguage = "romaji"
+			}
+		},
+	},
+	{
 		label: "Auto-Skip Openings (AniSkip)",
 		value: func(s SettingsState) string { return boolBadge(s.SkipOp) },
 		apply: func(s *SettingsState) { s.SkipOp = !s.SkipOp },
@@ -1260,6 +1284,7 @@ func (m Model) handleSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "enter", " ":
 		if m.settingsCursor < len(settingsRows) {
 			prevMeta := normalizeSettingsMetadataSource(m.settings.MetadataSource)
+			prevLang := normalizeSettingsAnimeNameLanguage(m.settings.AnimeNameLanguage)
 			prevProto := m.proto
 			settingsRows[m.settingsCursor].apply(&m.settings)
 			m.styles = theme.Load(m.backend.ThemeConfigDir(), m.settings.Theme)
@@ -1297,6 +1322,9 @@ func (m Model) handleSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			if normalizeSettingsMetadataSource(m.settings.MetadataSource) != prevMeta {
 				m.resetCachedMetadata()
+			}
+			if nextLang := normalizeSettingsAnimeNameLanguage(m.settings.AnimeNameLanguage); nextLang != prevLang {
+				m.applyAnimeNameLanguage(nextLang)
 			}
 			m.syncLibrarySelection()
 			if err := m.backend.SaveSettings(m.settings); err != nil {
@@ -2157,6 +2185,42 @@ func (m *Model) cacheDetailsInLibrary(enriched AnimeItem) {
 			}
 		}
 	}
+}
+
+func (m *Model) applyAnimeNameLanguage(lang string) {
+	norm := normalizeSettingsAnimeNameLanguage(lang)
+	m.libInfo.SetNameLanguage(norm)
+	m.browseInfo.SetNameLanguage(norm)
+
+	updateItem := func(it *AnimeItem) {
+		it.Title = it.DisplayTitleFor(norm)
+		for i := range it.Related {
+			it.Related[i].Title = it.Related[i].DisplayTitle(norm)
+		}
+	}
+
+	lists := []*[]AnimeItem{
+		&m.library.Watching,
+		&m.library.Planning,
+		&m.library.Completed,
+		&m.library.Paused,
+		&m.library.Dropped,
+		&m.library.Rewatching,
+	}
+	for _, listPtr := range lists {
+		list := *listPtr
+		for i := range list {
+			updateItem(&list[i])
+		}
+	}
+	for i := range m.searchResults {
+		updateItem(&m.searchResults[i])
+	}
+	if m.selectedAnime != nil {
+		updateItem(m.selectedAnime)
+		m.browseInfo.SetAnime(m.selectedAnime)
+	}
+	m.syncLibrarySelection()
 }
 
 func (m *Model) resetCachedMetadata() {

@@ -88,7 +88,7 @@ func (m Model) executeActionOption(item AnimeItem, optID string) (tea.Model, tea
 		return m, nil
 	case "related":
 		if len(item.Related) > 0 {
-			m.relatedModal = newRelatedModal(item)
+			m.relatedModal = newRelatedModal(item, m.settings.AnimeNameLanguage)
 		} else {
 			m.setStatus("No related anime found for this title", false)
 		}
@@ -447,7 +447,9 @@ func (m Model) openRelatedAnime(rel RelatedAnime) (tea.Model, tea.Cmd) {
 			ID:             id,
 			AnilistID:      rel.AnilistID,
 			MalID:          rel.MalID,
-			Title:          rel.Title,
+			Title:          rel.DisplayTitle(m.settings.AnimeNameLanguage),
+			EnglishTitle:   rel.EnglishTitle,
+			RomajiTitle:    rel.RomajiTitle,
 			CoverURL:       rel.CoverURL,
 			Format:         rel.Format,
 			Status:         rel.Status,

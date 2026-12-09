@@ -433,13 +433,15 @@ func (e *editModal) render(styles theme.Styles, width, height int) string {
 
 type relatedModal struct {
 	parentTitle string
+	nameLang    string
 	items       []RelatedAnime
 	cursor      int
 }
 
-func newRelatedModal(item AnimeItem) *relatedModal {
+func newRelatedModal(item AnimeItem, nameLang string) *relatedModal {
 	return &relatedModal{
-		parentTitle: item.DisplayTitle(),
+		parentTitle: item.DisplayTitleFor(nameLang),
+		nameLang:    nameLang,
 		items:       append([]RelatedAnime(nil), item.Related...),
 		cursor:      0,
 	}
@@ -489,7 +491,7 @@ func (r *relatedModal) render(styles theme.Styles, width, height int) string {
 		if len(meta) > 0 {
 			suffix = " (" + strings.Join(meta, " · ") + ")"
 		}
-		row := fmt.Sprintf(" %d. [%s] %s%s", i+1, rel.RelationType, rel.Title, suffix)
+		row := fmt.Sprintf(" %d. [%s] %s%s", i+1, rel.RelationType, rel.DisplayTitle(r.nameLang), suffix)
 		if i == r.cursor {
 			lines = append(lines, styles.TableSelected.Width(innerW).Render(truncateRunes(row, innerW)))
 		} else {
