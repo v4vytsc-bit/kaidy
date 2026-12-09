@@ -464,9 +464,16 @@ func (m Model) openRelatedAnime(rel RelatedAnime) (tea.Model, tea.Cmd) {
 	m.searchResults = []AnimeItem{chosen}
 	m.tableCursor = 0
 	m.tableScroll = 0
-	m.browseFocus = FocusSubList
-	m.setStatus(fmt.Sprintf("Opened related anime: %s", chosen.DisplayTitle()), false)
-	return m, m.selectBrowseRowCmd()
+	cmd := m.selectBrowseRowCmd()
+	if IsUnreleasedStatus(chosen.Status) {
+		m.browseFocus = FocusInfoBox
+		m.browseInfo.Focus()
+		m.setStatus(fmt.Sprintf("Upcoming related anime (not yet released): %s — press m to add to Planning", chosen.DisplayTitle()), false)
+	} else {
+		m.browseFocus = FocusSubList
+		m.setStatus(fmt.Sprintf("Opened related anime: %s", chosen.DisplayTitle()), false)
+	}
+	return m, cmd
 }
 
 func (m Model) handleEditModalMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {

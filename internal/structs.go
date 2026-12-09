@@ -109,8 +109,9 @@ func GetGlobalUser() *User {
 
 // AniListAnime is the struct for the API response
 type AniListAnime struct {
-	ID       int `json:"id"`
-	Episodes int `json:"episodes"`
+	ID       int    `json:"id"`
+	Episodes int    `json:"episodes"`
+	Status   string `json:"status"`
 	Title    struct {
 		Romaji  string `json:"romaji"`
 		English string `json:"english"`

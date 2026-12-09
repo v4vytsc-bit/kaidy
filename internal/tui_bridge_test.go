@@ -495,3 +495,112 @@ func TestRelatedAnimeLanguageAndSynonymEnrichment(t *testing.T) {
 		t.Fatalf("expected MAL related entry enriched with English title, got %+v", gotMAL.Related)
 	}
 }
+
+func TestSearchTrackedHidesUnreleasedWhileRelatedKeepsThem(t *testing.T) {
+	var seenSearchQuery string
+	alSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Query string `json:"query"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(body.Query, "search:") {
+			seenSearchQuery = body.Query
+			_, _ = w.Write([]byte(`{
+				"data": {
+					"Page": {
+						"media": [
+							{
+								"id": 154587,
+								"idMal": 52991,
+								"format": "TV",
+								"status": "FINISHED",
+								"episodes": 28,
+								"averageScore": 90,
+								"title": {"english": "Frieren: Beyond Journey's End", "romaji": "Sousou no Frieren"}
+							},
+							{
+								"id": 990001,
+								"idMal": 990001,
+								"format": "TV",
+								"status": "NOT_YET_RELEASED",
+								"episodes": 0,
+								"title": {"english": "Unreleased Sequel", "romaji": "Mada Desu"}
+							},
+							{
+								"id": 990002,
+								"idMal": 990002,
+								"format": "ONA",
+								"status": "CANCELLED",
+								"episodes": 0,
+								"title": {"english": "Cancelled Special", "romaji": "Cancelled"}
+							}
+						]
+					}
+				}
+			}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{
+			"data": {
+				"Media": {
+					"id": 154587,
+					"idMal": 52991,
+					"format": "TV",
+					"status": "FINISHED",
+					"episodes": 28,
+					"averageScore": 90,
+					"title": {"english": "Frieren: Beyond Journey's End", "romaji": "Sousou no Frieren"},
+					"relations": {
+						"edges": [
+							{
+								"relationType": "SEQUEL",
+								"node": {
+									"id": 990001,
+									"idMal": 990001,
+									"type": "ANIME",
+									"format": "TV",
+									"status": "NOT_YET_RELEASED",
+									"seasonYear": 2028,
+									"title": {"english": "Unreleased Sequel", "romaji": "Mada Desu"}
+								}
+							}
+						]
+					}
+				}
+			}
+		}`))
+	}))
+	defer alSrv.Close()
+
+	prevAL := aniListGraphQLURL
+	aniListGraphQLURL = alSrv.URL
+	defer func() { aniListGraphQLURL = prevAL }()
+
+	cfg := KaidyConfig{
+		MetadataSource:    "anilist",
+		AnimeNameLanguage: "english",
+		HideMatureContent: true,
+	}
+	bridge := NewTUIBridge(&cfg, "", nil, nil, "1.1.9-test")
+	defer bridge.Close()
+
+	results, err := bridge.SearchTracked(context.Background(), "frieren")
+	if err != nil {
+		t.Fatalf("SearchTracked failed: %v", err)
+	}
+	if !strings.Contains(seenSearchQuery, "status_not_in: [NOT_YET_RELEASED, CANCELLED]") {
+		t.Fatalf("expected GraphQL search filter status_not_in, got:\n%s", seenSearchQuery)
+	}
+	if len(results) != 1 || results[0].AnilistID != 154587 {
+		t.Fatalf("expected only released anime in SearchTracked results, got %+v", results)
+	}
+
+	det, err := bridge.FetchDetails(context.Background(), results[0])
+	if err != nil {
+		t.Fatalf("FetchDetails failed: %v", err)
+	}
+	if len(det.Related) != 1 || det.Related[0].AnilistID != 990001 || det.Related[0].Status != "NOT_YET_RELEASED" {
+		t.Fatalf("expected NOT_YET_RELEASED sequel preserved in Related Anime, got %+v", det.Related)
+	}
+}

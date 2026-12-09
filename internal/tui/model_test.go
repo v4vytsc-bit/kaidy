@@ -18,8 +18,9 @@ type mockBackend struct {
 	savedEnts []TrackerEntryUpdate
 	openedURL []AnimeItem
 	mangaList []MangaItem
-	readCalls   int
-	privateMode bool
+	readCalls    int
+	fetchEpCalls int
+	privateMode  bool
 	dlMgr       *downloader.Manager
 	themeDir  string
 }
@@ -131,6 +132,7 @@ func (b *mockBackend) SearchProviders(_ context.Context, query, mode string) ([]
 	return b.SearchTracked(context.Background(), query)
 }
 func (b *mockBackend) FetchEpisodes(_ context.Context, item AnimeItem) ([]EpisodeItem, []EpisodeItem, string, string, error) {
+	b.fetchEpCalls++
 	sub := []EpisodeItem{
 		{Number: 1, Label: "1", Mode: "sub"},
 		{Number: 12, Label: "12.5", Mode: "sub"},
@@ -811,5 +813,73 @@ func TestAnimeTitleLanguageToggleUpdatesRelatedAnimeLive(t *testing.T) {
 	}
 	if modalOut := m.View(); !strings.Contains(modalOut, "Sousou no Frieren 2") {
 		t.Fatalf("expected Romaji related title in relatedModal:\n%s", modalOut)
+	}
+}
+
+func TestUpcomingRelatedAnimeBadgeAndSkipsEpisodeScrape(t *testing.T) {
+	b := newTestMockBackend(t)
+	m := NewModel(b)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 130, Height: 42})
+	m = next.(Model)
+
+	m.activeTab = TabLibrary
+	item := b.lib.Watching[0]
+	item.DetailsLoaded = true
+	item.Description = "Main story synopsis."
+	item.Related = []RelatedAnime{
+		{
+			RelationType: "SEQUEL",
+			AnilistID:    990001,
+			Title:        "Future Sequel",
+			EnglishTitle: "Future Sequel",
+			Format:       "TV",
+			Status:       "NOT_YET_RELEASED",
+			Year:         2028,
+		},
+	}
+	m.library.Watching[0] = item
+	m.syncLibrarySelection()
+
+	if info := m.libInfo.View(cover.ProtocolASCII); !strings.Contains(info, "Upcoming") {
+		t.Fatalf("expected Upcoming badge in InfoBox Related Anime, got:\n%s", info)
+	}
+
+	m, _ = sendKey(m, "R")
+	if m.relatedModal == nil {
+		t.Fatalf("expected relatedModal opened")
+	}
+	if modalOut := m.View(); !strings.Contains(modalOut, "Upcoming") {
+		t.Fatalf("expected Upcoming badge in relatedModal, got:\n%s", modalOut)
+	}
+
+	b.fetchEpCalls = 0
+	m, browseCmd := sendKey(m, "enter")
+	if m.activeTab != TabBrowse {
+		t.Fatalf("expected TabBrowse after selecting upcoming related anime, got %v", m.activeTab)
+	}
+	if m.browseFocus != FocusInfoBox {
+		t.Fatalf("expected FocusInfoBox for upcoming anime, got %v", m.browseFocus)
+	}
+	if !strings.Contains(m.statusMsg, "Upcoming") {
+		t.Fatalf("expected Upcoming status notice, got %q", m.statusMsg)
+	}
+	if browseCmd != nil {
+		msg := browseCmd()
+		if batch, ok := msg.(tea.BatchMsg); ok {
+			for _, sub := range batch {
+				if sub != nil {
+					if r := sub(); r != nil {
+						upd, _ := m.Update(r)
+						m = upd.(Model)
+					}
+				}
+			}
+		} else if msg != nil {
+			upd, _ := m.Update(msg)
+			m = upd.(Model)
+		}
+	}
+	if b.fetchEpCalls != 0 {
+		t.Fatalf("expected FetchEpisodes not called for NOT_YET_RELEASED anime, got %d calls", b.fetchEpCalls)
 	}
 }

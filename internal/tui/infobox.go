@@ -371,6 +371,9 @@ func (b *InfoBox) synopsisText() string {
 			if rel.Format != "" {
 				meta = append(meta, rel.Format)
 			}
+			if lbl := UnreleasedStatusLabel(rel.Status); lbl != "" {
+				meta = append(meta, lbl)
+			}
 			if rel.Year > 0 {
 				meta = append(meta, fmt.Sprintf("%d", rel.Year))
 			}

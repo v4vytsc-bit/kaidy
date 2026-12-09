@@ -1444,6 +1444,27 @@ func (m *Model) selectBrowseRowCmd() tea.Cmd {
 	m.subEpisodes = nil
 	m.dubEpisodes = nil
 	m.subCursor, m.dubCursor = 0, 0
+
+	detailCmd := func() tea.Msg {
+		if cp.DetailsLoaded && cp.Description != "" && cp.MetaSource != "" {
+			return nil
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		item, err := m.backend.FetchDetails(ctx, cp)
+		return detailsLoadedMsg{item: item, err: err}
+	}
+	coverCmd := m.fetchCoverCmd(cp.CoverURL, &m.browseInfo)
+
+	if IsUnreleasedStatus(cp.Status) {
+		m.loading = false
+		m.loadMsg = ""
+		m.browseFocus = FocusInfoBox
+		m.browseInfo.Focus()
+		m.setStatus("Upcoming (not yet released) — press m to add to Planning", false)
+		return tea.Batch(detailCmd, coverCmd)
+	}
+
 	m.loading = true
 	m.loadMsg = fmt.Sprintf("Loading episodes for %s...", cp.DisplayTitle())
 
@@ -1460,16 +1481,7 @@ func (m *Model) selectBrowseRowCmd() tea.Cmd {
 			err:          err,
 		}
 	}
-	detailCmd := func() tea.Msg {
-		if cp.DetailsLoaded && cp.Description != "" && cp.MetaSource != "" {
-			return nil
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		item, err := m.backend.FetchDetails(ctx, cp)
-		return detailsLoadedMsg{item: item, err: err}
-	}
-	return tea.Batch(m.spinner.Tick, epCmd, detailCmd, m.fetchCoverCmd(cp.CoverURL, &m.browseInfo))
+	return tea.Batch(m.spinner.Tick, epCmd, detailCmd, coverCmd)
 }
 
 func (m *Model) fetchDetailsCmd(item AnimeItem) tea.Cmd {

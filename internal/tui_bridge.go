@@ -403,11 +403,20 @@ func (b *TUIBridge) mediaToTUIItem(m aniListRichMedia) tui.AnimeItem {
 	}
 }
 
+func isUnreleasedAnimeStatus(status string) bool {
+	switch strings.ToUpper(strings.TrimSpace(status)) {
+	case "NOT_YET_RELEASED", "NOT YET AIRED", "CANCELLED":
+		return true
+	default:
+		return false
+	}
+}
+
 func (b *TUIBridge) SearchTracked(ctx context.Context, query string) ([]tui.AnimeItem, error) {
 	hideMature := HideMatureContentEnabled(b.config)
 	gql := `query ($search: String, $isAdult: Boolean) {
 		Page(page: 1, perPage: 20) {
-			media(search: $search, type: ANIME, isAdult: $isAdult, sort: SEARCH_MATCH) {
+			media(search: $search, type: ANIME, isAdult: $isAdult, status_not_in: [NOT_YET_RELEASED, CANCELLED], sort: SEARCH_MATCH) {
 				id
 				idMal
 				episodes
@@ -469,6 +478,9 @@ func (b *TUIBridge) SearchTracked(ctx context.Context, query string) ([]tui.Anim
 
 	items := make([]tui.AnimeItem, 0, len(parsed.Data.Page.Media))
 	for _, m := range parsed.Data.Page.Media {
+		if isUnreleasedAnimeStatus(m.Status) {
+			continue
+		}
 		if hideMature && IsMatureContent(m.IsAdult, "", m.Genres) {
 			continue
 		}

@@ -66,6 +66,23 @@ func (r RelatedAnime) DisplayTitle(lang string) string {
 	return "Unknown Anime"
 }
 
+// UnreleasedStatusLabel returns "Upcoming" or "Cancelled" for unaired/cancelled anime statuses.
+func UnreleasedStatusLabel(status string) string {
+	switch strings.ToUpper(strings.TrimSpace(status)) {
+	case "CANCELLED":
+		return "Cancelled"
+	case "NOT_YET_RELEASED", "NOT YET AIRED":
+		return "Upcoming"
+	default:
+		return ""
+	}
+}
+
+// IsUnreleasedStatus reports whether an anime has not yet released or was cancelled.
+func IsUnreleasedStatus(status string) bool {
+	return UnreleasedStatusLabel(status) != ""
+}
+
 // AnimeItem is the unified metadata record shown in Library, Browse, and InfoBox.
 type AnimeItem struct {
 	ID             string

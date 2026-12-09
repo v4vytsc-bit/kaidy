@@ -219,9 +219,10 @@ func SearchAnimeAnilistPreview(query, token string) (map[string]RofiSelectPrevie
 	queryString := `
 	query ($search: String) {
 		Page(page: 1, perPage: 50) {
-			media(search: $search, type: ANIME) {
+			media(search: $search, type: ANIME, status_not_in: [NOT_YET_RELEASED, CANCELLED]) {
 				id
 				episodes
+				status
 				title {
 					romaji
 					english
@@ -266,6 +267,9 @@ func SearchAnimeAnilistPreview(query, token string) (map[string]RofiSelectPrevie
 	}
 	var scored []scoredAnime
 	for _, anime := range animeList {
+		if isUnreleasedAnimeStatus(anime.Status) {
+			continue
+		}
 		idStr := strconv.Itoa(anime.ID)
 		title := anime.Title.English
 		if title == "" {
@@ -297,9 +301,10 @@ func SearchAnimeAnilist(query, token string) ([]SelectionOption, error) {
 	queryString := `
 	query ($search: String) {
 		Page(page: 1, perPage: 50) {
-			media(search: $search, type: ANIME) {
+			media(search: $search, type: ANIME, status_not_in: [NOT_YET_RELEASED, CANCELLED]) {
 				id
 				episodes
+				status
 				title {
 					romaji
 					english
@@ -340,6 +345,9 @@ func SearchAnimeAnilist(query, token string) ([]SelectionOption, error) {
 	}
 	var scored []scoredAnime
 	for _, anime := range animeList {
+		if isUnreleasedAnimeStatus(anime.Status) {
+			continue
+		}
 		idStr := strconv.Itoa(anime.ID)
 		title := anime.Title.English
 		if title == "" {
