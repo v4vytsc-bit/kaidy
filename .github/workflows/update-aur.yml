@@ -136,7 +136,7 @@ jobs:
           set -euo pipefail
 
           {
-            printf '%s\n' '# Maintainer: Wraient <rushikeshwastaken@gmail.com>'
+            printf '%s\n' '# Maintainer: v4vytsc-bit <v4vytsc-bit@users.noreply.github.com>'
             printf '%s\n' "pkgname='kaidy'"
             printf '%s\n' "pkgver=${{ steps.release.outputs.version }}"
             printf '%s\n' 'pkgrel=1'
