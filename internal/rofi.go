@@ -34,10 +34,20 @@ func GetTokenFromRofi() (string, error) {
 	return token, nil
 }
 
+// rofiBaseArgs builds common Rofi flags so menus open as a normal desktop
+// window (allowing interaction with other apps) and don't exit on outside clicks.
+func rofiBaseArgs(themePath string, extra ...string) []string {
+	args := make([]string, 0, 5+len(extra))
+	args = append(args, "-dmenu", "-normal-window", "-no-click-to-exit", "-theme", themePath)
+	args = append(args, extra...)
+	return args
+}
+
 // GetUserInputFromRofi prompts the user for input using Rofi with a custom message
 func GetUserInputFromRofi(message string) (string, error) {
 	// Create the Rofi command
-	cmd := exec.Command("rofi", "-dmenu", "-theme", filepath.Join(GetStoragePath(), "userinput.rasi"), "-p", "Input", "-mesg", message)
+	args := rofiBaseArgs(filepath.Join(GetStoragePath(), "userinput.rasi"), "-p", "Input", "-mesg", message)
+	cmd := exec.Command("rofi", args...)
 
 	// Set up pipes for output
 	var out bytes.Buffer

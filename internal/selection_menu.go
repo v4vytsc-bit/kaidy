@@ -579,7 +579,12 @@ func DynamicSelectPreviewWithRefresh(options map[string]RofiSelectPreview, addne
 
 		configPath := filepath.Join(GetStoragePath(), "selectanimepreview.rasi")
 		// NOTE: Need `-markup-rows` to enable pango
-		cmd := exec.Command("rofi", "-dmenu", "-theme", configPath, "-show-icons", "-markup-rows", "-p", "Select Anime", "-i", "-no-custom")
+		args := rofiBaseArgs(
+			configPath,
+			"-theme-str", "window { fullscreen: false; width: 85%; height: 85%; }",
+			"-show-icons", "-markup-rows", "-p", "Select Anime", "-i", "-no-custom",
+		)
+		cmd := exec.Command("rofi", args...)
 		cmd.Stdin = strings.NewReader(rofiInput.String())
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout
@@ -863,7 +868,7 @@ func rofiSelectInternal(options []SelectionOption, isHomeMenu bool, refreshConfi
 	for {
 		optionsString := buildRofiOptionsString(currentOptions, isHomeMenu)
 		configPath := filepath.Join(GetStoragePath(), "selectanime.rasi")
-		args := []string{"-dmenu", "-theme", configPath, "-i", "-markup", "-markup-rows", "-p", prompt}
+		args := rofiBaseArgs(configPath, "-i", "-markup", "-markup-rows", "-p", prompt)
 		if msg := strings.TrimSpace(message); msg != "" {
 			args = append(args, "-mesg", msg)
 		}
