@@ -50,6 +50,27 @@ func (b *mockBackend) FetchDetails(_ context.Context, item AnimeItem) (AnimeItem
 	item.Season = "FALL"
 	item.Year = 2023
 	item.DetailsLoaded = true
+	item.Related = []RelatedAnime{
+		{
+			RelationType:  "SEQUEL",
+			AnilistID:     182255,
+			MalID:         59978,
+			Title:         "Frieren Season 2",
+			Format:        "TV",
+			TotalEpisodes: 24,
+			Year:          2026,
+			Score:         8.8,
+		},
+		{
+			RelationType:  "SIDE STORY",
+			AnilistID:     999001,
+			Title:         "Frieren Special",
+			Format:        "SPECIAL",
+			TotalEpisodes: 1,
+			Year:          2024,
+			Score:         7.9,
+		},
+	}
 	return item, nil
 }
 func (b *mockBackend) SearchTracked(_ context.Context, query string) ([]AnimeItem, error) {
@@ -431,5 +452,77 @@ func TestLibrarySynopsisAndCommunityScoreLoaded(t *testing.T) {
 	m, _ = sendKey(m, "enter")
 	if m.settings.MetadataSource != "myanimelist" {
 		t.Fatalf("expected MetadataSource 'myanimelist', got %q", m.settings.MetadataSource)
+	}
+}
+
+func TestRelatedAnimeInfoBoxAndJump(t *testing.T) {
+	b := newTestMockBackend(t)
+	// Put a tracked copy of Frieren Season 2 in Planning so jumping preserves progress/status.
+	b.lib.Planning = []AnimeItem{
+		{
+			ID:           "al:182255",
+			AnilistID:    182255,
+			MalID:        59978,
+			Title:        "Frieren Season 2",
+			ListStatus:   "PLANNING",
+			ListCategory: "Planning",
+			Progress:     3,
+			Score:        8.5,
+			IsTracked:    true,
+		},
+	}
+
+	m := NewModel(b)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 130, Height: 42})
+	m = next.(Model)
+
+	// Load initial details for Library selection (tea.Batch may unwrap single command).
+	cmd := m.Init()
+	if cmd != nil {
+		msg := cmd()
+		if batch, ok := msg.(tea.BatchMsg); ok {
+			for _, sub := range batch {
+				if sub != nil {
+					if res := sub(); res != nil {
+						upd, _ := m.Update(res)
+						m = upd.(Model)
+					}
+				}
+			}
+		} else if msg != nil {
+			upd, _ := m.Update(msg)
+			m = upd.(Model)
+		}
+	}
+
+	view := m.libInfo.View(cover.ProtocolASCII)
+	for _, want := range []string{"Related Anime (2)", "[SEQUEL] Frieren Season 2", "press R to open"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("expected %q in InfoBox view:\n%s", want, view)
+		}
+	}
+
+	// Open Related Anime modal via 'R'.
+	m, _ = sendKey(m, "R")
+	if m.relatedModal == nil || len(m.relatedModal.items) != 2 {
+		t.Fatalf("expected relatedModal with 2 items, got %+v", m.relatedModal)
+	}
+	if out := m.View(); !strings.Contains(out, "Frieren Season 2") {
+		t.Fatalf("expected Frieren Season 2 in relatedModal view")
+	}
+
+	// Select first related item (Sequel) and confirm with Enter -> jumps to Browse and keeps Planning progress.
+	m, browseCmd := sendKey(m, "enter")
+	if m.relatedModal != nil {
+		t.Fatalf("expected relatedModal closed after selection")
+	}
+	if m.activeTab != TabBrowse || m.selectedAnime == nil {
+		t.Fatalf("expected activeTab=TabBrowse and selectedAnime set")
+	}
+	if m.selectedAnime.AnilistID != 182255 || m.selectedAnime.Progress != 3 || m.selectedAnime.Score != 8.5 {
+		t.Fatalf("expected tracked Planning entry inherited, got %+v", *m.selectedAnime)
+	}
+	if browseCmd == nil {
+		t.Fatalf("expected Browse episode/details load command")
 	}
 }

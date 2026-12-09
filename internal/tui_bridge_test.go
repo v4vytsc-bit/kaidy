@@ -63,7 +63,7 @@ func TestFetchDetailsMALAndCache(t *testing.T) {
 	var hits int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt32(&hits, 1)
-		if r.URL.Path != "/anime/30831" {
+		if r.URL.Path != "/anime/30831/full" {
 			http.NotFound(w, r)
 			return
 		}
@@ -84,6 +84,26 @@ func TestFetchDetailsMALAndCache(t *testing.T) {
 				},
 				"studios": []map[string]string{
 					{"name": "Studio Deen"},
+				},
+				"relations": []map[string]any{
+					{
+						"relation": "Adaptation",
+						"entry": []map[string]any{
+							{"mal_id": 60553, "type": "manga", "name": "KonoSuba LN"},
+						},
+					},
+					{
+						"relation": "Sequel",
+						"entry": []map[string]any{
+							{"mal_id": 32937, "type": "anime", "name": "KonoSuba Season 2"},
+						},
+					},
+					{
+						"relation": "Prequel",
+						"entry": []map[string]any{
+							{"mal_id": 30000, "type": "anime", "name": "KonoSuba Prologue OVA"},
+						},
+					},
 				},
 				"images": map[string]any{
 					"jpg": map[string]string{
@@ -139,6 +159,9 @@ func TestFetchDetailsMALAndCache(t *testing.T) {
 	if !got.DetailsLoaded {
 		t.Fatalf("expected DetailsLoaded=true")
 	}
+	if len(got.Related) != 2 || got.Related[0].RelationType != "PREQUEL" || got.Related[1].RelationType != "SEQUEL" || got.Related[1].MalID != 32937 {
+		t.Fatalf("expected sorted anime-only relations (PREQUEL before SEQUEL), got %+v", got.Related)
+	}
 
 	// Second call must hit cache without calling Jikan again.
 	got2, err := bridge.FetchDetails(context.Background(), in)
@@ -168,6 +191,33 @@ func TestFetchDetailsAniListAndFallbackToMAL(t *testing.T) {
 					"studios": map[string]any{
 						"nodes": []map[string]string{{"name": "Madhouse"}},
 					},
+					"relations": map[string]any{
+						"edges": []map[string]any{
+							{
+								"relationType": "ADAPTATION",
+								"node": map[string]any{
+									"id":   118586,
+									"type": "MANGA",
+									"title": map[string]string{"english": "Frieren Manga"},
+								},
+							},
+							{
+								"relationType": "SEQUEL",
+								"node": map[string]any{
+									"id":           182255,
+									"idMal":        59978,
+									"type":         "ANIME",
+									"format":       "TV",
+									"status":       "NOT_YET_RELEASED",
+									"episodes":     24,
+									"averageScore": 88,
+									"seasonYear":   2026,
+									"title":        map[string]string{"english": "Frieren Season 2", "romaji": "Sousou no Frieren 2"},
+									"coverImage":   map[string]string{"large": "https://cdn.example.com/frieren2.jpg"},
+								},
+							},
+						},
+					},
 					"title": map[string]string{
 						"romaji":  "Sousou no Frieren",
 						"english": "Frieren: Beyond Journey's End",
@@ -196,8 +246,9 @@ func TestFetchDetailsAniListAndFallbackToMAL(t *testing.T) {
 	}()
 
 	cfg := KaidyConfig{
-		MetadataSource: "anilist",
-		StreamQuality:  "best",
+		MetadataSource:    "anilist",
+		StreamQuality:     "best",
+		AnimeNameLanguage: "english",
 	}
 	bridge := NewTUIBridge(&cfg, "", nil, nil, "1.0.1-test")
 	defer bridge.Close()
@@ -220,6 +271,9 @@ func TestFetchDetailsAniListAndFallbackToMAL(t *testing.T) {
 	}
 	if got.Score != 10.0 {
 		t.Fatalf("personal score overwritten: %v", got.Score)
+	}
+	if len(got.Related) != 1 || got.Related[0].AnilistID != 182255 || got.Related[0].MalID != 59978 || got.Related[0].Title != "Frieren Season 2" || got.Related[0].Year != 2026 || got.Related[0].Score != 8.8 {
+		t.Fatalf("unexpected AniList relations: %+v", got.Related)
 	}
 
 	// Switch to MAL where Jikan fails -> should cleanly fall back to AniList.

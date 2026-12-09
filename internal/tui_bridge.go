@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -215,6 +216,30 @@ type aniListRichMedia struct {
 			Name string `json:"name"`
 		} `json:"nodes"`
 	} `json:"studios"`
+	Relations struct {
+		Edges []struct {
+			RelationType string `json:"relationType"`
+			Node         struct {
+				ID           int    `json:"id"`
+				IDMal        int    `json:"idMal"`
+				Type         string `json:"type"`
+				Format       string `json:"format"`
+				Status       string `json:"status"`
+				Episodes     int    `json:"episodes"`
+				AverageScore int    `json:"averageScore"`
+				SeasonYear   int    `json:"seasonYear"`
+				Title        struct {
+					Romaji  string `json:"romaji"`
+					English string `json:"english"`
+					Native  string `json:"native"`
+				} `json:"title"`
+				CoverImage struct {
+					Large      string `json:"large"`
+					ExtraLarge string `json:"extraLarge"`
+				} `json:"coverImage"`
+			} `json:"node"`
+		} `json:"edges"`
+	} `json:"relations"`
 	Title struct {
 		Romaji  string `json:"romaji"`
 		English string `json:"english"`
@@ -251,6 +276,43 @@ func (b *TUIBridge) mediaToTUIItem(m aniListRichMedia) tui.AnimeItem {
 			studios = append(studios, name)
 		}
 	}
+	var related []tui.RelatedAnime
+	for _, edge := range m.Relations.Edges {
+		n := edge.Node
+		if !strings.EqualFold(n.Type, "ANIME") || n.ID <= 0 {
+			continue
+		}
+		relTitle := n.Title.English
+		if !useEnglishAnimeNames(b.config) && n.Title.Romaji != "" {
+			relTitle = n.Title.Romaji
+		}
+		if relTitle == "" {
+			relTitle = n.Title.Romaji
+		}
+		if relTitle == "" {
+			relTitle = n.Title.Native
+		}
+		relCover := n.CoverImage.ExtraLarge
+		if relCover == "" {
+			relCover = n.CoverImage.Large
+		}
+		related = append(related, tui.RelatedAnime{
+			RelationType:  normalizeRelationType(edge.RelationType),
+			AnilistID:     n.ID,
+			MalID:         n.IDMal,
+			Title:         relTitle,
+			Format:        n.Format,
+			Status:        n.Status,
+			TotalEpisodes: n.Episodes,
+			Year:          n.SeasonYear,
+			Score:         float64(n.AverageScore) / 10.0,
+			CoverURL:      relCover,
+		})
+	}
+	sortRelatedAnime(related)
+	if len(related) > 12 {
+		related = related[:12]
+	}
 	return tui.AnimeItem{
 		ID:             fmt.Sprintf("al:%d", m.ID),
 		AnilistID:      m.ID,
@@ -268,6 +330,7 @@ func (b *TUIBridge) mediaToTUIItem(m aniListRichMedia) tui.AnimeItem {
 		Studios:        studios,
 		Season:         m.Season,
 		Description:    m.Description,
+		Related:        related,
 		Year:           m.SeasonYear,
 		IsTracked:      true,
 		DetailsLoaded:  m.Description != "" || community > 0,
@@ -462,7 +525,56 @@ func applyCachedDetails(base, meta tui.AnimeItem) tui.AnimeItem {
 	if out.CoverURL == "" && meta.CoverURL != "" {
 		out.CoverURL = meta.CoverURL
 	}
+	if len(meta.Related) > 0 {
+		out.Related = meta.Related
+	}
 	return out
+}
+
+func normalizeRelationType(raw string) string {
+	s := strings.ToUpper(strings.TrimSpace(strings.ReplaceAll(raw, "_", " ")))
+	if s == "" {
+		return "RELATED"
+	}
+	return s
+}
+
+func relationPriority(rel string) int {
+	switch normalizeRelationType(rel) {
+	case "PREQUEL":
+		return 1
+	case "SEQUEL":
+		return 2
+	case "PARENT", "PARENT STORY":
+		return 3
+	case "SIDE STORY":
+		return 4
+	case "SPIN OFF", "SPIN-OFF":
+		return 5
+	case "ALTERNATIVE", "ALTERNATIVE VERSION", "ALTERNATIVE SETTING":
+		return 6
+	case "SUMMARY":
+		return 7
+	case "COMPILATION":
+		return 8
+	case "CHARACTER":
+		return 9
+	default:
+		return 10
+	}
+}
+
+func sortRelatedAnime(items []tui.RelatedAnime) {
+	sort.SliceStable(items, func(i, j int) bool {
+		pi, pj := relationPriority(items[i].RelationType), relationPriority(items[j].RelationType)
+		if pi != pj {
+			return pi < pj
+		}
+		if items[i].Year != items[j].Year && items[i].Year > 0 && items[j].Year > 0 {
+			return items[i].Year < items[j].Year
+		}
+		return items[i].Title < items[j].Title
+	})
 }
 
 func (b *TUIBridge) fetchAniListDetails(ctx context.Context, item tui.AnimeItem) (tui.AnimeItem, error) {
@@ -483,6 +595,23 @@ func (b *TUIBridge) fetchAniListDetails(ctx context.Context, item tui.AnimeItem)
 		genres
 		description(asHtml: false)
 		studios(isMain: true) { nodes { name } }
+		relations {
+			edges {
+				relationType(version: 2)
+				node {
+					id
+					idMal
+					type
+					format
+					status
+					episodes
+					averageScore
+					seasonYear
+					title { romaji english native }
+					coverImage { extraLarge large }
+				}
+			}
+		}
 		title { romaji english native }
 		coverImage { extraLarge large }
 	`
@@ -556,6 +685,14 @@ type jikanAnimeDetailResponse struct {
 		Studios []struct {
 			Name string `json:"name"`
 		} `json:"studios"`
+		Relations []struct {
+			Relation string `json:"relation"`
+			Entry    []struct {
+				MalID int    `json:"mal_id"`
+				Type  string `json:"type"`
+				Name  string `json:"name"`
+			} `json:"entry"`
+		} `json:"relations"`
 		Images struct {
 			JPG struct {
 				LargeImageURL string `json:"large_image_url"`
@@ -576,7 +713,7 @@ func (b *TUIBridge) fetchMALDetails(ctx context.Context, item tui.AnimeItem) (tu
 		return item, fmt.Errorf("no MyAnimeList ID available")
 	}
 
-	endpoint := strings.TrimRight(jikanBaseURL, "/") + "/anime/" + strconv.Itoa(malID)
+	endpoint := strings.TrimRight(jikanBaseURL, "/") + "/anime/" + strconv.Itoa(malID) + "/full"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return item, err
@@ -626,6 +763,25 @@ func (b *TUIBridge) fetchMALDetails(ctx context.Context, item tui.AnimeItem) (tu
 			meta.Studios = append(meta.Studios, name)
 		}
 	}
+	var related []tui.RelatedAnime
+	for _, relGroup := range d.Relations {
+		relType := normalizeRelationType(relGroup.Relation)
+		for _, entry := range relGroup.Entry {
+			if !strings.EqualFold(entry.Type, "anime") || entry.MalID <= 0 {
+				continue
+			}
+			related = append(related, tui.RelatedAnime{
+				RelationType: relType,
+				MalID:        entry.MalID,
+				Title:        strings.TrimSpace(entry.Name),
+			})
+		}
+	}
+	sortRelatedAnime(related)
+	if len(related) > 12 {
+		related = related[:12]
+	}
+	meta.Related = related
 	return applyCachedDetails(item, meta), nil
 }
 

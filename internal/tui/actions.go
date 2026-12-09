@@ -86,6 +86,13 @@ func (m Model) executeActionOption(item AnimeItem, optID string) (tea.Model, tea
 	case "edit":
 		m.editModal = newEditModal(item)
 		return m, nil
+	case "related":
+		if len(item.Related) > 0 {
+			m.relatedModal = newRelatedModal(item)
+		} else {
+			m.setStatus("No related anime found for this title", false)
+		}
+		return m, nil
 	case "download":
 		nextEp := item.Progress + 1
 		if nextEp < 1 {
@@ -151,6 +158,14 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 				m.actionModal.cursor--
 			} else if !up && m.actionModal.cursor+1 < len(m.actionModal.options) {
 				m.actionModal.cursor++
+			}
+			return m, nil
+		}
+		if m.relatedModal != nil {
+			if up && m.relatedModal.cursor > 0 {
+				m.relatedModal.cursor--
+			} else if !up && m.relatedModal.cursor+1 < len(m.relatedModal.items) {
+				m.relatedModal.cursor++
 			}
 			return m, nil
 		}
@@ -229,6 +244,9 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	if m.actionModal != nil {
 		return m.handleActionModalMouse(msg)
 	}
+	if m.relatedModal != nil {
+		return m.handleRelatedModalMouse(msg)
+	}
 	if m.editModal != nil {
 		return m.handleEditModalMouse(msg)
 	}
@@ -293,6 +311,136 @@ func (m Model) handleActionModalMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		return m.executeActionOption(am.item, am.options[optIdx].id)
 	}
 	return m, nil
+}
+
+func (m Model) handleRelatedModalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	rm := m.relatedModal
+	if rm == nil {
+		return m, nil
+	}
+	key := msg.String()
+	switch key {
+	case "esc", "q":
+		m.relatedModal = nil
+		return m, nil
+	case "up", "k":
+		if rm.cursor > 0 {
+			rm.cursor--
+		}
+		return m, nil
+	case "down", "j":
+		if rm.cursor+1 < len(rm.items) {
+			rm.cursor++
+		}
+		return m, nil
+	case "enter", " ":
+		if rm.cursor >= 0 && rm.cursor < len(rm.items) {
+			return m.openRelatedAnime(rm.items[rm.cursor])
+		}
+		return m, nil
+	default:
+		if len(key) == 1 && key[0] >= '1' && key[0] <= '9' {
+			idx := int(key[0] - '1')
+			if idx >= 0 && idx < len(rm.items) {
+				rm.cursor = idx
+				return m.openRelatedAnime(rm.items[idx])
+			}
+		}
+	}
+	return m, nil
+}
+
+func (m Model) handleRelatedModalMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+	rm := m.relatedModal
+	if rm == nil {
+		return m, nil
+	}
+	visible := rm.visibleCount()
+	totalH := 9 + visible
+	topY := maxInt(0, (m.height-totalH)/2)
+	rowOffset := msg.Y - (topY + 5)
+	if rowOffset >= 0 && rowOffset < visible {
+		start := scrollWindow(rm.cursor, visible, len(rm.items))
+		idx := start + rowOffset
+		if idx >= 0 && idx < len(rm.items) {
+			rm.cursor = idx
+			return m.openRelatedAnime(rm.items[idx])
+		}
+	}
+	return m, nil
+}
+
+func (m Model) openRelatedAnime(rel RelatedAnime) (tea.Model, tea.Cmd) {
+	m.relatedModal = nil
+
+	var target *AnimeItem
+	lists := [][]AnimeItem{
+		m.library.Watching,
+		m.library.Planning,
+		m.library.Completed,
+		m.library.Paused,
+		m.library.Dropped,
+		m.library.Rewatching,
+	}
+	for _, list := range lists {
+		for _, it := range list {
+			if (rel.AnilistID > 0 && it.AnilistID == rel.AnilistID) ||
+				(rel.MalID > 0 && it.MalID == rel.MalID) {
+				cp := it
+				target = &cp
+				break
+			}
+		}
+		if target != nil {
+			break
+		}
+	}
+
+	var chosen AnimeItem
+	if target != nil {
+		chosen = *target
+		if chosen.CoverURL == "" && rel.CoverURL != "" {
+			chosen.CoverURL = rel.CoverURL
+		}
+		if chosen.CommunityScore <= 0 && rel.Score > 0 {
+			chosen.CommunityScore = rel.Score
+		}
+		if chosen.Year == 0 && rel.Year > 0 {
+			chosen.Year = rel.Year
+		}
+		if chosen.Format == "" && rel.Format != "" {
+			chosen.Format = rel.Format
+		}
+		if chosen.TotalEpisodes == 0 && rel.TotalEpisodes > 0 {
+			chosen.TotalEpisodes = rel.TotalEpisodes
+		}
+	} else {
+		id := fmt.Sprintf("al:%d", rel.AnilistID)
+		if rel.AnilistID <= 0 && rel.MalID > 0 {
+			id = fmt.Sprintf("mal:%d", rel.MalID)
+		}
+		chosen = AnimeItem{
+			ID:             id,
+			AnilistID:      rel.AnilistID,
+			MalID:          rel.MalID,
+			Title:          rel.Title,
+			CoverURL:       rel.CoverURL,
+			Format:         rel.Format,
+			Status:         rel.Status,
+			TotalEpisodes:  rel.TotalEpisodes,
+			Year:           rel.Year,
+			CommunityScore: rel.Score,
+			IsTracked:      rel.AnilistID > 0 || rel.MalID > 0,
+		}
+	}
+
+	m.activeTab = TabBrowse
+	m.searchResults = []AnimeItem{chosen}
+	m.tableCursor = 0
+	m.tableScroll = 0
+	m.browseFocus = FocusSubList
+	m.setStatus(fmt.Sprintf("Opened related anime: %s", chosen.DisplayTitle()), false)
+	return m, m.selectBrowseRowCmd()
 }
 
 func (m Model) handleEditModalMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {

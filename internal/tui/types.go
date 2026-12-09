@@ -32,6 +32,20 @@ func TodayDate() DateValue {
 	return DateValue{Year: now.Year(), Month: int(now.Month()), Day: now.Day()}
 }
 
+// RelatedAnime represents a linked sequel, prequel, spin-off, OVA, movie, etc.
+type RelatedAnime struct {
+	RelationType  string
+	AnilistID     int
+	MalID         int
+	Title         string
+	Format        string
+	Status        string
+	TotalEpisodes int
+	Year          int
+	Score         float64
+	CoverURL      string
+}
+
 // AnimeItem is the unified metadata record shown in Library, Browse, and InfoBox.
 type AnimeItem struct {
 	ID             string
@@ -60,6 +74,7 @@ type AnimeItem struct {
 	Season         string
 	Rank           int
 	Description    string
+	Related        []RelatedAnime
 	ListCategory   string
 	Year           int
 	IsTracked      bool
