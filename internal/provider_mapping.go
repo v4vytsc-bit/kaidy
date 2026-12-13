@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/v4vytsc-bit/kaidy/internal/providers/animepahe"
+	"github.com/v4vytsc-bit/kaidy/internal/tui"
 )
 
 type ProviderMappingOutcome int
@@ -732,63 +733,139 @@ func handleMappingRecoveryAction(config *KaidyConfig, state *providerMappingSear
 }
 
 func RemapProviderAnime(userKaidyConfig *KaidyConfig, user *User, databaseAnimes *[]Anime) {
-	if userKaidyConfig == nil || user == nil {
+	RemapProviderForAnime(userKaidyConfig, user, databaseAnimes, nil)
+}
+
+// RemapProviderForAnime remaps the streaming provider directly for target (from Library/Watch)
+// without prompting the user to pick from their entire library again.
+func RemapProviderForAnime(userKaidyConfig *KaidyConfig, user *User, databaseAnimes *[]Anime, target *tui.AnimeItem) {
+	if userKaidyConfig == nil {
 		return
 	}
 
-	if err := RefreshUserAnimeList(userKaidyConfig, user); err != nil {
-		Log(fmt.Sprintf("Failed to refresh anime list before provider remap: %v", err))
-	}
-
-	if user.ListSync != nil {
-		user.AnimeList = user.ListSync.Current()
-	}
-
-	options := buildCategorySelectionOptions(user.AnimeList, "ALL")
-	if len(options) == 0 {
-		KaidyOut("No anime found in your lists.")
-		return
-	}
-
-	var selected SelectionOption
-	var err error
-	if userKaidyConfig.RofiSelection && userKaidyConfig.ImagePreview {
-		preview := buildCategoryPreviewOptions(user.AnimeList, "ALL")
-		selected, err = DynamicSelectPreview(preview, false)
-	} else {
-		selected, err = DynamicSelect(options)
-	}
-	if err != nil {
-		Log(fmt.Sprintf("Failed to select anime for provider remap: %v", err))
-		return
-	}
-	if selected.Key == "-1" || selected.Key == "-2" {
-		return
-	}
-
-	anilistEntry, err := FindAnimeByAnilistID(user.AnimeList, selected.Key)
-	if err != nil {
-		Log(fmt.Sprintf("Failed to resolve selected anime: %v", err))
-		KaidyOut("Could not find the selected anime in your lists.")
-		return
-	}
-
+	var anilistEntry *Entry
+	var anime Anime
+	var query string
 	historyPath := filepath.Join(os.ExpandEnv(userKaidyConfig.StoragePath), "kaidy_history.txt")
-	if databaseAnimes != nil {
-		if existing := LocalFindAnime(*databaseAnimes, anilistEntry.Media.ID, ""); existing != nil {
-			KaidyOut(fmt.Sprintf("Current provider mapping: %s (%s)", CurrentAnimeProviderName(existing), existing.ProviderId))
-		} else {
-			KaidyOut("No saved provider mapping in local history yet.")
-		}
-	}
 
-	query := mediaDisplayTitle(anilistEntry.Media, userKaidyConfig)
-	anime := Anime{
-		AnilistId:     anilistEntry.Media.ID,
-		MalId:         anilistEntry.Media.MalID,
-		Title:         anilistEntry.Media.Title,
-		TotalEpisodes: anilistEntry.Media.Episodes,
-		CoverImage:    anilistEntry.CoverImage,
+	if target != nil {
+		if user != nil && user.ListSync != nil {
+			user.AnimeList = user.ListSync.Current()
+		}
+		if user != nil && target.AnilistID > 0 {
+			anilistEntry, _ = FindAnimeByAnilistID(user.AnimeList, strconv.Itoa(target.AnilistID))
+		}
+		query = strings.TrimSpace(target.DisplayTitle())
+		if query == "" {
+			query = strings.TrimSpace(target.EnglishTitle)
+		}
+		if query == "" {
+			query = strings.TrimSpace(target.RomajiTitle)
+		}
+		anime = Anime{
+			AnilistId:     target.AnilistID,
+			MalId:         target.MalID,
+			TotalEpisodes: target.TotalEpisodes,
+			CoverImage:    target.CoverURL,
+			Title: AnimeTitle{
+				English: target.EnglishTitle,
+				Romaji:  target.RomajiTitle,
+			},
+		}
+		if anime.Title.English == "" && anime.Title.Romaji == "" {
+			anime.Title.English = query
+		}
+		if anilistEntry != nil {
+			if query == "" {
+				query = mediaDisplayTitle(anilistEntry.Media, userKaidyConfig)
+			}
+			anime.TotalEpisodes = anilistEntry.Media.Episodes
+			anime.Title = anilistEntry.Media.Title
+			if anime.MalId == 0 {
+				anime.MalId = anilistEntry.Media.MalID
+			}
+			if anime.CoverImage == "" {
+				anime.CoverImage = anilistEntry.CoverImage
+			}
+		} else if anime.AnilistId > 0 {
+			anilistEntry = &Entry{
+				Progress: target.Progress,
+				Media: Media{
+					ID:       anime.AnilistId,
+					MalID:    anime.MalId,
+					Episodes: anime.TotalEpisodes,
+					Title:    anime.Title,
+				},
+			}
+		}
+
+		if databaseAnimes != nil && anime.AnilistId > 0 {
+			if existing := LocalFindAnime(*databaseAnimes, anime.AnilistId, ""); existing != nil {
+				KaidyOut(fmt.Sprintf("Current provider mapping for %s: %s (%s)", query, CurrentAnimeProviderName(existing), existing.ProviderId))
+			} else if target.ProviderID != "" {
+				KaidyOut(fmt.Sprintf("Current provider mapping for %s: %s (%s)", query, target.ProviderName, target.ProviderID))
+			} else {
+				KaidyOut(fmt.Sprintf("Remapping streaming provider for %s...", query))
+			}
+		} else {
+			KaidyOut(fmt.Sprintf("Remapping streaming provider for %s...", query))
+		}
+	} else {
+		if user == nil {
+			return
+		}
+		if err := RefreshUserAnimeList(userKaidyConfig, user); err != nil {
+			Log(fmt.Sprintf("Failed to refresh anime list before provider remap: %v", err))
+		}
+		if user.ListSync != nil {
+			user.AnimeList = user.ListSync.Current()
+		}
+
+		options := buildCategorySelectionOptions(user.AnimeList, "ALL")
+		if len(options) == 0 {
+			KaidyOut("No anime found in your lists.")
+			return
+		}
+
+		var selected SelectionOption
+		var err error
+		if userKaidyConfig.RofiSelection && userKaidyConfig.ImagePreview {
+			preview := buildCategoryPreviewOptions(user.AnimeList, "ALL")
+			selected, err = DynamicSelectPreview(preview, false)
+		} else {
+			selected, err = DynamicSelect(options)
+		}
+		if err != nil {
+			Log(fmt.Sprintf("Failed to select anime for provider remap: %v", err))
+			return
+		}
+		if selected.Key == "-1" || selected.Key == "-2" {
+			return
+		}
+
+		anilistEntry, err = FindAnimeByAnilistID(user.AnimeList, selected.Key)
+		if err != nil {
+			Log(fmt.Sprintf("Failed to resolve selected anime: %v", err))
+			KaidyOut("Could not find the selected anime in your lists.")
+			return
+		}
+
+		if databaseAnimes != nil {
+			if existing := LocalFindAnime(*databaseAnimes, anilistEntry.Media.ID, ""); existing != nil {
+				KaidyOut(fmt.Sprintf("Current provider mapping: %s (%s)", CurrentAnimeProviderName(existing), existing.ProviderId))
+			} else {
+				KaidyOut("No saved provider mapping in local history yet.")
+			}
+		}
+
+		query = mediaDisplayTitle(anilistEntry.Media, userKaidyConfig)
+		anime = Anime{
+			AnilistId:     anilistEntry.Media.ID,
+			MalId:         anilistEntry.Media.MalID,
+			Title:         anilistEntry.Media.Title,
+			TotalEpisodes: anilistEntry.Media.Episodes,
+			CoverImage:    anilistEntry.CoverImage,
+		}
 	}
 
 	outcome, mappingErr := resolveAnimeProviderMapping(userKaidyConfig, &anime, query, anilistEntry, true)
@@ -801,10 +878,12 @@ func RemapProviderAnime(userKaidyConfig *KaidyConfig, user *User, databaseAnimes
 	case ProviderMappingBack, ProviderMappingQuit:
 		return
 	case ProviderMappingOK:
-		if err := persistRemappedProvider(historyPath, databaseAnimes, anilistEntry, &anime, query); err != nil {
-			Log(fmt.Sprintf("Failed to save remapped provider: %v", err))
-			KaidyOut("Provider selected, but failed to save mapping to local history.")
-			return
+		if anilistEntry != nil && anime.AnilistId > 0 {
+			if err := persistRemappedProvider(historyPath, databaseAnimes, anilistEntry, &anime, query); err != nil {
+				Log(fmt.Sprintf("Failed to save remapped provider: %v", err))
+				KaidyOut("Provider selected, but failed to save mapping to local history.")
+				return
+			}
 		}
 		KaidyOut(fmt.Sprintf("Updated provider mapping to %s (%s).", anime.ProviderName, anime.ProviderId))
 	}

@@ -309,6 +309,10 @@ func main() {
 		return
 	}
 	internal.SetGlobalConfig(&userKaidyConfig)
+	internal.InitSmartSources(os.ExpandEnv(userKaidyConfig.StoragePath))
+	if csErr := internal.LoadAndRegisterCustomSources(filepath.Dir(configFilePath)); csErr != nil {
+		internal.Log("Warning loading custom_sources.json: " + csErr.Error())
+	}
 
 	if *changeToken {
 		internal.ChangeTrackingToken(&userKaidyConfig, &user)
@@ -444,8 +448,9 @@ sessionLoop:
 					continue
 				case tui.ActionRemapProvider:
 					internal.ClearScreen()
-					internal.RemapProviderAnime(&userKaidyConfig, &user, &databaseAnimes)
+					internal.RemapProviderForAnime(&userKaidyConfig, &user, &databaseAnimes, action.Anime)
 					databaseAnimes = internal.LocalGetAllAnime(databaseFile)
+					returnSnap = action.ReturnView
 					continue
 				case tui.ActionPlay:
 					if action.Playback != nil && action.Playback.Anime.ProviderID == "" {
@@ -1194,10 +1199,21 @@ sessionLoop:
 						_ = internal.LocalUpdateAnime(databaseFile, anime.AnilistId, anime.ProviderId, anime.Ep.Number, 0, internal.ConvertSecondsToMinutes(endReason.DurationSec), internal.GetAnimeName(anime), internal.CurrentAnimeProviderName(&anime))
 					}
 					if !anime.Rewatching && !anime.SkipRemoteSync && anime.AnilistId > 0 {
+						internal.ApplyLocalProgressToUserList(&user, anime.AnilistId, anime.Ep.Number, anime.TotalEpisodes)
 						if isLastEpisode {
 							_ = internal.UpdateAnimeProgressOrdered(user.Token, anime.AnilistId, anime.Ep.Number, 20*time.Second)
 						} else {
 							internal.QueueAnimeProgress(user.Token, anime.AnilistId, anime.Ep.Number, nil)
+						}
+						if !internal.IsPrivateSession() && user.ListSync != nil {
+							go func(cfg internal.KaidyConfig, uCopy internal.User) {
+								_ = internal.RefreshUserAnimeList(&cfg, &uCopy)
+							}(userKaidyConfig, internal.User{
+								Token:    user.Token,
+								Username: user.Username,
+								Id:       user.Id,
+								ListSync: user.ListSync,
+							})
 						}
 					}
 					if isLastEpisode {
@@ -1236,6 +1252,7 @@ sessionLoop:
 					PrivateMode:    internal.IsPrivateSession(),
 					SkipOp:         userKaidyConfig.SkipOp,
 					SkipEd:         userKaidyConfig.SkipEd,
+					Keys:           tui.LoadKeyBindings(filepath.Dir(configFilePath)),
 					OnTogglePause: func() {
 						if sp, _ := sockVal.Load().(string); sp != "" {
 							_, _ = internal.MPVSendCommand(sp, []interface{}{"cycle", "pause"})

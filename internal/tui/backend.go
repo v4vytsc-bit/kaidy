@@ -26,6 +26,9 @@ type Backend interface {
 
 	LoadSettings() SettingsState
 	SaveSettings(s SettingsState) error
+	LoadSources() SourcesState
+	SaveSources(s SourcesState) error
+	ResetSourceStats() error
 
 	DownloadManager() *downloader.Manager
 	CoverRenderer() *cover.Renderer

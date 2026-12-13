@@ -233,3 +233,33 @@ func PreparePlaybackFromRelated(config *KaidyConfig, rel tui.RelatedAnime, anime
 		Untracked: untracked,
 	}, anime, user, databaseAnimes)
 }
+
+// ApplyLocalProgressToUserList immediately updates user.AnimeList (and user.ListSync) after an
+// episode completes so Library progress and status stay current without waiting for a full remote sync.
+func ApplyLocalProgressToUserList(user *User, anilistID, completedEp, totalEps int) {
+	if user == nil || anilistID <= 0 || completedEp <= 0 {
+		return
+	}
+	list := user.AnimeList
+	if user.ListSync != nil {
+		list = user.ListSync.Current()
+	}
+	existing, err := FindAnimeByAnilistID(list, strconv.Itoa(anilistID))
+	if err != nil || existing == nil {
+		return
+	}
+	updated := *existing
+	if completedEp > updated.Progress {
+		updated.Progress = completedEp
+	}
+	if totalEps > 0 && updated.Progress >= totalEps && strings.ToUpper(strings.TrimSpace(updated.Status)) != "COMPLETED" {
+		updated.Status = "COMPLETED"
+	} else if strings.ToUpper(strings.TrimSpace(updated.Status)) == "PLANNING" {
+		updated.Status = "CURRENT"
+	}
+	UpsertEntryInAnimeList(&list, updated)
+	user.AnimeList = list
+	if user.ListSync != nil {
+		user.ListSync.Replace(list, true)
+	}
+}

@@ -47,6 +47,49 @@ func truncateDisplayWidth(s string, maxCells int) string {
 	return out.String()
 }
 
+func formatListStatusDisplay(raw string) string {
+	switch strings.ToUpper(strings.TrimSpace(raw)) {
+	case "", "CURRENT", "WATCHING":
+		return "WATCHING"
+	case "REPEATING", "REWATCHING":
+		return "REWATCHING"
+	case "PLANNING":
+		return "PLANNING"
+	case "COMPLETED":
+		return "COMPLETED"
+	case "PAUSED":
+		return "PAUSED"
+	case "DROPPED":
+		return "DROPPED"
+	default:
+		return strings.ToUpper(strings.TrimSpace(raw))
+	}
+}
+
+func normalizeListStatusAPI(raw string) string {
+	switch strings.ToUpper(strings.TrimSpace(raw)) {
+	case "", "WATCHING", "CURRENT":
+		return "CURRENT"
+	case "REWATCHING", "REPEATING":
+		return "REPEATING"
+	default:
+		return strings.ToUpper(strings.TrimSpace(raw))
+	}
+}
+
+func formatResumeClock(sec int) string {
+	if sec < 0 {
+		sec = 0
+	}
+	h := sec / 3600
+	m := (sec % 3600) / 60
+	s := sec % 60
+	if h > 0 {
+		return fmt.Sprintf("%d:%02d:%02d", h, m, s)
+	}
+	return fmt.Sprintf("%d:%02d", m, s)
+}
+
 func newActionModal(item AnimeItem, defaultMode string) *actionModal {
 	nextEp := item.Progress + 1
 	if item.TotalEpisodes > 0 && nextEp > item.TotalEpisodes {
@@ -65,19 +108,21 @@ func newActionModal(item AnimeItem, defaultMode string) *actionModal {
 	modeTag := strings.ToUpper(defaultMode)
 	altTag := strings.ToUpper(altMode)
 
-	statusOptLabel := "★  Move to Planning"
-	if strings.EqualFold(strings.TrimSpace(item.ListStatus), "PLANNING") ||
-		strings.EqualFold(strings.TrimSpace(item.ListCategory), "Planning") {
-		statusOptLabel = "✓  Mark as Completed"
+	watchLabel := fmt.Sprintf("▶  Watch Episode 1 (%s)", modeTag)
+	targetEp := nextEp
+	if item.ResumeEpisode > 0 && item.ResumeSeconds > 5 {
+		targetEp = item.ResumeEpisode
+		watchLabel = fmt.Sprintf("▶  Continue Ep %d (from %s · %s)", item.ResumeEpisode, formatResumeClock(item.ResumeSeconds), modeTag)
+	} else if item.Progress > 0 {
+		watchLabel = fmt.Sprintf("▶  Continue Ep %d (%s)", nextEp, modeTag)
 	}
 
 	opts := []actionOption{
-		{id: "watch", label: fmt.Sprintf("▶  Watch Next Episode (Ep %d · %s)", nextEp, modeTag)},
+		{id: "watch", label: watchLabel},
 		{id: "episodes", label: "≡  Pick Episode (Sub / Dub)"},
 		{id: "edit", label: "✎  Edit Entry (Status, Eps, Score, Dates)"},
-		{id: "watch_alt", label: fmt.Sprintf("»  Watch Alternate Audio (Ep %d · %s)", nextEp, altTag)},
+		{id: "watch_alt", label: fmt.Sprintf("»  Watch Alternate Audio (Ep %d · %s)", targetEp, altTag)},
 		{id: "inc_progress", label: fmt.Sprintf("+  Mark Episode %d Watched (+1 Progress)", nextEp)},
-		{id: "quick_status", label: statusOptLabel},
 	}
 	if len(item.Related) > 0 {
 		opts = append(opts, actionOption{
@@ -142,9 +187,9 @@ func (m *actionModal) render(styles theme.Styles, width, height int) string {
 	if m.item.TotalEpisodes > 0 {
 		epStr = fmt.Sprintf("%d", m.item.TotalEpisodes)
 	}
-	st := m.item.ListStatus
-	if st == "" {
-		st = "CURRENT"
+	st := formatListStatusDisplay(m.item.ListStatus)
+	if strings.TrimSpace(m.item.ListStatus) == "" && strings.TrimSpace(m.item.ListCategory) != "" {
+		st = formatListStatusDisplay(m.item.ListCategory)
 	}
 	scoreStr := "-"
 	if m.item.Score > 0 {
@@ -184,7 +229,7 @@ func (m *actionModal) render(styles theme.Styles, width, height int) string {
 	return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, box)
 }
 
-var editStatuses = []string{"CURRENT", "PLANNING", "COMPLETED", "PAUSED", "DROPPED", "REPEATING"}
+var editStatuses = []string{"WATCHING", "PLANNING", "COMPLETED", "PAUSED", "DROPPED", "REWATCHING"}
 
 type editModal struct {
 	item        AnimeItem
@@ -199,23 +244,11 @@ type editModal struct {
 }
 
 func newEditModal(item AnimeItem) *editModal {
-	st := strings.ToUpper(strings.TrimSpace(item.ListStatus))
-	if st == "" {
-		switch item.ListCategory {
-		case "Planning":
-			st = "PLANNING"
-		case "Completed":
-			st = "COMPLETED"
-		case "Paused":
-			st = "PAUSED"
-		case "Dropped":
-			st = "DROPPED"
-		case "Rewatching":
-			st = "REPEATING"
-		default:
-			st = "CURRENT"
-		}
+	rawStatus := strings.TrimSpace(item.ListStatus)
+	if rawStatus == "" {
+		rawStatus = strings.TrimSpace(item.ListCategory)
 	}
+	st := formatListStatusDisplay(rawStatus)
 	return &editModal{
 		item:        item,
 		fieldIdx:    1, // start focused on Episodes Watched for rapid +/-
@@ -233,7 +266,7 @@ func (e *editModal) toUpdate() TrackerEntryUpdate {
 		AnilistID:     e.item.AnilistID,
 		MalID:         e.item.MalID,
 		Title:         e.item.DisplayTitle(),
-		Status:        e.status,
+		Status:        normalizeListStatusAPI(e.status),
 		Progress:      e.progress,
 		TotalEpisodes: e.item.TotalEpisodes,
 		Score:         e.score,
@@ -256,7 +289,7 @@ func (e *editModal) clampProgress(p int) int {
 func (e *editModal) stepProgress(delta int) {
 	e.epBuffer = ""
 	e.progress = e.clampProgress(e.progress + delta)
-	if e.item.TotalEpisodes > 0 && e.progress == e.item.TotalEpisodes && e.status == "CURRENT" {
+	if e.item.TotalEpisodes > 0 && e.progress == e.item.TotalEpisodes && formatListStatusDisplay(e.status) == "WATCHING" {
 		e.status = "COMPLETED"
 		if e.completedAt.IsZero() {
 			e.completedAt = TodayDate()
@@ -468,7 +501,7 @@ func (e *editModal) render(styles theme.Styles, width, height int) string {
 		val   string
 		hint  string
 	}{
-		{"Status", fmt.Sprintf("◀  %s  ▶", e.status), "←/→ cycle"},
+		{"Status", fmt.Sprintf("◀  %s  ▶", formatListStatusDisplay(e.status)), "←/→ cycle"},
 		{"Episodes", fmt.Sprintf("−  %d / %s  +", e.progress, epTotal), "+/- or type number"},
 		{"Score", fmt.Sprintf("−  %s  +", scoreVal), "+/- (0.5 step), 0 clear"},
 		{"Rewatches", fmt.Sprintf("−  %d  +", e.repeat), "+/- count"},

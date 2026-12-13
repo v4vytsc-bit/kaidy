@@ -92,14 +92,17 @@ type Model struct {
 	width  int
 	height int
 
-	activeTab    Tab
-	showHelp     bool
-	actionModal   *actionModal
-	editModal     *editModal
-	relatedModal  *relatedModal
-	discordEditor *discordEditorModal
-	statusMsg     string
-	statusErr   bool
+	activeTab         Tab
+	showHelp          bool
+	actionModal       *actionModal
+	editModal         *editModal
+	relatedModal      *relatedModal
+	discordEditor     *discordEditorModal
+	sourcesEditor     *sourcesEditorModal
+	keybindingsEditor *keybindingsEditorModal
+	keys              KeyBindings
+	statusMsg         string
+	statusErr         bool
 
 	spinner spinner.Model
 	loading bool
@@ -137,7 +140,9 @@ type Model struct {
 	dlTicking  bool
 
 	// Settings tab state
-	settingsCursor int
+	settingsCursor  int
+	settingsEditing bool
+	settingsInput   textinput.Model
 
 	// Exit / handoff action
 	result ActionResult
@@ -174,6 +179,12 @@ func NewModelWithSnapshot(b Backend, snap *ViewSnapshot) Model {
 	prog := progress.New(progress.WithDefaultGradient())
 	prog.Width = 40
 
+	setIn := textinput.New()
+	setIn.CharLimit = 240
+	setIn.Width = 28
+
+	keys := LoadKeyBindings(b.ThemeConfigDir())
+
 	lib := b.LoadLibrary()
 	// Always open on Watch/Browse by default so personal library entries are never exposed on launch.
 	startTab := TabBrowse
@@ -207,9 +218,11 @@ func NewModelWithSnapshot(b Backend, snap *ViewSnapshot) Model {
 		libInfo:     libInfo,
 		browseFocus: FocusSearch,
 		searchInput: searchIn,
-		browseInfo:  browseInfo,
-		dlProgress:  prog,
-		result:      ActionResult{Kind: ActionQuit},
+		browseInfo:    browseInfo,
+		dlProgress:    prog,
+		keys:          keys,
+		settingsInput: setIn,
+		result:        ActionResult{Kind: ActionQuit},
 	}
 
 	m.ensureActiveTabVisible()
@@ -411,7 +424,7 @@ func RunWithSnapshot(b Backend, snap *ViewSnapshot) (ActionResult, error) {
 			return ActionResult{Kind: ActionQuit}, err
 		}
 		res := fm.Result()
-		if res.Kind == ActionPlay {
+		if res.Kind == ActionPlay || res.Kind == ActionRemapProvider {
 			res.ReturnView = fm.SnapshotView()
 		}
 		return res, nil
@@ -474,6 +487,9 @@ func (m Model) isTyping() bool {
 		return true
 	}
 	if m.activeTab == TabLibrary && m.libFiltering && m.libFilter.Focused() {
+		return true
+	}
+	if m.activeTab == TabSettings && m.settingsEditing && m.settingsInput.Focused() {
 		return true
 	}
 	return false
@@ -674,6 +690,55 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	}
 
+	// Sources manager modal intercepts keys when active.
+	if m.sourcesEditor != nil {
+		save, resetStats, closed := m.sourcesEditor.handleKey(msg)
+		if resetStats {
+			if err := m.backend.ResetSourceStats(); err != nil {
+				m.sourcesEditor.notice = "Failed to reset stats: " + err.Error()
+				m.sourcesEditor.noticeErr = true
+			} else {
+				curMode := m.sourcesEditor.state.OrderMode
+				reloaded := m.backend.LoadSources()
+				reloaded.OrderMode = curMode
+				m.sourcesEditor.state.Sources = reloaded.Sources
+				m.sourcesEditor.notice = "Cleared Smart Sources speed & health stats"
+				m.sourcesEditor.noticeErr = false
+			}
+			return m, nil
+		}
+		if save {
+			if err := m.backend.SaveSources(m.sourcesEditor.state); err != nil {
+				m.setStatus(err.Error(), true)
+			} else {
+				m.settings = m.backend.LoadSettings()
+				m.library = m.backend.LoadLibrary()
+				m.setStatus("Saved streaming sources ("+m.sourcesEditor.state.OrderMode+")", false)
+			}
+		}
+		if closed {
+			m.sourcesEditor = nil
+		}
+		return m, nil
+	}
+
+	// Keyboard shortcuts editor modal intercepts keys when active.
+	if m.keybindingsEditor != nil {
+		saved, closed := m.keybindingsEditor.handleKey(msg)
+		if saved {
+			m.keys = m.keybindingsEditor.kb.WithDefaults()
+			if err := SaveKeyBindings(m.backend.ThemeConfigDir(), m.keys); err != nil {
+				m.setStatus("Failed to save keybindings: "+err.Error(), true)
+			} else {
+				m.setStatus("Saved keyboard shortcuts to keybindings.json", false)
+			}
+		}
+		if closed {
+			m.keybindingsEditor = nil
+		}
+		return m, nil
+	}
+
 	// Discord RPC editor modal intercepts keys when active.
 	if m.discordEditor != nil {
 		closed, res, cmd := m.discordEditor.handleKey(msg)
@@ -719,7 +784,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	// Help overlay intercepts keys when visible.
 	if m.showHelp {
-		if key == "?" || key == "esc" || key == "q" {
+		if key == m.keys.Help || key == "?" || key == "esc" || key == m.keys.Quit || key == "q" {
 			m.showHelp = false
 		}
 		return m, nil
@@ -731,20 +796,20 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 
 	// Global non-typing shortcuts.
-	switch key {
-	case "?":
+	switch {
+	case key == m.keys.Help:
 		m.showHelp = true
 		return m, nil
-	case "q":
+	case key == m.keys.Quit:
 		m.result = ActionResult{Kind: ActionQuit}
 		return m, tea.Quit
-	case "tab":
+	case key == "tab":
 		m.stepTab(1)
 		return m, m.onTabEntered()
-	case "shift+tab":
+	case key == "shift+tab":
 		m.stepTab(-1)
 		return m, m.onTabEntered()
-	case "ctrl+d":
+	case key == "ctrl+d":
 		m.activeTab = TabDownloads
 		return m, m.onTabEntered()
 	}
@@ -819,6 +884,32 @@ func (m Model) handleTypingKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.syncLibrarySelection()
 		return m, cmd
 	}
+	if m.activeTab == TabSettings && m.settingsEditing {
+		switch key {
+		case "esc":
+			m.settingsEditing = false
+			m.settingsInput.Blur()
+			m.setStatus("Edit cancelled", false)
+			return m, nil
+		case "enter":
+			m.settingsEditing = false
+			m.settingsInput.Blur()
+			if m.settingsCursor >= 0 && m.settingsCursor < len(settingsRows) && settingsRows[m.settingsCursor].setText != nil {
+				row := settingsRows[m.settingsCursor]
+				prevMeta := normalizeSettingsMetadataSource(m.settings.MetadataSource)
+				prevLang := normalizeSettingsAnimeNameLanguage(m.settings.AnimeNameLanguage)
+				prevScale := normalizeSettingsUIScale(m.settings.UIScale)
+				prevHideCovers := m.settings.HideRestrictedCovers
+				prevProto := m.proto
+				row.setText(&m.settings, m.settingsInput.Value())
+				return m.finishSettingsChange(row.label, prevMeta, prevLang, prevScale, prevHideCovers, prevProto)
+			}
+			return m, nil
+		}
+		var cmd tea.Cmd
+		m.settingsInput, cmd = m.settingsInput.Update(msg)
+		return m, cmd
+	}
 	return m, nil
 }
 
@@ -835,12 +926,12 @@ func (m Model) handleLibraryKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, m.libInfo.Update(msg)
 	}
 
-	switch key {
-	case "/":
+	switch {
+	case key == m.keys.SearchFocus:
 		m.libFiltering = true
 		m.libFilter.Focus()
 		return m, textinput.Blink
-	case "esc":
+	case key == "esc":
 		if m.libFilter.Value() != "" {
 			m.libFilter.SetValue("")
 			m.libCursor = 0
@@ -849,62 +940,62 @@ func (m Model) handleLibraryKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, m.loadLibrarySelectionCmd()
 		}
 		return m, nil
-	case "h", "[", "left":
+	case key == "h" || key == "[" || key == "left":
 		m.libCatIdx = (m.libCatIdx + len(libraryCategories) - 1) % len(libraryCategories)
 		m.libCursor = 0
 		m.libScroll = 0
 		m.syncLibrarySelection()
 		return m, m.loadLibrarySelectionCmd()
-	case "l", "]", "right":
+	case key == "l" || key == "]" || key == "right":
 		m.libCatIdx = (m.libCatIdx + 1) % len(libraryCategories)
 		m.libCursor = 0
 		m.libScroll = 0
 		m.syncLibrarySelection()
 		return m, m.loadLibrarySelectionCmd()
-	case "i":
+	case key == "i":
 		m.libInfoFocus = true
 		m.libInfo.Focus()
 		return m, nil
-	case "up", "k":
+	case key == "up" || key == "k":
 		if m.libCursor > 0 {
 			m.libCursor--
 			m.syncLibrarySelection()
 			return m, m.loadLibrarySelectionCmd()
 		}
 		return m, nil
-	case "down", "j":
+	case key == "down" || key == "j":
 		if m.libCursor+1 < len(items) {
 			m.libCursor++
 			m.syncLibrarySelection()
 			return m, m.loadLibrarySelectionCmd()
 		}
 		return m, nil
-	case "enter":
+	case key == "enter":
 		item, ok := m.currentLibraryItem()
 		if !ok {
 			return m, nil
 		}
 		m.actionModal = newActionModal(item, m.settings.SubOrDub).withCoverToggle(m.libInfo.IsCoverRestricted(), m.libInfo.IsCoverHidden())
 		return m, nil
-	case "v":
+	case key == m.keys.RevealCover:
 		if cmd := m.toggleActiveCoverReveal(); cmd != nil {
 			return m, cmd
 		}
 		return m, nil
-	case "w":
+	case key == m.keys.WatchNow:
 		item, ok := m.currentLibraryItem()
 		if !ok {
 			return m, nil
 		}
 		return m.launchWatchNext(item)
-	case "E", "u":
+	case key == m.keys.EditEntry || key == "u":
 		item, ok := m.currentLibraryItem()
 		if !ok {
 			return m, nil
 		}
 		m.editModal = newEditModal(item)
 		return m, nil
-	case "e":
+	case key == m.keys.OpenEpisodes:
 		item, ok := m.currentLibraryItem()
 		if !ok {
 			return m, nil
@@ -915,7 +1006,7 @@ func (m Model) handleLibraryKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.tableScroll = 0
 		m.browseFocus = FocusSubList
 		return m, m.selectBrowseRowCmd()
-	case "d":
+	case key == m.keys.Download:
 		item, ok := m.currentLibraryItem()
 		if !ok {
 			return m, nil
@@ -929,7 +1020,7 @@ func (m Model) handleLibraryKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			mode = "sub"
 		}
 		return m, m.enqueueDownload(item, EpisodeItem{Number: nextEp, Label: fmt.Sprintf("%d", nextEp), Mode: mode})
-	case "+":
+	case key == "+":
 		item, ok := m.currentLibraryItem()
 		if !ok {
 			return m, nil
@@ -942,7 +1033,7 @@ func (m Model) handleLibraryKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			err := m.backend.UpdateProgress(context.Background(), item, nextProg)
 			return progressUpdatedMsg{title: item.DisplayTitle(), newProgress: nextProg, err: err}
 		}
-	case "c":
+	case key == "c":
 		item, ep, ok := m.backend.ContinueLast()
 		if !ok || item == nil {
 			m.setStatus("No recently watched anime found in history", false)
@@ -961,7 +1052,7 @@ func (m Model) handleLibraryKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			},
 		}
 		return m, tea.Quit
-	case "r":
+	case key == m.keys.RemapProvider:
 		item, ok := m.currentLibraryItem()
 		if !ok {
 			return m, nil
@@ -969,7 +1060,7 @@ func (m Model) handleLibraryKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		cp := item
 		m.result = ActionResult{Kind: ActionRemapProvider, Anime: &cp}
 		return m, tea.Quit
-	case "R":
+	case key == m.keys.Related:
 		item, ok := m.currentLibraryItem()
 		if !ok {
 			return m, nil
@@ -987,52 +1078,52 @@ func (m Model) handleLibraryKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m Model) handleBrowseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
 
-	// Direct pane jump shortcuts (1-5 and Shift+1..5 from Kaizen, only active when NOT typing).
-	switch key {
-	case "/", "1", "!":
+	// Direct pane jump shortcuts and customizable actions (only active when NOT typing).
+	switch {
+	case key == m.keys.SearchFocus || key == "1" || key == "!":
 		m.browseFocus = FocusSearch
 		m.browseInfo.Blur()
 		m.searchInput.Focus()
 		return m, textinput.Blink
-	case "2", "@":
+	case key == "2" || key == "@":
 		m.browseFocus = FocusTable
 		m.searchInput.Blur()
 		m.browseInfo.Blur()
 		return m, nil
-	case "3", "#":
+	case key == "3" || key == "#":
 		m.browseFocus = FocusSubList
 		m.searchInput.Blur()
 		m.browseInfo.Blur()
 		return m, nil
-	case "4", "$":
+	case key == "4" || key == "$":
 		m.browseFocus = FocusDubList
 		m.searchInput.Blur()
 		m.browseInfo.Blur()
 		return m, nil
-	case "5", "%":
+	case key == "5" || key == "%":
 		m.browseFocus = FocusInfoBox
 		m.searchInput.Blur()
 		m.browseInfo.Focus()
 		return m, nil
-	case "t":
+	case key == m.keys.ToggleSource:
 		m.searchProvider = !m.searchProvider
 		if m.searchProvider {
-			m.setStatus("Browse source: Direct 10-Provider Stack (Untracked)", false)
+			m.setStatus("Browse source: Direct Provider Stack (Untracked)", false)
 		} else {
 			m.setStatus("Browse source: AniList Metadata (Tracked)", false)
 		}
 		return m, nil
-	case "m":
+	case key == m.keys.ActionMenu:
 		if m.selectedAnime != nil {
 			m.actionModal = newActionModal(*m.selectedAnime, m.settings.SubOrDub).withCoverToggle(m.browseInfo.IsCoverRestricted(), m.browseInfo.IsCoverHidden())
 		}
 		return m, nil
-	case "v":
+	case key == m.keys.RevealCover:
 		if cmd := m.toggleActiveCoverReveal(); cmd != nil {
 			return m, cmd
 		}
 		return m, nil
-	case "R":
+	case key == m.keys.Related:
 		if m.selectedAnime != nil {
 			if len(m.selectedAnime.Related) == 0 {
 				m.setStatus("No related anime found for this title", false)
@@ -1077,20 +1168,20 @@ func (m Model) handleBrowseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case FocusSubList:
-		switch key {
-		case "up", "k":
+		switch {
+		case key == "up" || key == "k":
 			if m.subCursor > 0 {
 				m.subCursor--
 			}
-		case "down", "j":
+		case key == "down" || key == "j":
 			if m.subCursor+1 < len(m.subEpisodes) {
 				m.subCursor++
 			}
-		case "right", "l":
+		case key == "right" || key == "l":
 			m.browseFocus = FocusDubList
-		case "left", "h":
+		case key == "left" || key == "h":
 			m.browseFocus = FocusTable
-		case "enter":
+		case key == "enter":
 			if m.selectedAnime != nil && m.subCursor < len(m.subEpisodes) {
 				m.result = ActionResult{
 					Kind: ActionPlay,
@@ -1102,7 +1193,7 @@ func (m Model) handleBrowseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				}
 				return m, tea.Quit
 			}
-		case "d":
+		case key == m.keys.Download:
 			if m.selectedAnime != nil && m.subCursor < len(m.subEpisodes) {
 				return m, m.enqueueDownload(*m.selectedAnime, m.subEpisodes[m.subCursor])
 			}
@@ -1110,21 +1201,21 @@ func (m Model) handleBrowseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case FocusDubList:
-		switch key {
-		case "up", "k":
+		switch {
+		case key == "up" || key == "k":
 			if m.dubCursor > 0 {
 				m.dubCursor--
 			}
-		case "down", "j":
+		case key == "down" || key == "j":
 			if m.dubCursor+1 < len(m.dubEpisodes) {
 				m.dubCursor++
 			}
-		case "right", "l":
+		case key == "right" || key == "l":
 			m.browseFocus = FocusInfoBox
 			m.browseInfo.Focus()
-		case "left", "h":
+		case key == "left" || key == "h":
 			m.browseFocus = FocusSubList
-		case "enter":
+		case key == "enter":
 			if m.selectedAnime != nil && m.dubCursor < len(m.dubEpisodes) {
 				m.result = ActionResult{
 					Kind: ActionPlay,
@@ -1136,7 +1227,7 @@ func (m Model) handleBrowseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				}
 				return m, tea.Quit
 			}
-		case "d":
+		case key == m.keys.Download:
 			if m.selectedAnime != nil && m.dubCursor < len(m.dubEpisodes) {
 				return m, m.enqueueDownload(*m.selectedAnime, m.dubEpisodes[m.dubCursor])
 			}
@@ -1199,71 +1290,68 @@ func normalizeSettingsAnimeNameLanguage(raw string) string {
 }
 
 type settingRow struct {
-	label string
-	value func(SettingsState) string
-	apply func(*SettingsState)
+	label    string
+	value    func(SettingsState) string
+	apply    func(*SettingsState)
+	step     func(*SettingsState, int)
+	textEdit bool
+	getText  func(SettingsState) string
+	setText  func(*SettingsState, string)
+}
+
+func cycleOption(cur string, order []string, delta int, fallback string) string {
+	for i, v := range order {
+		if v == cur {
+			idx := (i + delta + len(order)) % len(order)
+			return order[idx]
+		}
+	}
+	return fallback
 }
 
 var settingsRows = []settingRow{
 	{
 		label: "Theme Preset",
 		value: func(s SettingsState) string { return theme.NormalizePreset(s.Theme) },
-		apply: func(s *SettingsState) {
+		step: func(s *SettingsState, d int) {
 			presets := theme.PresetNames()
-			cur := theme.NormalizePreset(s.Theme)
-			for i, p := range presets {
-				if p == cur {
-					s.Theme = presets[(i+1)%len(presets)]
-					return
-				}
-			}
-			s.Theme = presets[0]
+			s.Theme = cycleOption(theme.NormalizePreset(s.Theme), presets, d, presets[0])
 		},
 	},
 	{
 		label: "UI Scale (Text Density)",
 		value: func(s SettingsState) string { return normalizeSettingsUIScale(s.UIScale) },
-		apply: func(s *SettingsState) {
-			order := []string{"compact", "normal", "large"}
-			cur := normalizeSettingsUIScale(s.UIScale)
-			for i, v := range order {
-				if v == cur {
-					s.UIScale = order[(i+1)%len(order)]
-					return
-				}
-			}
-			s.UIScale = "normal"
+		step: func(s *SettingsState, d int) {
+			s.UIScale = cycleOption(normalizeSettingsUIScale(s.UIScale), []string{"compact", "normal", "large"}, d, "normal")
 		},
 	},
 	{
 		label: "Cover Image Protocol",
 		value: func(s SettingsState) string { return string(cover.NormalizeProtocol(s.ImageProtocol)) },
-		apply: func(s *SettingsState) {
-			order := []string{"auto", "ueberzug", "kitty", "sixel", "halfblock", "ascii", "off"}
-			cur := string(cover.NormalizeProtocol(s.ImageProtocol))
-			for i, v := range order {
-				if v == cur {
-					s.ImageProtocol = order[(i+1)%len(order)]
-					return
-				}
-			}
-			s.ImageProtocol = "auto"
+		step: func(s *SettingsState, d int) {
+			s.ImageProtocol = cycleOption(string(cover.NormalizeProtocol(s.ImageProtocol)), []string{"auto", "ueberzug", "kitty", "sixel", "halfblock", "ascii", "off"}, d, "auto")
 		},
 	},
 	{
 		label: "Synopsis & Score Source",
 		value: func(s SettingsState) string { return normalizeSettingsMetadataSource(s.MetadataSource) },
-		apply: func(s *SettingsState) {
-			order := []string{"auto", "anilist", "myanimelist"}
-			cur := normalizeSettingsMetadataSource(s.MetadataSource)
-			for i, v := range order {
-				if v == cur {
-					s.MetadataSource = order[(i+1)%len(order)]
-					return
-				}
-			}
-			s.MetadataSource = "auto"
+		step: func(s *SettingsState, d int) {
+			s.MetadataSource = cycleOption(normalizeSettingsMetadataSource(s.MetadataSource), []string{"auto", "anilist", "myanimelist"}, d, "auto")
 		},
+	},
+	{
+		label: "Manage Sources (Smart / Custom)...",
+		value: func(s SettingsState) string {
+			mode := "Auto"
+			if strings.EqualFold(strings.TrimSpace(s.ProviderOrderMode), "manual") {
+				mode = "Manual"
+			}
+			return fmt.Sprintf("[%s] →", mode)
+		},
+	},
+	{
+		label: "Edit Keyboard Shortcuts...",
+		value: func(_ SettingsState) string { return "[Customize] →" },
 	},
 	{
 		label: "Stream Quality",
@@ -1273,16 +1361,12 @@ var settingsRows = []settingRow{
 			}
 			return s.StreamQuality
 		},
-		apply: func(s *SettingsState) {
-			order := []string{"best", "1080p", "720p", "480p", "360p", "worst"}
+		step: func(s *SettingsState, d int) {
 			cur := strings.ToLower(strings.TrimSpace(s.StreamQuality))
-			for i, v := range order {
-				if v == cur {
-					s.StreamQuality = order[(i+1)%len(order)]
-					return
-				}
+			if cur == "" {
+				cur = "best"
 			}
-			s.StreamQuality = "1080p"
+			s.StreamQuality = cycleOption(cur, []string{"best", "1080p", "720p", "480p", "360p", "worst"}, d, "1080p")
 		},
 	},
 	{
@@ -1294,16 +1378,12 @@ var settingsRows = []settingRow{
 			}
 			return p
 		},
-		apply: func(s *SettingsState) {
-			order := []string{"mpv", "vlc", "iina"}
+		step: func(s *SettingsState, d int) {
 			cur := strings.ToLower(strings.TrimSpace(s.Player))
-			for i, v := range order {
-				if v == cur {
-					s.Player = order[(i+1)%len(order)]
-					return
-				}
+			if cur == "" {
+				cur = "mpv"
 			}
-			s.Player = "vlc"
+			s.Player = cycleOption(cur, []string{"mpv", "vlc", "iina"}, d, "vlc")
 		},
 	},
 	{
@@ -1320,15 +1400,8 @@ var settingsRows = []settingRow{
 	{
 		label: "Subtitle Style",
 		value: func(s SettingsState) string { return s.SubStyle },
-		apply: func(s *SettingsState) {
-			switch s.SubStyle {
-			case "soft":
-				s.SubStyle = "hard"
-			case "hard":
-				s.SubStyle = "ask"
-			default:
-				s.SubStyle = "soft"
-			}
+		step: func(s *SettingsState, d int) {
+			s.SubStyle = cycleOption(s.SubStyle, []string{"soft", "hard", "ask"}, d, "soft")
 		},
 	},
 	{
@@ -1341,6 +1414,76 @@ var settingsRows = []settingRow{
 				s.AnimeNameLanguage = "romaji"
 			}
 		},
+	},
+	{
+		label: "Mark Complete Threshold",
+		value: func(s SettingsState) string {
+			pct := s.PercentageToMarkComplete
+			if pct <= 0 {
+				pct = 85
+			}
+			return fmt.Sprintf("%d%%", pct)
+		},
+		step: func(s *SettingsState, d int) {
+			pct := s.PercentageToMarkComplete
+			if pct <= 0 {
+				pct = 85
+			}
+			pct += d * 5
+			if pct > 100 {
+				pct = 50
+			} else if pct < 50 {
+				pct = 100
+			}
+			s.PercentageToMarkComplete = pct
+		},
+	},
+	{
+		label: "Player Start Timeout",
+		value: func(s SettingsState) string {
+			t := s.MpvPlaybackStartTimeout
+			if t <= 0 {
+				t = 20
+			}
+			return fmt.Sprintf("%ds", t)
+		},
+		step: func(s *SettingsState, d int) {
+			t := s.MpvPlaybackStartTimeout
+			if t <= 0 {
+				t = 20
+			}
+			t += d * 5
+			if t > 60 {
+				t = 10
+			} else if t < 10 {
+				t = 60
+			}
+			s.MpvPlaybackStartTimeout = t
+		},
+	},
+	{
+		label:    "Download Directory",
+		textEdit: true,
+		value: func(s SettingsState) string {
+			if strings.TrimSpace(s.DownloadDir) == "" {
+				return "$HOME/Videos/kaidy"
+			}
+			return s.DownloadDir
+		},
+		getText: func(s SettingsState) string { return s.DownloadDir },
+		setText: func(s *SettingsState, v string) { s.DownloadDir = strings.TrimSpace(v) },
+	},
+	{
+		label:    "Extra MPV Args",
+		textEdit: true,
+		value: func(s SettingsState) string {
+			if strings.TrimSpace(s.MpvArgs) == "" {
+				return "(none)"
+			}
+			return s.MpvArgs
+		},
+		getText: func(s SettingsState) string { return s.MpvArgs },
+		setText: func(s *SettingsState, v string) { s.MpvArgs = strings.TrimSpace(v) },
 	},
 	{
 		label: "Auto-Skip Openings (AniSkip)",
@@ -1368,6 +1511,26 @@ var settingsRows = []settingRow{
 		apply: func(s *SettingsState) { s.MpvEpisodePlaylist = !s.MpvEpisodePlaylist },
 	},
 	{
+		label: "Score on Completion",
+		value: func(s SettingsState) string { return boolBadge(s.ScoreOnCompletion) },
+		apply: func(s *SettingsState) { s.ScoreOnCompletion = !s.ScoreOnCompletion },
+	},
+	{
+		label: "Remember MPV Speed",
+		value: func(s SettingsState) string { return boolBadge(s.SaveMpvSpeed) },
+		apply: func(s *SettingsState) { s.SaveMpvSpeed = !s.SaveMpvSpeed },
+	},
+	{
+		label: "Show [NEW] Episode Badges",
+		value: func(s SettingsState) string { return boolBadge(s.ShowNewEpisodes) },
+		apply: func(s *SettingsState) { s.ShowNewEpisodes = !s.ShowNewEpisodes },
+	},
+	{
+		label: "Check Updates on Startup",
+		value: func(s SettingsState) string { return boolBadge(s.CheckUpdates) },
+		apply: func(s *SettingsState) { s.CheckUpdates = !s.CheckUpdates },
+	},
+	{
 		label: "Discord Rich Presence (DRP)",
 		value: func(s SettingsState) string { return boolBadge(s.DiscordPresence) },
 		apply: func(s *SettingsState) { s.DiscordPresence = !s.DiscordPresence },
@@ -1380,7 +1543,6 @@ var settingsRows = []settingRow{
 	{
 		label: "Edit Discord Presence (DRP)...",
 		value: func(s SettingsState) string { return fmt.Sprintf("[%s] →", discordPresetDisplayName(s.DiscordPreset)) },
-		apply: func(_ *SettingsState) {},
 	},
 	{
 		label: "Download to Working Dir",
@@ -1416,8 +1578,70 @@ func boolBadge(b bool) string {
 	return "OFF"
 }
 
+func (m Model) finishSettingsChange(label, prevMeta, prevLang, prevScale string, prevHideCovers bool, prevProto cover.Protocol) (tea.Model, tea.Cmd) {
+	nextScale := normalizeSettingsUIScale(m.settings.UIScale)
+	m.settings.UIScale = nextScale
+	m.styles = theme.LoadScaled(m.backend.ThemeConfigDir(), m.settings.Theme, nextScale)
+	m.proto = cover.DetectProtocol(m.settings.ImageProtocol, nil)
+	m.libInfo.SetStyles(m.styles)
+	m.browseInfo.SetStyles(m.styles)
+	m.libInfo.SetScale(nextScale)
+	m.browseInfo.SetScale(nextScale)
+	m.libInfo.SetHideRestrictedCovers(m.settings.HideRestrictedCovers)
+	m.browseInfo.SetHideRestrictedCovers(m.settings.HideRestrictedCovers)
+	m.spinner.Style = m.styles.Spinner
+	m.resizeComponents()
+	m.ensureActiveTabVisible()
+	var cmds []tea.Cmd
+	hideCoversChanged := m.settings.HideRestrictedCovers != prevHideCovers
+	if hideCoversChanged && m.settings.HideRestrictedCovers {
+		m.libInfo.SetCoverRevealed(false)
+		m.browseInfo.SetCoverRevealed(false)
+		if m.ueberzug != nil {
+			m.ueberzug.Clear()
+		}
+	}
+	if m.proto != prevProto || nextScale != prevScale || (hideCoversChanged && !m.settings.HideRestrictedCovers) {
+		if m.ueberzug != nil {
+			if prevProto == cover.ProtocolUeberzug {
+				m.ueberzug.Clear()
+			}
+			m.ueberzug.SetOutputMode(cover.UeberzugOutputMode(nil))
+		}
+		m.libInfo.ClearCover()
+		m.browseInfo.ClearCover()
+		if item, ok := m.currentLibraryItem(); ok && item.CoverURL != "" {
+			if cmd := m.fetchCoverCmd(item.CoverURL, &m.libInfo); cmd != nil {
+				cmds = append(cmds, cmd)
+			}
+		}
+		if m.selectedAnime != nil && m.selectedAnime.CoverURL != "" {
+			if cmd := m.fetchCoverCmd(m.selectedAnime.CoverURL, &m.browseInfo); cmd != nil {
+				cmds = append(cmds, cmd)
+			}
+		}
+	}
+	if normalizeSettingsMetadataSource(m.settings.MetadataSource) != prevMeta {
+		m.resetCachedMetadata()
+	}
+	if nextLang := normalizeSettingsAnimeNameLanguage(m.settings.AnimeNameLanguage); nextLang != prevLang {
+		m.applyAnimeNameLanguage(nextLang)
+	}
+	m.syncLibrarySelection()
+	if err := m.backend.SaveSettings(m.settings); err != nil {
+		m.setStatus("Failed to save setting: "+err.Error(), true)
+	} else {
+		m.setStatus("Saved setting: "+label, false)
+	}
+	if len(cmds) > 0 {
+		return m, tea.Batch(cmds...)
+	}
+	return m, nil
+}
+
 func (m Model) handleSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch msg.String() {
+	key := msg.String()
+	switch key {
 	case "up", "k":
 		if m.settingsCursor > 0 {
 			m.settingsCursor--
@@ -1426,76 +1650,57 @@ func (m Model) handleSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.settingsCursor+1 < len(settingsRows) {
 			m.settingsCursor++
 		}
-	case "enter", " ":
+	case "left", "h", "right", "l", "enter", " ":
 		if m.settingsCursor < len(settingsRows) {
-			if settingsRows[m.settingsCursor].label == "Edit Discord Presence (DRP)..." {
-				m.discordEditor = newDiscordEditorModal(m.settings, LoadDiscordRPCConfig(m.backend.ThemeConfigDir()))
+			row := settingsRows[m.settingsCursor]
+			switch row.label {
+			case "Edit Discord Presence (DRP)...":
+				if key == "enter" || key == " " || key == "right" || key == "l" {
+					m.discordEditor = newDiscordEditorModal(m.settings, LoadDiscordRPCConfig(m.backend.ThemeConfigDir()))
+				}
 				return m, nil
+			case "Manage Sources (Smart / Custom)...":
+				if key == "enter" || key == " " || key == "right" || key == "l" {
+					m.sourcesEditor = newSourcesEditorModal(m.backend.LoadSources())
+				}
+				return m, nil
+			case "Edit Keyboard Shortcuts...":
+				if key == "enter" || key == " " || key == "right" || key == "l" {
+					m.keybindingsEditor = newKeybindingsEditorModal(m.keys)
+				}
+				return m, nil
+			}
+			if row.textEdit {
+				if key == "enter" || key == " " {
+					m.settingsEditing = true
+					m.settingsInput.SetValue(row.getText(m.settings))
+					m.settingsInput.Focus()
+					return m, textinput.Blink
+				}
+				return m, nil
+			}
+			delta := 1
+			if key == "left" || key == "h" {
+				delta = -1
 			}
 			prevMeta := normalizeSettingsMetadataSource(m.settings.MetadataSource)
 			prevLang := normalizeSettingsAnimeNameLanguage(m.settings.AnimeNameLanguage)
 			prevScale := normalizeSettingsUIScale(m.settings.UIScale)
 			prevHideCovers := m.settings.HideRestrictedCovers
 			prevProto := m.proto
-			settingsRows[m.settingsCursor].apply(&m.settings)
-			nextScale := normalizeSettingsUIScale(m.settings.UIScale)
-			m.settings.UIScale = nextScale
-			m.styles = theme.LoadScaled(m.backend.ThemeConfigDir(), m.settings.Theme, nextScale)
-			m.proto = cover.DetectProtocol(m.settings.ImageProtocol, nil)
-			m.libInfo.SetStyles(m.styles)
-			m.browseInfo.SetStyles(m.styles)
-			m.libInfo.SetScale(nextScale)
-			m.browseInfo.SetScale(nextScale)
-			m.libInfo.SetHideRestrictedCovers(m.settings.HideRestrictedCovers)
-			m.browseInfo.SetHideRestrictedCovers(m.settings.HideRestrictedCovers)
-			m.spinner.Style = m.styles.Spinner
-			m.resizeComponents()
-			m.ensureActiveTabVisible()
-			var cmds []tea.Cmd
-			hideCoversChanged := m.settings.HideRestrictedCovers != prevHideCovers
-			if hideCoversChanged && m.settings.HideRestrictedCovers {
-				m.libInfo.SetCoverRevealed(false)
-				m.browseInfo.SetCoverRevealed(false)
-				if m.ueberzug != nil {
-					m.ueberzug.Clear()
-				}
+			if row.step != nil {
+				row.step(&m.settings, delta)
+			} else if row.apply != nil {
+				row.apply(&m.settings)
 			}
-			if m.proto != prevProto || nextScale != prevScale || (hideCoversChanged && !m.settings.HideRestrictedCovers) {
-				if m.ueberzug != nil {
-					if prevProto == cover.ProtocolUeberzug {
-						m.ueberzug.Clear()
-					}
-					m.ueberzug.SetOutputMode(cover.UeberzugOutputMode(nil))
-				}
-				m.libInfo.ClearCover()
-				m.browseInfo.ClearCover()
-				if item, ok := m.currentLibraryItem(); ok && item.CoverURL != "" {
-					if cmd := m.fetchCoverCmd(item.CoverURL, &m.libInfo); cmd != nil {
-						cmds = append(cmds, cmd)
-					}
-				}
-				if m.selectedAnime != nil && m.selectedAnime.CoverURL != "" {
-					if cmd := m.fetchCoverCmd(m.selectedAnime.CoverURL, &m.browseInfo); cmd != nil {
-						cmds = append(cmds, cmd)
-					}
-				}
-			}
-			if normalizeSettingsMetadataSource(m.settings.MetadataSource) != prevMeta {
-				m.resetCachedMetadata()
-			}
-			if nextLang := normalizeSettingsAnimeNameLanguage(m.settings.AnimeNameLanguage); nextLang != prevLang {
-				m.applyAnimeNameLanguage(nextLang)
-			}
-			m.syncLibrarySelection()
-			if err := m.backend.SaveSettings(m.settings); err != nil {
-				m.setStatus("Failed to save setting: "+err.Error(), true)
-			} else {
-				m.setStatus("Saved setting: "+settingsRows[m.settingsCursor].label, false)
-			}
-			if len(cmds) > 0 {
-				return m, tea.Batch(cmds...)
-			}
+			return m.finishSettingsChange(row.label, prevMeta, prevLang, prevScale, prevHideCovers, prevProto)
 		}
+	case "P":
+		m.sourcesEditor = newSourcesEditorModal(m.backend.LoadSources())
+		return m, nil
+	case "K":
+		m.keybindingsEditor = newKeybindingsEditorModal(m.keys)
+		return m, nil
 	case "D":
 		m.discordEditor = newDiscordEditorModal(m.settings, LoadDiscordRPCConfig(m.backend.ThemeConfigDir()))
 		return m, nil
@@ -1516,6 +1721,8 @@ func (m *Model) onTabEntered() tea.Cmd {
 	m.searchInput.Blur()
 	m.libFilter.Blur()
 	m.libFiltering = false
+	m.settingsEditing = false
+	m.settingsInput.Blur()
 	m.libInfoFocus = false
 	m.libInfo.Blur()
 	m.browseInfo.Blur()
@@ -1854,11 +2061,17 @@ func (m *Model) resizeComponents() {
 func (m Model) View() string {
 	m.syncUeberzugOverlay()
 	var prefix string
-	modalOpen := m.showHelp || m.actionModal != nil || m.editModal != nil || m.relatedModal != nil || m.discordEditor != nil
+	modalOpen := m.showHelp || m.actionModal != nil || m.editModal != nil || m.relatedModal != nil || m.discordEditor != nil || m.sourcesEditor != nil || m.keybindingsEditor != nil
 	if m.proto == cover.ProtocolKitty && (modalOpen || m.activeTab == TabDownloads || m.activeTab == TabSettings || m.activeTabCoverHidden()) {
 		prefix = cover.ClearKitty(cover.DefaultKittyImageID)
 	}
 
+	if m.sourcesEditor != nil {
+		return prefix + m.sourcesEditor.render(m.styles, m.width, m.height)
+	}
+	if m.keybindingsEditor != nil {
+		return prefix + m.keybindingsEditor.render(m.styles, m.width, m.height)
+	}
 	if m.discordEditor != nil {
 		return prefix + m.discordEditor.render(m.styles, m.width, m.height)
 	}
@@ -1873,7 +2086,7 @@ func (m Model) View() string {
 		return prefix + m.actionModal.render(m.styles, m.width, m.height)
 	}
 	if m.showHelp {
-		return prefix + renderHelpOverlay(m.styles, m.width, m.height)
+		return prefix + renderHelpOverlay(m.styles, m.keys, m.width, m.height)
 	}
 
 	header := m.renderHeader()
@@ -2035,16 +2248,18 @@ func (m Model) renderHeader() string {
 }
 
 func (m Model) renderStatusBar() string {
-	left := "Tab: tabs  •  ?: help  •  q: quit"
+	left := fmt.Sprintf("Tab: tabs  •  %s: help  •  %s: quit", m.keys.Help, m.keys.Quit)
 	switch m.activeTab {
 	case TabLibrary:
-		left = "Enter/Click: actions  •  w: watch  •  E: edit  •  e: episodes  •  d: download  •  h/l: category  •  ?: help"
+		left = fmt.Sprintf("Enter/Click: actions  •  %s: watch  •  %s: edit  •  %s: episodes  •  %s: download  •  h/l: category  •  %s: help",
+			m.keys.WatchNow, m.keys.EditEntry, m.keys.OpenEpisodes, m.keys.Download, m.keys.Help)
 	case TabBrowse:
-		left = "/: search  •  ←/→: panes  •  m: actions/edit  •  t: AniList/Providers  •  Enter: watch  •  d: download"
+		left = fmt.Sprintf("%s: search  •  ←/→: panes  •  %s: actions/edit  •  %s: AniList/Providers  •  Enter: watch  •  %s: download",
+			m.keys.SearchFocus, m.keys.ActionMenu, m.keys.ToggleSource, m.keys.Download)
 	case TabDownloads:
-		left = "j/k: select  •  p: pause/resume  •  x: cancel  •  c: clear finished  •  ?: help"
+		left = fmt.Sprintf("j/k: select  •  p: pause/resume  •  x: cancel  •  c: clear finished  •  %s: help", m.keys.Help)
 	case TabSettings:
-		left = "j/k: navigate  •  Enter/Space: toggle  •  D: DRP editor  •  T: tracker  •  S: setup  •  C: classic TUI"
+		left = "←/→/Enter: edit  •  P: sources  •  K: keys  •  D: DRP  •  T: tracker  •  S: setup  •  C: classic"
 	}
 
 	status := m.statusMsg
@@ -2381,25 +2596,31 @@ func (m Model) renderSettingsTab() string {
 	}
 	rightW := m.width - leftW
 
-	lines := []string{m.styles.PaneTitle.Render("Settings (Enter/Space to toggle, saved to kaidy.conf)"), ""}
+	lines := []string{m.styles.PaneTitle.Render("Settings (←/→/Enter to change, saved to kaidy.conf)"), ""}
 	stride := m.listRowStride()
-	rowsVisible := maxInt(3, (bodyH-6)/stride)
+	rowsVisible := maxInt(3, (bodyH-7)/stride)
 	start := scrollWindow(m.settingsCursor, rowsVisible, len(settingsRows))
 	end := minInt(len(settingsRows), start+rowsVisible)
 	for i := start; i < end; i++ {
 		row := settingsRows[i]
 		val := row.value(m.settings)
-		line := fmt.Sprintf("  %-32s  %s", row.label, val)
-		if i == m.settingsCursor {
+		if i == m.settingsCursor && m.settingsEditing && row.textEdit {
+			line := fmt.Sprintf("  %-34s  %s", row.label, m.settingsInput.View())
 			lines = append(lines, m.styles.TableSelected.Width(leftW-4).Render(line))
 		} else {
-			lines = append(lines, m.styles.Foreground.Render(line))
+			line := fmt.Sprintf("  %-34s  %s", row.label, val)
+			if i == m.settingsCursor {
+				lines = append(lines, m.styles.TableSelected.Width(leftW-4).Render(line))
+			} else {
+				lines = append(lines, m.styles.Foreground.Render(line))
+			}
 		}
 		if stride > 1 && i+1 < end {
 			lines = append(lines, "")
 		}
 	}
-	lines = append(lines, "", m.styles.Muted.Render("  Shift+T: Tracker  •  Shift+D: Edit DRP  •  Shift+S: Setup Wizard  •  Shift+C: Classic TUI"))
+	footer := "  P: Sources  •  K: Shortcuts  •  D: DRP  •  T: Tracker  •  S: Setup  •  C: Classic"
+	lines = append(lines, "", m.styles.Muted.Render(truncateRunes(footer, leftW-4)))
 	leftPane := m.styles.PaneActive.Width(leftW - 2).Height(bodyH - 2).Render(strings.Join(lines, "\n"))
 
 	if m.width < 90 {

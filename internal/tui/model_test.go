@@ -13,21 +13,34 @@ import (
 )
 
 type mockBackend struct {
-	lib          LibrarySnapshot
-	settings     SettingsState
-	saved        []SettingsState
-	savedEnts    []TrackerEntryUpdate
-	openedURL    []AnimeItem
-	fetchEpCalls int
-	privateMode  bool
-	dlMgr        *downloader.Manager
-	themeDir     string
+	lib             LibrarySnapshot
+	settings        SettingsState
+	saved           []SettingsState
+	sources         SourcesState
+	savedSources    []SourcesState
+	resetStatsCalls int
+	savedEnts       []TrackerEntryUpdate
+	openedURL       []AnimeItem
+	fetchEpCalls    int
+	privateMode     bool
+	dlMgr           *downloader.Manager
+	themeDir        string
 }
 
 func (b *mockBackend) LoadLibrary() LibrarySnapshot             { return b.lib }
 func (b *mockBackend) LibraryUpdates() <-chan LibrarySnapshot   { return nil }
 func (b *mockBackend) LoadSettings() SettingsState              { return b.settings }
 func (b *mockBackend) SaveSettings(s SettingsState) error       { b.settings = s; b.saved = append(b.saved, s); return nil }
+func (b *mockBackend) LoadSources() SourcesState                { return b.sources }
+func (b *mockBackend) SaveSources(s SourcesState) error {
+	b.sources = s
+	b.savedSources = append(b.savedSources, s)
+	return nil
+}
+func (b *mockBackend) ResetSourceStats() error {
+	b.resetStatsCalls++
+	return nil
+}
 func (b *mockBackend) DownloadManager() *downloader.Manager     { return b.dlMgr }
 func (b *mockBackend) CoverRenderer() *cover.Renderer           { return nil }
 func (b *mockBackend) ThemeConfigDir() string                   { return b.themeDir }
@@ -149,7 +162,18 @@ func newTestMockBackend(t *testing.T) *mockBackend {
 			Theme:             "kaizen",
 			Provider:          "stacked",
 			TrackingRemote:    "AniList",
-			HideMatureContent: true,
+			HideMatureContent:        true,
+			PercentageToMarkComplete: 85,
+			MpvPlaybackStartTimeout:  20,
+			ProviderOrderMode:        "auto",
+			DownloadDir:              "$HOME/Videos/kaidy",
+		},
+		sources: SourcesState{
+			OrderMode: "auto",
+			Sources: []SourceEntry{
+				{Name: "anipm", Enabled: true, AvgLatencyMs: 240, Successes: 5, SuccessRate: 100, Healthy: true},
+				{Name: "anikoto", Enabled: true, AvgLatencyMs: 520, Successes: 3, SuccessRate: 100, Healthy: true},
+			},
 		},
 		dlMgr:    dl,
 		themeDir: t.TempDir(),
@@ -782,8 +806,15 @@ func TestActionModalExpandedOptionsAndBorderAlignment(t *testing.T) {
 	if m.actionModal == nil {
 		t.Fatalf("expected actionModal open")
 	}
-	if len(m.actionModal.options) < 10 {
-		t.Fatalf("expected expanded action options (>=10), got %d", len(m.actionModal.options))
+	if len(m.actionModal.options) < 9 {
+		t.Fatalf("expected expanded action options (>=9), got %d", len(m.actionModal.options))
+	}
+	modalView := m.actionModal.render(m.styles, 100, 30)
+	if strings.Contains(modalView, "Move to Planning") || strings.Contains(modalView, "CURRENT") {
+		t.Fatalf("did not expect Move to Planning or CURRENT in ActionModal:\n%s", modalView)
+	}
+	if !strings.Contains(modalView, "Continue Ep") || !strings.Contains(modalView, "WATCHING") {
+		t.Fatalf("expected Continue Ep and WATCHING in ActionModal:\n%s", modalView)
 	}
 
 	// Verify exact uniform width across every rendered line (zero border disruption) at 80 and 120 cols.
@@ -1461,4 +1492,178 @@ func TestPlaybackSessionModelUnifiedTransition(t *testing.T) {
 		t.Fatalf("expected unified session to return PostPlayBack, got %+v", sm.Result())
 	}
 	_ = exitCalls
+}
+
+func TestActionModalContinueLastEpAndWatchingStatus(t *testing.T) {
+	b := newTestMockBackend(t)
+	b.lib.Watching[0].ResumeEpisode = 10
+	b.lib.Watching[0].ResumeSeconds = 425 // 7:05
+	b.lib.Watching[0].ListStatus = "CURRENT"
+
+	m := NewModel(b)
+	m, _ = sendKey(m, "tab") // Library
+	m, _ = sendKey(m, "enter")
+	if m.actionModal == nil {
+		t.Fatalf("expected actionModal open")
+	}
+	view := m.actionModal.render(m.styles, 100, 30)
+	if !strings.Contains(view, "Continue Ep 10 (from 7:05") || !strings.Contains(view, "WATCHING") {
+		t.Fatalf("expected resume time and WATCHING status in ActionModal:\n%s", view)
+	}
+	for _, opt := range m.actionModal.options {
+		if opt.id == "quick_status" {
+			t.Fatalf("did not expect quick_status option 6 to remain")
+		}
+	}
+
+	// Launching Option 1 uses ResumeEpisode (10) with Resume=true.
+	mPlay, _ := sendKey(m, "1")
+	res := mPlay.Result()
+	if res.Kind != ActionPlay || res.Playback == nil || res.Playback.Episode.Number != 10 || !res.Playback.Resume {
+		t.Fatalf("expected ResumeEpisode 10 launch, got %+v", res)
+	}
+
+	// EditModal displays WATCHING / REWATCHING cleanly, while toUpdate sends API CURRENT / REPEATING.
+	em := newEditModal(b.lib.Watching[0])
+	if em.status != "WATCHING" {
+		t.Fatalf("expected display status WATCHING, got %q", em.status)
+	}
+	if upd := em.toUpdate(); upd.Status != "CURRENT" {
+		t.Fatalf("expected API status CURRENT in toUpdate, got %q", upd.Status)
+	}
+	em.status = "REWATCHING"
+	if upd := em.toUpdate(); upd.Status != "REPEATING" {
+		t.Fatalf("expected API status REPEATING for REWATCHING, got %q", upd.Status)
+	}
+}
+
+func TestKeyBindingsPersistenceEditorAndCustomDispatch(t *testing.T) {
+	dir := t.TempDir()
+	kb := DefaultKeyBindings()
+	kb.WatchNow = "g"
+	kb.NowPlayNext = "x"
+	if err := SaveKeyBindings(dir, kb); err != nil {
+		t.Fatalf("SaveKeyBindings: %v", err)
+	}
+	loaded := LoadKeyBindings(dir)
+	if loaded.WatchNow != "g" || loaded.NowPlayNext != "x" || loaded.Download != "d" {
+		t.Fatalf("LoadKeyBindings mismatch: %+v", loaded)
+	}
+
+	// Open Keybindings editor via 'K' in Settings, rebind row 0 to 'o', reject reserved 'tab', save with 's'.
+	b := newTestMockBackend(t)
+	m := NewModel(b)
+	m.activeTab = TabSettings
+	m, _ = sendKey(m, "K")
+	if m.keybindingsEditor == nil {
+		t.Fatalf("expected 'K' in Settings to open keybindingsEditor")
+	}
+	m, _ = sendKey(m, "enter") // start capture on row 0 (Watch Now)
+	if !m.keybindingsEditor.capturing {
+		t.Fatalf("expected capture mode active")
+	}
+	m, _ = sendKey(m, "tab") // reserved key rejected
+	if !m.keybindingsEditor.capturing || !m.keybindingsEditor.noticeErr {
+		t.Fatalf("expected reserved key rejection to stay in capture mode")
+	}
+	m, _ = sendKey(m, "o") // bind to 'o'
+	if m.keybindingsEditor.capturing || m.keybindingsEditor.kb.WatchNow != "o" {
+		t.Fatalf("expected WatchNow bound to 'o', got %+v", m.keybindingsEditor.kb)
+	}
+	m, _ = sendKey(m, "s") // save & close
+	if m.keybindingsEditor != nil || m.keys.WatchNow != "o" {
+		t.Fatalf("expected saved keybinding 'o' applied live, keys=%+v", m.keys)
+	}
+
+	// Pressing rebound 'o' in Library triggers quick watch.
+	m, _ = sendKey(m, "tab") // wait tab -> Watch
+	m.activeTab = TabLibrary
+	mWatch, _ := sendKey(m, "o")
+	if mWatch.Result().Kind != ActionPlay {
+		t.Fatalf("expected custom WatchNow key 'o' to launch playback, got %+v", mWatch.Result())
+	}
+
+	// NowPlayingModel honors custom NowPlayNext key 'x'.
+	np := NewNowPlayingModel(NowPlayingOptions{Title: "Test", Episode: 1, Keys: loaded})
+	npNext, _ := np.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
+	if npNext.(NowPlayingModel).Result().Action != NowPlayingNext {
+		t.Fatalf("expected custom NowPlayNext 'x' to return NowPlayingNext")
+	}
+}
+
+func TestSourcesEditorAutoManualCustomAndReset(t *testing.T) {
+	b := newTestMockBackend(t)
+	m := NewModel(b)
+	m.activeTab = TabSettings
+	m, _ = sendKey(m, "P")
+	if m.sourcesEditor == nil {
+		t.Fatalf("expected 'P' in Settings to open sourcesEditor")
+	}
+
+	// Toggle order mode with 'm', reorder first item down with ']', reset stats with 'r'.
+	m, _ = sendKey(m, "m")
+	if m.sourcesEditor.state.OrderMode != "manual" {
+		t.Fatalf("expected OrderMode manual, got %q", m.sourcesEditor.state.OrderMode)
+	}
+	m, _ = sendKey(m, "]")
+	if m.sourcesEditor.state.Sources[0].Name != "anikoto" || m.sourcesEditor.state.Sources[1].Name != "anipm" {
+		t.Fatalf("expected reordered sources, got %+v", m.sourcesEditor.state.Sources)
+	}
+	m, _ = sendKey(m, "r")
+	if b.resetStatsCalls != 1 {
+		t.Fatalf("expected ResetSourceStats called once, got %d", b.resetStatsCalls)
+	}
+
+	// Add a custom source via 'a'.
+	m, _ = sendKey(m, "a")
+	for _, r := range "mycustom" {
+		m, _ = sendKey(m, string(r))
+	}
+	m, _ = sendKey(m, "enter") // -> type
+	m, _ = sendKey(m, "enter") // -> endpoint
+	for _, r := range "https://api.example.com" {
+		m, _ = sendKey(m, string(r))
+	}
+	m, _ = sendKey(m, "enter") // -> referrer
+	m, _ = sendKey(m, "enter") // commit custom source
+	if m.sourcesEditor.adding || m.sourcesEditor.state.Sources[0].Name != "mycustom" || !m.sourcesEditor.state.Sources[0].Custom {
+		t.Fatalf("expected custom source inserted at top, got %+v", m.sourcesEditor.state.Sources)
+	}
+
+	// Save & close with 's'.
+	m, _ = sendKey(m, "s")
+	if m.sourcesEditor != nil || len(b.savedSources) != 1 || b.savedSources[0].Sources[0].Name != "mycustom" {
+		t.Fatalf("expected SaveSources persisted custom source, got %+v", b.savedSources)
+	}
+}
+
+func TestSettingsSteppingAndInlineTextEdit(t *testing.T) {
+	b := newTestMockBackend(t)
+	m := NewModel(b)
+	m.activeTab = TabSettings
+
+	// Bidirectional step on Mark Complete Threshold (85% -> 90% via right, 85% via left).
+	m.settingsCursor = settingRowIndex(t, "Mark Complete Threshold")
+	m, _ = sendKey(m, "right")
+	if m.settings.PercentageToMarkComplete != 90 {
+		t.Fatalf("expected right step 85 -> 90, got %d", m.settings.PercentageToMarkComplete)
+	}
+	m, _ = sendKey(m, "left")
+	if m.settings.PercentageToMarkComplete != 85 {
+		t.Fatalf("expected left step 90 -> 85, got %d", m.settings.PercentageToMarkComplete)
+	}
+
+	// Inline text editing on Extra MPV Args.
+	m.settingsCursor = settingRowIndex(t, "Extra MPV Args")
+	m, _ = sendKey(m, "enter")
+	if !m.settingsEditing || !m.isTyping() {
+		t.Fatalf("expected inline text edit mode for Extra MPV Args")
+	}
+	for _, r := range "--hwdec=auto" {
+		m, _ = sendKey(m, string(r))
+	}
+	m, _ = sendKey(m, "enter")
+	if m.settingsEditing || m.settings.MpvArgs != "--hwdec=auto" {
+		t.Fatalf("expected saved Extra MPV Args '--hwdec=auto', got %q", m.settings.MpvArgs)
+	}
 }

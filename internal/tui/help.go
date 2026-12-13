@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -8,58 +9,46 @@ import (
 	"github.com/v4vytsc-bit/kaidy/internal/theme"
 )
 
-func renderHelpOverlay(styles theme.Styles, width, height int) string {
+func renderHelpOverlay(styles theme.Styles, kb KeyBindings, width, height int) string {
+	kb = kb.WithDefaults()
 	sections := []string{
 		styles.PaneTitle.Render("KAIDY — Keyboard Shortcuts"),
 		"",
 		styles.PaneTitle.Render("Global Navigation (when not typing)"),
 		"  Tab / Shift+Tab   Switch tabs (Watch · Library · Downloads · Settings)",
-		"  ?                 Toggle this help overlay",
-		"  q / Ctrl+C        Quit Kaidy",
+		fmt.Sprintf("  %-17s Toggle this help overlay", kb.Help),
+		fmt.Sprintf("  %-17s Quit Kaidy", kb.Quit+" / Ctrl+C"),
 		"  Esc               Close overlay / blur search / back",
 		"",
 		styles.PaneTitle.Render("Library Tab"),
-		"  Enter / Click     Open Anime Action Menu (Watch · Pick Ep · Edit · Related · Browser)",
-		"  w                 Quick-watch next episode via MPV",
-		"  E or u            Open Entry Editor directly (Episodes +/-, Score, Status, Rewatches, Dates)",
-		"  R                 Browse Related Anime (Sequel, Prequel, Movie, OVA, Spin-off)",
+		"  Enter / Click     Open Anime Action Menu (Continue · Pick Ep · Edit · Related · Remap)",
+		fmt.Sprintf("  %-17s Continue / Quick-watch via MPV", kb.WatchNow),
+		fmt.Sprintf("  %-17s Open Entry Editor directly (Episodes +/-, Score, Status, Dates)", kb.EditEntry+" or u"),
+		fmt.Sprintf("  %-17s Browse Related Anime (Sequel, Prequel, Movie, OVA, Spin-off)", kb.Related),
 		"  h / l or [ / ]    Switch tracker category (Watching, Planning, Completed...)",
 		"  ↑ / ↓ or j / k    Navigate anime list (mouse wheel also scrolls)",
-		"  /                 Filter current list",
-		"  e                 Inspect Sub/Dub episodes in Watch tab",
-		"  v                 View / hide restricted R-17+/18+ cover",
-		"  d                 Queue next episode to Download Manager",
+		fmt.Sprintf("  %-17s Filter current list", kb.SearchFocus),
+		fmt.Sprintf("  %-17s Inspect Sub/Dub episodes in Watch tab", kb.OpenEpisodes),
+		fmt.Sprintf("  %-17s View / hide restricted R-17+/18+ cover", kb.RevealCover),
+		fmt.Sprintf("  %-17s Queue next episode to Download Manager", kb.Download),
 		"  +                 Increment watched progress by 1",
 		"  c                 Continue last watched anime",
-		"  r                 Remap streaming provider",
+		fmt.Sprintf("  %-17s Remap streaming provider", kb.RemapProvider),
 		"",
 		styles.PaneTitle.Render("Watch Tab (Search & Episodes)"),
 		"  1..5              Jump panes (Search · Table · Sub · Dub · InfoBox)",
-		"  /                 Focus search bar (all characters type normally; Esc blurs)",
-		"  t                 Toggle AniList Search vs Direct 10-Provider Stack",
-		"  m / R / v         Anime Action Menu / Related Anime / View hidden cover",
+		fmt.Sprintf("  %-17s Focus search bar (all characters type normally; Esc blurs)", kb.SearchFocus),
+		fmt.Sprintf("  %-17s Toggle AniList Search vs Direct Provider Stack", kb.ToggleSource),
+		fmt.Sprintf("  %-17s Action Menu / Related Anime / View hidden cover", kb.ActionMenu+" / "+kb.Related+" / "+kb.RevealCover),
 		"  Enter             Search / Select / Play episode",
-		"  d                 Download selected episode (Sub or Dub)",
+		fmt.Sprintf("  %-17s Download selected episode (Sub or Dub)", kb.Download),
 		"",
-		styles.PaneTitle.Render("Post-Playback Prompt"),
-		"  Enter / 1..9      Play Next Episode, Resume/Replay, open Related Anime, or return Home",
-		"  n / r / h / Esc   Next Episode / Replay or Resume / Back to Homepage",
+		styles.PaneTitle.Render("Settings & Post-Playback"),
+		"  P / K / D / T / S Sources (Smart/Custom) · Keybindings · DRP · Tracker · Setup",
+		"  Enter / ← / →     Toggle, step values, or edit text paths in Settings",
+		"  n / r / b / h     Post-Play: Next Ep · Replay/Resume · Back · Homepage",
 		"",
-		styles.PaneTitle.Render("CLI & Settings Shortcuts"),
-		"  kaidy -n 5 <name> Direct CLI jump to episode 5 without menus",
-		"  kaidy -nh         Private session (no AniList updates, no local history, no DRP)",
-		"  --vlc / -no-discord Launch using VLC player or disable Discord Rich Presence",
-		"  kaidy -setup      Open the interactive Setup Wizard anytime",
-		"  Settings          UI Scale (Compact/Normal/Large), Theme, Player, DRP options",
-		"  Shift+S / Ctrl+±  Open Setup Wizard (Settings) · Terminal font zoom: Ctrl+= / Ctrl+-",
-		"",
-		styles.PaneTitle.Render("Downloads Tab"),
-		"  ↑ / ↓ or j / k    Select download job",
-		"  p                 Pause / Resume active download",
-		"  x                 Cancel selected download",
-		"  c                 Clear completed/failed/cancelled jobs",
-		"",
-		styles.Muted.Render("Press ? or Esc to close help"),
+		styles.Muted.Render(fmt.Sprintf("Press %s or Esc to close help", kb.Help)),
 	}
 
 	boxW := 78

@@ -37,6 +37,7 @@ type NowPlayingOptions struct {
 	PrivateMode    bool
 	SkipOp         bool
 	SkipEd         bool
+	Keys           KeyBindings
 
 	OnTogglePause func()
 	OnSeek        func(deltaSec int)
@@ -109,6 +110,7 @@ func NewNowPlayingModel(opts NowPlayingOptions) NowPlayingModel {
 		mode = "SUB"
 	}
 	opts.SubOrDub = mode
+	opts.Keys = opts.Keys.WithDefaults()
 	if strings.TrimSpace(opts.Title) == "" {
 		opts.Title = "Kaidy Playback"
 	}
@@ -222,8 +224,9 @@ func (m NowPlayingModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.KeyMsg:
-		switch msg.String() {
-		case "ctrl+c", "q", "esc", "h":
+		key := msg.String()
+		switch {
+		case key == "ctrl+c" || key == "q" || key == "esc" || key == "h":
 			m.result = NowPlayingResult{Action: NowPlayingStop}
 			if m.opts.OnUserExit != nil {
 				act := m.result.Action
@@ -233,7 +236,7 @@ func (m NowPlayingModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 			return m, tea.Quit
-		case "n":
+		case key == m.opts.Keys.NowPlayNext:
 			m.result = NowPlayingResult{Action: NowPlayingNext}
 			if m.opts.OnUserExit != nil {
 				act := m.result.Action
@@ -243,7 +246,7 @@ func (m NowPlayingModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 			return m, tea.Quit
-		case " ", "p":
+		case key == " " || key == m.opts.Keys.NowPlayPause:
 			m.paused = !m.paused
 			if m.paused {
 				m.toast = "Paused"
@@ -251,27 +254,27 @@ func (m NowPlayingModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.toast = "Resumed"
 			}
 			return m, m.runCallback(m.opts.OnTogglePause)
-		case "left":
+		case key == "left":
 			m.toast = "Seek -10s"
 			if m.opts.OnSeek != nil {
 				return m, m.runCallback(func() { m.opts.OnSeek(-10) })
 			}
-		case "right":
+		case key == "right":
 			m.toast = "Seek +10s"
 			if m.opts.OnSeek != nil {
 				return m, m.runCallback(func() { m.opts.OnSeek(10) })
 			}
-		case "[":
+		case key == "[":
 			m.toast = "Speed -0.25x"
 			if m.opts.OnAdjustSpeed != nil {
 				return m, m.runCallback(func() { m.opts.OnAdjustSpeed(-0.25) })
 			}
-		case "]":
+		case key == "]":
 			m.toast = "Speed +0.25x"
 			if m.opts.OnAdjustSpeed != nil {
 				return m, m.runCallback(func() { m.opts.OnAdjustSpeed(0.25) })
 			}
-		case "s":
+		case key == m.opts.Keys.NowPlaySkip:
 			m.toast = "Skipped segment"
 			return m, m.runCallback(m.opts.OnSkipSegment)
 		}
@@ -384,7 +387,8 @@ func (m NowPlayingModel) View() string {
 		lines = append(lines, "", m.styles.Download.Render(truncateDisplayWidth("› "+m.toast, innerW)))
 	}
 
-	controls := "Space/p: pause · ←/→: ±10s · [/]: speed · s: skip · n: next · Esc/q: menu"
+	controls := fmt.Sprintf("Space/%s: pause · ←/→: ±10s · [/]: speed · %s: skip · %s: next · Esc/q: menu",
+		m.opts.Keys.NowPlayPause, m.opts.Keys.NowPlaySkip, m.opts.Keys.NowPlayNext)
 	lines = append(lines, "", m.styles.Muted.Render(truncateDisplayWidth(controls, innerW)))
 
 	box := m.styles.ModalBox.Width(boxW).Render(strings.Join(lines, "\n"))

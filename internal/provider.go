@@ -209,7 +209,11 @@ func configuredProviderNames(config *KaidyConfig) []string {
 	}
 
 	providers, _ := parseProviderConfig(rawProvider)
-	return ensureEnabledProviderNames(providers)
+	enabled := ensureEnabledProviderNames(providers)
+	if config == nil || NormalizeProviderOrderMode(config.ProviderOrderMode) == "auto" {
+		return RankProvidersSmart(enabled)
+	}
+	return enabled
 }
 
 func ConfiguredProviderNames(config *KaidyConfig) []string {
@@ -917,7 +921,9 @@ func episodeModeResultWithProviders(config KaidyConfig, anime *Anime, epNo int, 
 				cp := snapshot
 				attempt = &cp
 			}
+			attemptStart := time.Now()
 			finish := func(outcome providerOutcome) {
+				RecordProviderOutcome(name, time.Since(attemptStart), outcome.succeeded)
 				outcomes[index] = outcome
 				completed <- index
 			}
@@ -958,13 +964,26 @@ func episodeModeResultWithProviders(config KaidyConfig, anime *Anime, epNo int, 
 	}
 
 	// Take the first success in stack order, waiting for earlier providers
-	// even when a later one finished first. Failures aggregate in stack
-	// order exactly as the sequential walk reported them. The overall
-	// deadline keeps one hung provider from stalling playback forever.
+	// even when a later one finished first. When Smart Sources ("auto") is active
+	// and a fallback provider has already succeeded, cap the wait on slow earlier
+	// providers with a brief grace window so stalled upstream hosts never delay playback.
 	ready := make(map[int]bool, len(providerNames))
 	var failures []string
 	deadline := time.NewTimer(providerResolveTimeout)
 	defer deadline.Stop()
+
+	smartAuto := NormalizeProviderOrderMode(config.ProviderOrderMode) == "auto" && len(providerNames) > 1
+	const smartWinnerGrace = 1200 * time.Millisecond
+	var (
+		graceTimer *time.Timer
+		graceCh    <-chan time.Time
+	)
+	defer func() {
+		if graceTimer != nil {
+			graceTimer.Stop()
+		}
+	}()
+
 	applyWinner := func(outcome providerOutcome) (ProviderEpisodeResult, bool) {
 		if !outcome.succeeded {
 			return ProviderEpisodeResult{}, false
@@ -980,6 +999,12 @@ func episodeModeResultWithProviders(config KaidyConfig, anime *Anime, epNo int, 
 			select {
 			case idx := <-completed:
 				ready[idx] = true
+				if smartAuto && graceTimer == nil && idx != next && outcomes[idx].succeeded {
+					graceTimer = time.NewTimer(smartWinnerGrace)
+					graceCh = graceTimer.C
+				}
+			case <-graceCh:
+				return resolveOnTimeout(anime, mode, providerNames, epNo, outcomes, ready, next, failures)
 			case <-deadline.C:
 				return resolveOnTimeout(anime, mode, providerNames, epNo, outcomes, ready, next, failures)
 			}

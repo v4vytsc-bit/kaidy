@@ -70,6 +70,7 @@ type KaidyConfig struct {
 	CheckUpdates               bool     `config:"CheckUpdates"`
 	MpvEpisodePlaylist         bool     `config:"MpvEpisodePlaylist"`
 	Provider                   string   `config:"Provider"`
+	ProviderOrderMode          string   `config:"ProviderOrderMode"`
 	DisabledProviders          string   `config:"DisabledProviders"`
 	ManualProviderSearch       bool     `config:"ManualProviderSearch"`
 	TrackingLocal              bool     `config:"TrackingLocal"`
@@ -143,6 +144,7 @@ func defaultConfigMap() map[string]string {
 		"CheckUpdates":               "true",
 		"MpvEpisodePlaylist":         "true",
 		"Provider":                   "stacked",
+		"ProviderOrderMode":          "auto",
 		"DisabledProviders":          "[]",
 		"ManualProviderSearch":       "false",
 		"TrackingLocal":              "true",
@@ -211,6 +213,14 @@ func SetGlobalConfig(config *KaidyConfig) {
 
 func GetGlobalConfig() *KaidyConfig {
 	return globalConfig.Load()
+}
+
+// NormalizeProviderOrderMode returns "manual" when configured manually, otherwise "auto".
+func NormalizeProviderOrderMode(raw string) string {
+	if strings.EqualFold(strings.TrimSpace(raw), "manual") {
+		return "manual"
+	}
+	return "auto"
 }
 
 // NormalizeAnimeNameLanguage returns "romaji" if selected, otherwise "english".

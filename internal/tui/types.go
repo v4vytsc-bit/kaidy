@@ -103,6 +103,8 @@ type AnimeItem struct {
 	MetaSource     string
 	TotalEpisodes  int
 	Progress       int
+	ResumeEpisode  int
+	ResumeSeconds  int
 	Repeat         int
 	StartedAt      DateValue
 	CompletedAt    DateValue
@@ -243,6 +245,37 @@ type SettingsState struct {
 	DownloadDir                string
 	DownloadToWorkingDirectory bool
 	StartMenuIcon              bool
+	PercentageToMarkComplete   int
+	MpvPlaybackStartTimeout    int
+	MpvArgs                    string
+	ScoreOnCompletion          bool
+	SaveMpvSpeed               bool
+	ShowNewEpisodes            bool
+	CheckUpdates               bool
+	ProviderOrderMode          string
+}
+
+// SourceEntry describes one built-in or user-defined streaming source and its runtime telemetry.
+type SourceEntry struct {
+	Name         string
+	Enabled      bool
+	Custom       bool
+	Type         string // "consumet" or "command" (for custom sources)
+	BaseURL      string
+	Command      string
+	Referrer     string
+	AvgLatencyMs int64
+	Successes    int
+	Failures     int
+	ConsecFails  int
+	SuccessRate  int
+	Healthy      bool
+}
+
+// SourcesState captures Smart/Manual ordering mode and the current ordered source list.
+type SourcesState struct {
+	OrderMode string // "auto" or "manual"
+	Sources   []SourceEntry
 }
 
 // ActionKind identifies what host action the TUI exited to perform.

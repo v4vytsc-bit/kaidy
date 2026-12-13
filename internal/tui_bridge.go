@@ -200,6 +200,8 @@ func (b *TUIBridge) snapshotFromAnimeList(list AnimeList) tui.LibrarySnapshot {
 			if h, ok := historyByID[e.Media.ID]; ok {
 				item.ProviderID = h.ProviderId
 				item.ProviderName = h.ProviderName
+				item.ResumeEpisode = h.Ep.Number
+				item.ResumeSeconds = h.Ep.Player.PlaybackTime
 			}
 			out = append(out, item)
 		}
@@ -1395,6 +1397,14 @@ func (b *TUIBridge) LoadSettings() tui.SettingsState {
 		DownloadDir:                b.config.DownloadDir,
 		DownloadToWorkingDirectory: b.config.DownloadToWorkingDirectory,
 		StartMenuIcon:              desktop.IsInstalled(""),
+		PercentageToMarkComplete:   b.config.PercentageToMarkComplete,
+		MpvPlaybackStartTimeout:    b.config.MpvPlaybackStartTimeout,
+		MpvArgs:                    strings.Join(b.config.MpvArgs, " "),
+		ScoreOnCompletion:          b.config.ScoreOnCompletion,
+		SaveMpvSpeed:               b.config.SaveMpvSpeed,
+		ShowNewEpisodes:            b.config.ShowNewEpisodes,
+		CheckUpdates:               b.config.CheckUpdates,
+		ProviderOrderMode:          NormalizeProviderOrderMode(b.config.ProviderOrderMode),
 	}
 }
 
@@ -1432,6 +1442,23 @@ func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 	b.config.HideRestrictedCovers = s.HideRestrictedCovers
 	b.config.UIScale = NormalizeUIScale(s.UIScale)
 	b.config.DownloadToWorkingDirectory = s.DownloadToWorkingDirectory
+	if strings.TrimSpace(s.DownloadDir) != "" {
+		b.config.DownloadDir = strings.TrimSpace(s.DownloadDir)
+	}
+	if s.PercentageToMarkComplete >= 50 && s.PercentageToMarkComplete <= 100 {
+		b.config.PercentageToMarkComplete = s.PercentageToMarkComplete
+	}
+	if s.MpvPlaybackStartTimeout >= 5 && s.MpvPlaybackStartTimeout <= 600 {
+		b.config.MpvPlaybackStartTimeout = s.MpvPlaybackStartTimeout
+	}
+	b.config.MpvArgs = strings.Fields(s.MpvArgs)
+	b.config.ScoreOnCompletion = s.ScoreOnCompletion
+	b.config.SaveMpvSpeed = s.SaveMpvSpeed
+	b.config.ShowNewEpisodes = s.ShowNewEpisodes
+	b.config.CheckUpdates = s.CheckUpdates
+	if strings.TrimSpace(s.ProviderOrderMode) != "" {
+		b.config.ProviderOrderMode = NormalizeProviderOrderMode(s.ProviderOrderMode)
+	}
 	SetGlobalConfig(b.config)
 
 	if metaSourceChanged || nameLangChanged {
@@ -1491,7 +1518,178 @@ func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 	cfgMap["HideRestrictedCovers"] = strconv.FormatBool(s.HideRestrictedCovers)
 	cfgMap["UIScale"] = NormalizeUIScale(s.UIScale)
 	cfgMap["DownloadToWorkingDirectory"] = strconv.FormatBool(s.DownloadToWorkingDirectory)
+	cfgMap["DownloadDir"] = b.config.DownloadDir
+	if b.config.PercentageToMarkComplete > 0 {
+		cfgMap["PercentageToMarkComplete"] = strconv.Itoa(b.config.PercentageToMarkComplete)
+	}
+	if b.config.MpvPlaybackStartTimeout > 0 {
+		cfgMap["MpvPlaybackStartTimeout"] = strconv.Itoa(b.config.MpvPlaybackStartTimeout)
+	}
+	if mpvJSON, jErr := json.Marshal(b.config.MpvArgs); jErr == nil {
+		cfgMap["MpvArgs"] = string(mpvJSON)
+	}
+	cfgMap["ScoreOnCompletion"] = strconv.FormatBool(b.config.ScoreOnCompletion)
+	cfgMap["SaveMpvSpeed"] = strconv.FormatBool(b.config.SaveMpvSpeed)
+	cfgMap["ShowNewEpisodes"] = strconv.FormatBool(b.config.ShowNewEpisodes)
+	cfgMap["CheckUpdates"] = strconv.FormatBool(b.config.CheckUpdates)
+	cfgMap["ProviderOrderMode"] = NormalizeProviderOrderMode(b.config.ProviderOrderMode)
 	return SaveConfigToFile(b.configPath, cfgMap)
+}
+
+func (b *TUIBridge) LoadSources() tui.SourcesState {
+	customList, _ := LoadCustomSources(b.ThemeConfigDir())
+	customMap := make(map[string]CustomSourceConfig, len(customList))
+	for _, c := range customList {
+		customMap[c.Name] = c
+	}
+
+	disabledMap := make(map[string]bool)
+	for _, dn := range parseDisabledProviderNames(b.config.DisabledProviders) {
+		disabledMap[dn] = true
+	}
+
+	// Build full candidate list preserving user's manual order first, then any remaining active/custom sources.
+	var candidates []string
+	seen := make(map[string]bool)
+	addCand := func(name string) {
+		canon := providers.NormalizeName(name)
+		if canon == "" {
+			canon = strings.ToLower(strings.TrimSpace(name))
+		}
+		if canon == "" || seen[canon] {
+			return
+		}
+		if meta, ok := providers.MetaFor(canon); ok && meta.DefaultDisabled {
+			if _, isCustom := customMap[canon]; !isCustom {
+				return
+			}
+		}
+		seen[canon] = true
+		candidates = append(candidates, canon)
+	}
+
+	rawProv := strings.TrimSpace(b.config.Provider)
+	if rawProv != "" && !isStackedProviderConfig(rawProv) {
+		parsed, _ := parseProviderConfig(rawProv)
+		for _, n := range parsed {
+			addCand(n)
+		}
+	}
+	for _, n := range preferredProviderOrder {
+		addCand(n)
+	}
+	for _, n := range providers.RegisteredNames() {
+		addCand(n)
+	}
+	for _, c := range customList {
+		addCand(c.Name)
+	}
+
+	orderMode := NormalizeProviderOrderMode(b.config.ProviderOrderMode)
+	if orderMode == "auto" {
+		candidates = RankProvidersSmart(candidates)
+	}
+
+	stats := GetProviderStatsSnapshot()
+	entries := make([]tui.SourceEntry, 0, len(candidates))
+	for _, name := range candidates {
+		c, isCustom := customMap[name]
+		enabled := !disabledMap[name]
+		if isCustom {
+			enabled = c.Enabled && !disabledMap[name]
+		}
+		se := tui.SourceEntry{
+			Name:    name,
+			Enabled: enabled,
+			Custom:  isCustom,
+			Healthy: true,
+		}
+		if isCustom {
+			se.Type = c.Type
+			se.BaseURL = c.BaseURL
+			se.Command = c.Command
+			se.Referrer = c.Referrer
+		}
+		if st, ok := stats[name]; ok {
+			se.AvgLatencyMs = st.AvgLatencyMs
+			se.Successes = st.Successes
+			se.Failures = st.Failures
+			se.ConsecFails = st.ConsecFails
+			se.SuccessRate = st.SuccessRatePct()
+			se.Healthy = st.ConsecFails == 0
+		}
+		entries = append(entries, se)
+	}
+
+	return tui.SourcesState{
+		OrderMode: orderMode,
+		Sources:   entries,
+	}
+}
+
+func (b *TUIBridge) SaveSources(s tui.SourcesState) error {
+	var customList []CustomSourceConfig
+	var enabledNames []string
+	var disabledNames []string
+
+	for _, src := range s.Sources {
+		if src.Custom {
+			customList = append(customList, CustomSourceConfig{
+				Name:     src.Name,
+				Type:     src.Type,
+				BaseURL:  src.BaseURL,
+				Command:  src.Command,
+				Referrer: src.Referrer,
+				Enabled:  src.Enabled,
+			})
+		}
+		if src.Enabled {
+			enabledNames = append(enabledNames, src.Name)
+		} else {
+			disabledNames = append(disabledNames, src.Name)
+		}
+	}
+
+	if err := SaveCustomSources(b.ThemeConfigDir(), customList); err != nil {
+		return err
+	}
+
+	orderMode := NormalizeProviderOrderMode(s.OrderMode)
+	b.config.ProviderOrderMode = orderMode
+	if len(enabledNames) > 0 {
+		if orderMode == "auto" && len(disabledNames) == 0 && len(customList) == 0 && providerListsEqual(enabledNames, defaultEnabledProviderStack()) {
+			b.config.Provider = stackedProviderConfigValue
+		} else {
+			b.config.Provider = formatProviderConfigValue(enabledNames, false)
+		}
+	} else {
+		b.config.Provider = stackedProviderConfigValue
+	}
+	if len(disabledNames) == 0 {
+		b.config.DisabledProviders = "[]"
+	} else if dj, err := json.Marshal(disabledNames); err == nil {
+		b.config.DisabledProviders = string(dj)
+	}
+	SetGlobalConfig(b.config)
+
+	if IsPrivateSession() {
+		return fmt.Errorf("private session (-nh): source settings applied in memory only")
+	}
+	if b.configPath == "" {
+		return nil
+	}
+	cfgMap, err := LoadConfigFromFile(b.configPath)
+	if err != nil {
+		cfgMap = defaultConfigMap()
+	}
+	cfgMap["ProviderOrderMode"] = b.config.ProviderOrderMode
+	cfgMap["Provider"] = b.config.Provider
+	cfgMap["DisabledProviders"] = b.config.DisabledProviders
+	return SaveConfigToFile(b.configPath, cfgMap)
+}
+
+func (b *TUIBridge) ResetSourceStats() error {
+	return ResetSmartSourceStats()
 }
 
 func (b *TUIBridge) DownloadManager() *downloader.Manager { return b.dlManager }

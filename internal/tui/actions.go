@@ -116,28 +116,6 @@ func (m Model) executeActionOption(item AnimeItem, optID string) (tea.Model, tea
 			err := m.backend.UpdateProgress(ctx, item, nextEp)
 			return progressUpdatedMsg{title: item.DisplayTitle(), newProgress: nextEp, err: err}
 		})
-	case "quick_status":
-		if m.backend.PrivateMode() {
-			m.setStatus("Private session (-nh): tracker status updates are disabled", false)
-			return m, nil
-		}
-		targetStatus := "PLANNING"
-		if item.ListStatus == "PLANNING" || item.ListCategory == "Planning" {
-			targetStatus = "COMPLETED"
-		}
-		upd := newEditModal(item).toUpdate()
-		upd.Status = targetStatus
-		if targetStatus == "COMPLETED" && upd.TotalEpisodes > 0 && upd.Progress < upd.TotalEpisodes {
-			upd.Progress = upd.TotalEpisodes
-		}
-		m.loading = true
-		m.loadMsg = fmt.Sprintf("Moving %s to %s...", upd.Title, targetStatus)
-		return m, tea.Batch(m.spinner.Tick, func() tea.Msg {
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			defer cancel()
-			err := m.backend.SaveTrackerEntry(ctx, upd)
-			return entrySavedMsg{title: upd.Title, err: err}
-		})
 	case "related":
 		if len(item.Related) > 0 {
 			m.relatedModal = newRelatedModal(item, m.settings.AnimeNameLanguage)
@@ -189,6 +167,9 @@ func (m Model) launchWatchWithMode(item AnimeItem, preferredMode string) (tea.Mo
 	}
 	if nextEp < 1 {
 		nextEp = 1
+	}
+	if item.ResumeEpisode > 0 && item.ResumeSeconds > 5 {
+		nextEp = item.ResumeEpisode
 	}
 	mode := preferredMode
 	if mode != "dub" {

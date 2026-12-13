@@ -169,3 +169,20 @@ func SetFactoryForTest(name string, factory func() Provider) (restore func()) {
 		registryMu.Unlock()
 	}
 }
+
+// Unregister removes a dynamically registered provider (and its aliases) from the registry.
+func Unregister(name string) {
+	registryMu.Lock()
+	defer registryMu.Unlock()
+
+	canonical := normalizeName(name)
+	if canonical == "" {
+		return
+	}
+	delete(registry, canonical)
+	for k, v := range aliases {
+		if v == canonical {
+			delete(aliases, k)
+		}
+	}
+}
