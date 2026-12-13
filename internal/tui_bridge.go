@@ -1617,6 +1617,8 @@ func (b *TUIBridge) LoadSources() tui.SourcesState {
 			se.BaseURL = c.BaseURL
 			se.Command = c.Command
 			se.Referrer = c.Referrer
+			se.SearchPath = c.SearchPath
+			se.SearchParam = c.SearchParam
 		}
 		if st, ok := stats[name]; ok {
 			se.AvgLatencyMs = st.AvgLatencyMs
@@ -1643,12 +1645,14 @@ func (b *TUIBridge) SaveSources(s tui.SourcesState) error {
 	for _, src := range s.Sources {
 		if src.Custom {
 			customList = append(customList, CustomSourceConfig{
-				Name:     src.Name,
-				Type:     src.Type,
-				BaseURL:  src.BaseURL,
-				Command:  src.Command,
-				Referrer: src.Referrer,
-				Enabled:  src.Enabled,
+				Name:        src.Name,
+				Type:        src.Type,
+				BaseURL:     src.BaseURL,
+				Command:     src.Command,
+				Referrer:    src.Referrer,
+				SearchPath:  src.SearchPath,
+				SearchParam: src.SearchParam,
+				Enabled:     src.Enabled,
 			})
 		}
 		if src.Enabled {
@@ -1698,6 +1702,28 @@ func (b *TUIBridge) SaveSources(s tui.SourcesState) error {
 
 func (b *TUIBridge) ResetSourceStats() error {
 	return ResetSmartSourceStats()
+}
+
+func (b *TUIBridge) ProbeWebSource(ctx context.Context, rawURL string) tui.WebProbeResult {
+	res := ProbeWebSource(ctx, rawURL, sharedHTTPClient)
+	out := tui.WebProbeResult{
+		OK:          res.OK,
+		URL:         res.URL,
+		BaseURL:     res.BaseURL,
+		Name:        res.Name,
+		Reason:      res.Reason,
+		SearchPath:  res.SearchPath,
+		SearchParam: res.SearchParam,
+		Samples:     make([]tui.WebProbeSample, 0, len(res.Samples)),
+	}
+	for _, s := range res.Samples {
+		out.Samples = append(out.Samples, tui.WebProbeSample{
+			Title:    s.Title,
+			URL:      s.URL,
+			Episodes: s.Episodes,
+		})
+	}
+	return out
 }
 
 func (b *TUIBridge) DownloadManager() *downloader.Manager { return b.dlManager }

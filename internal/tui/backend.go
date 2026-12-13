@@ -29,6 +29,7 @@ type Backend interface {
 	LoadSources() SourcesState
 	SaveSources(s SourcesState) error
 	ResetSourceStats() error
+	ProbeWebSource(ctx context.Context, rawURL string) WebProbeResult
 
 	DownloadManager() *downloader.Manager
 	CoverRenderer() *cover.Renderer

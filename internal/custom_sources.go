@@ -17,14 +17,27 @@ import (
 	"github.com/v4vytsc-bit/kaidy/internal/providers"
 )
 
-// CustomSourceConfig defines a user-supplied Consumet-compatible HTTP or shell command provider.
+// CustomSourceConfig defines a user-supplied Consumet, generic web scraper, or shell command provider.
 type CustomSourceConfig struct {
-	Name     string `json:"name"`
-	Type     string `json:"type"` // "consumet" or "command"
-	BaseURL  string `json:"base_url,omitempty"`
-	Command  string `json:"command,omitempty"`
-	Referrer string `json:"referrer,omitempty"`
-	Enabled  bool   `json:"enabled"`
+	Name        string `json:"name"`
+	Type        string `json:"type"` // "consumet", "web", or "command"
+	BaseURL     string `json:"base_url,omitempty"`
+	Command     string `json:"command,omitempty"`
+	Referrer    string `json:"referrer,omitempty"`
+	SearchPath  string `json:"search_path,omitempty"`
+	SearchParam string `json:"search_param,omitempty"`
+	Enabled     bool   `json:"enabled"`
+}
+
+func normalizeCustomSourceType(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "command":
+		return "command"
+	case "web":
+		return "web"
+	default:
+		return "consumet"
+	}
 }
 
 var (
@@ -67,14 +80,12 @@ func LoadCustomSources(configDir string) ([]CustomSourceConfig, error) {
 	}
 	for i := range out {
 		out[i].Name = NormalizeCustomSourceName(out[i].Name)
-		if strings.ToLower(strings.TrimSpace(out[i].Type)) != "command" {
-			out[i].Type = "consumet"
-		} else {
-			out[i].Type = "command"
-		}
+		out[i].Type = normalizeCustomSourceType(out[i].Type)
 		out[i].BaseURL = strings.TrimRight(strings.TrimSpace(out[i].BaseURL), "/")
 		out[i].Command = strings.TrimSpace(out[i].Command)
 		out[i].Referrer = strings.TrimSpace(out[i].Referrer)
+		out[i].SearchPath = strings.TrimSpace(out[i].SearchPath)
+		out[i].SearchParam = strings.TrimSpace(out[i].SearchParam)
 	}
 	return out, nil
 }
@@ -110,14 +121,12 @@ func SaveCustomSources(configDir string, list []CustomSourceConfig) error {
 			continue
 		}
 		seen[src.Name] = true
-		if strings.ToLower(strings.TrimSpace(src.Type)) == "command" {
-			src.Type = "command"
-		} else {
-			src.Type = "consumet"
-		}
+		src.Type = normalizeCustomSourceType(src.Type)
 		src.BaseURL = strings.TrimRight(strings.TrimSpace(src.BaseURL), "/")
 		src.Command = strings.TrimSpace(src.Command)
 		src.Referrer = strings.TrimSpace(src.Referrer)
+		src.SearchPath = strings.TrimSpace(src.SearchPath)
+		src.SearchParam = strings.TrimSpace(src.SearchParam)
 		clean = append(clean, src)
 	}
 
@@ -175,17 +184,25 @@ type customProvider struct {
 func (p *customProvider) Name() string { return p.cfg.Name }
 
 func (p *customProvider) SearchAnime(query, mode string) ([]providers.SelectionOption, error) {
-	if p.cfg.Type == "command" {
+	switch p.cfg.Type {
+	case "command":
 		return p.searchCommand(query, mode)
+	case "web":
+		return p.searchWeb(query)
+	default:
+		return p.searchConsumet(query)
 	}
-	return p.searchConsumet(query)
 }
 
 func (p *customProvider) EpisodesList(showID, mode string) ([]string, error) {
-	if p.cfg.Type == "command" {
+	switch p.cfg.Type {
+	case "command":
 		return p.episodesCommand(showID, mode)
+	case "web":
+		return p.episodesWeb(showID)
+	default:
+		return p.episodesConsumet(showID)
 	}
-	return p.episodesConsumet(showID)
 }
 
 func (p *customProvider) GetEpisodeURL(config providers.PlaybackConfig, id string, epNo int) ([]string, error) {
@@ -193,10 +210,14 @@ func (p *customProvider) GetEpisodeURL(config providers.PlaybackConfig, id strin
 }
 
 func (p *customProvider) GetEpisodeURLForMode(_ providers.PlaybackConfig, id string, epNo int, mode string) ([]string, error) {
-	if p.cfg.Type == "command" {
+	switch p.cfg.Type {
+	case "command":
 		return p.streamCommand(id, epNo, mode)
+	case "web":
+		return p.streamWeb(id, epNo)
+	default:
+		return p.streamConsumet(id, epNo)
 	}
-	return p.streamConsumet(id, epNo)
 }
 
 func (p *customProvider) fetchJSON(rawURL string, out any) error {

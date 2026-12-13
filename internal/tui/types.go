@@ -260,16 +260,37 @@ type SourceEntry struct {
 	Name         string
 	Enabled      bool
 	Custom       bool
-	Type         string // "consumet" or "command" (for custom sources)
+	Type         string // "consumet", "web", or "command" (for custom sources)
 	BaseURL      string
 	Command      string
 	Referrer     string
+	SearchPath   string
+	SearchParam  string
 	AvgLatencyMs int64
 	Successes    int
 	Failures     int
 	ConsecFails  int
 	SuccessRate  int
 	Healthy      bool
+}
+
+// WebProbeSample summarizes one anime verified during a website source test.
+type WebProbeSample struct {
+	Title    string
+	URL      string
+	Episodes int
+}
+
+// WebProbeResult reports whether a website URL is low-security and scrapable for 5+ anime & episodes.
+type WebProbeResult struct {
+	OK          bool
+	URL         string
+	BaseURL     string
+	Name        string
+	Reason      string
+	SearchPath  string
+	SearchParam string
+	Samples     []WebProbeSample
 }
 
 // SourcesState captures Smart/Manual ordering mode and the current ordered source list.

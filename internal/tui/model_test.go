@@ -25,6 +25,7 @@ type mockBackend struct {
 	privateMode     bool
 	updateAvailable string
 	updateCh        chan string
+	probeFn         func(string) WebProbeResult
 	dlMgr           *downloader.Manager
 	themeDir        string
 }
@@ -42,6 +43,12 @@ func (b *mockBackend) SaveSources(s SourcesState) error {
 func (b *mockBackend) ResetSourceStats() error {
 	b.resetStatsCalls++
 	return nil
+}
+func (b *mockBackend) ProbeWebSource(_ context.Context, rawURL string) WebProbeResult {
+	if b.probeFn != nil {
+		return b.probeFn(rawURL)
+	}
+	return WebProbeResult{OK: false, URL: rawURL, Reason: "no mock probe configured"}
 }
 func (b *mockBackend) DownloadManager() *downloader.Manager     { return b.dlMgr }
 func (b *mockBackend) CoverRenderer() *cover.Renderer           { return nil }
@@ -1785,4 +1792,89 @@ func fmtInt(n int) string {
 		buf[i] = '-'
 	}
 	return string(buf[i:])
+}
+
+func TestSourcesEditorEasyWebsiteTestingFlow(t *testing.T) {
+	b := newTestMockBackend(t)
+	m := NewModel(b)
+	m.width = 120
+	m.height = 36
+	m.activeTab = TabSettings
+	m, _ = sendKey(m, "P")
+	if m.sourcesEditor == nil {
+		t.Fatalf("expected Sources Editor open")
+	}
+
+	// Press 'w' to enter Easy Website URL mode, type URL, and press Enter.
+	m, _ = sendKey(m, "w")
+	if !m.sourcesEditor.easyWeb {
+		t.Fatalf("expected easyWeb mode active after 'w'")
+	}
+	for _, r := range "https://open-anime.example" {
+		m, _ = sendKey(m, string(r))
+	}
+	m, _ = sendKey(m, "enter")
+
+	// Before probe completes: screen must show "under testing" AND display the website URL!
+	if !m.sourcesEditor.testing {
+		t.Fatalf("expected testing screen active right after pressing Enter")
+	}
+	testingView := m.View()
+	if !strings.Contains(strings.ToLower(testingView), "under testing") || !strings.Contains(testingView, "https://open-anime.example") {
+		t.Fatalf("expected 'under testing' screen displaying URL, got:\n%s", testingView)
+	}
+
+	// Simulate successful 5-anime probe completion.
+	probeID := m.sourcesEditor.testID
+	upd, _ := m.Update(webSourceProbeDoneMsg{
+		probeID: probeID,
+		result: WebProbeResult{
+			OK:      true,
+			URL:     "https://open-anime.example/",
+			BaseURL: "https://open-anime.example",
+			Name:    "openanime",
+			Samples: []WebProbeSample{
+				{Title: "Frieren", Episodes: 28},
+				{Title: "Dan Da Dan", Episodes: 12},
+				{Title: "Bleach", Episodes: 13},
+				{Title: "Solo Leveling", Episodes: 12},
+				{Title: "Monster", Episodes: 74},
+			},
+		},
+	})
+	m = upd.(Model)
+	if m.sourcesEditor.testing || m.sourcesEditor.state.Sources[0].Type != "web" || m.sourcesEditor.state.Sources[0].Name != "openanime" {
+		t.Fatalf("expected verified web source prepended, got %+v", m.sourcesEditor.state.Sources)
+	}
+	okView := m.View()
+	if !strings.Contains(okView, "Frieren (28 eps)") || !strings.Contains(okView, "https://open-anime.example/") {
+		t.Fatalf("expected 5-anime summary view with URL, got:\n%s", okView)
+	}
+
+	// Press Esc to return to source list, then test failing website URL ('R: ...' & not added).
+	m, _ = sendKey(m, "esc")
+	m, _ = sendKey(m, "w")
+	for _, r := range "https://blocked.example" {
+		m, _ = sendKey(m, string(r))
+	}
+	m, _ = sendKey(m, "enter")
+	failID := m.sourcesEditor.testID
+	prevCount := len(m.sourcesEditor.state.Sources)
+
+	upd2, _ := m.Update(webSourceProbeDoneMsg{
+		probeID: failID,
+		result: WebProbeResult{
+			OK:     false,
+			URL:    "https://blocked.example/",
+			Reason: "Protected by Cloudflare / anti-bot challenge",
+		},
+	})
+	m = upd2.(Model)
+	if len(m.sourcesEditor.state.Sources) != prevCount {
+		t.Fatalf("failed probe must not add source")
+	}
+	failView := m.View()
+	if !strings.Contains(failView, "can't be added") || !strings.Contains(failView, "R: Protected by Cloudflare") || !strings.Contains(failView, "https://blocked.example/") {
+		t.Fatalf("expected clear failure screen with R: reason and URL, got:\n%s", failView)
+	}
 }

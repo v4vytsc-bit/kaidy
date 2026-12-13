@@ -159,7 +159,7 @@ nix run github:v4vytsc-bit/kaidy
 | :--- | :--- |
 | 🖥️ **Three UI Modes** | Multi-pane **Dashboard TUI** (`kaidy`), **Rofi `-show-icons`** cover grid (`kaidy -rofi`), and **Classic Fuzzy List** (`kaidy -classic`) sharing one core engine |
 | 🧭 **First-Boot Setup Wizard** | Guided **Setup Wizard** (`kaidy -setup` / <kbd>Shift</kbd>+<kbd>S</kbd>) configures **AniList**, **MyAnimeList**, **Dual-Sync**, or **Local** history, player, audio, quality, theme, and privacy |
-| 📡 **Smart & Custom Sources** | Automatic **Smart Sources** ranking by live latency and health (`Auto` or `Manual` order), per-anime **Remap Source**, plus custom Consumet / CLI endpoints (`P` in Settings) |
+| 📡 **Smart & Custom Sources** | Automatic **Smart Sources** ranking by live latency and health (`Auto` or `Manual` order), per-anime **Remap Source**, **Easy Website URL** (<kbd>w</kbd> in Sources — tests 5 anime + episodes first), plus Consumet / CLI custom endpoints (<kbd>P</kbd> in Settings) |
 | 📚 **Rich Library & Inspector** | Action Menu (`Continue Ep` with exact `M:SS` timestamp, `Pick Ep`, `Edit Entry` with `WATCHING`/`REWATCHING` & episodes `+/-`, `+1 Progress`, `Related Anime`, `Download`, `Remap Source`) |
 | 🔁 **Now Playing & Post-Playback** | Integrated **Now Playing** controller + **Post-Playback** prompt: close the player anytime without losing progress, then pick **Next Ep**, **Resume**, **Related Anime**, **Back**, or **Homepage** |
 | ⚙️ **Library-Style Settings** | Clean category pills (`All`, `Appearance`, `Playback`, `Sources`, `Downloads`, `Privacy & DRP`, `Controls & System`), `/` live filter, `←`/`→` stepping, inline text edits, and right-pane **Inspector** |

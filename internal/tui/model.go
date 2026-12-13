@@ -85,6 +85,10 @@ type browserOpenedMsg struct {
 type updateAvailableMsg struct {
 	version string
 }
+type webSourceProbeDoneMsg struct {
+	probeID int
+	result  WebProbeResult
+}
 
 // Model is the root Bubble Tea model for Kaidy's Kaizen-inspired dashboard.
 type Model struct {
@@ -540,7 +544,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case spinner.TickMsg:
-		if !m.loading {
+		probing := m.sourcesEditor != nil && m.sourcesEditor.testing
+		if !m.loading && !probing {
 			return m, nil
 		}
 		var cmd tea.Cmd
@@ -713,6 +718,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case webSourceProbeDoneMsg:
+		if m.sourcesEditor != nil {
+			m.sourcesEditor.applyProbeResult(msg.probeID, msg.result)
+		}
+		return m, nil
+
 	case tea.MouseMsg:
 		return m.handleMouse(msg)
 
@@ -734,8 +745,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	// Sources manager modal intercepts keys when active.
 	if m.sourcesEditor != nil {
-		save, resetStats, closed := m.sourcesEditor.handleKey(msg)
-		if resetStats {
+		act := m.sourcesEditor.handleKey(msg)
+		if act.resetStats {
 			if err := m.backend.ResetSourceStats(); err != nil {
 				m.sourcesEditor.notice = "Failed to reset stats: " + err.Error()
 				m.sourcesEditor.noticeErr = true
@@ -749,7 +760,10 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
-		if save {
+		if act.startProbe {
+			return m, tea.Batch(m.spinner.Tick, m.probeWebSourceCmd(act.probeID, act.probeURL))
+		}
+		if act.save {
 			if err := m.backend.SaveSources(m.sourcesEditor.state); err != nil {
 				m.setStatus(err.Error(), true)
 			} else {
@@ -758,7 +772,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.setStatus("Saved streaming sources ("+m.sourcesEditor.state.OrderMode+")", false)
 			}
 		}
-		if closed {
+		if act.closeModal {
 			m.sourcesEditor = nil
 		}
 		return m, nil
@@ -2002,6 +2016,17 @@ func (m *Model) enqueueDownload(item AnimeItem, ep EpisodeItem) tea.Cmd {
 	return nil
 }
 
+func (m *Model) probeWebSourceCmd(probeID int, rawURL string) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+		defer cancel()
+		return webSourceProbeDoneMsg{
+			probeID: probeID,
+			result:  m.backend.ProbeWebSource(ctx, rawURL),
+		}
+	}
+}
+
 func (m *Model) runSearchCmd(query string, untracked bool) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -2292,7 +2317,7 @@ func (m Model) View() string {
 	}
 
 	if m.sourcesEditor != nil {
-		return prefix + m.sourcesEditor.render(m.styles, m.width, m.height)
+		return prefix + m.sourcesEditor.render(m.styles, m.spinner.View(), m.width, m.height)
 	}
 	if m.keybindingsEditor != nil {
 		return prefix + m.keybindingsEditor.render(m.styles, m.width, m.height)

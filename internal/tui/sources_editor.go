@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/textinput"
@@ -11,15 +12,32 @@ import (
 	"github.com/v4vytsc-bit/kaidy/internal/theme"
 )
 
+type sourcesEditorAction struct {
+	save       bool
+	resetStats bool
+	closeModal bool
+	startProbe bool
+	probeID    int
+	probeURL   string
+	probeName  string
+}
+
 type sourcesEditorModal struct {
 	state      SourcesState
 	cursor     int
 	adding     bool
-	addField   int // 0=Name, 1=Type(consumet/command), 2=Endpoint(URL or Cmd), 3=Referrer
+	addField   int // 0=Name, 1=Type(consumet/web/command), 2=Endpoint(URL or Cmd), 3=Referrer
 	addName    textinput.Model
 	addType    string
 	addTarget  textinput.Model
 	addRef     textinput.Model
+	easyWeb    bool
+	webURL     textinput.Model
+	testing    bool
+	testID     int
+	testURL    string
+	testName   string
+	testResult *WebProbeResult
 	notice     string
 	noticeErr  bool
 }
@@ -40,12 +58,15 @@ func newSourcesEditorModal(st SourcesState) *sourcesEditorModal {
 		ti.Width = 44
 		return ti
 	}
+	webIn := makeInput("https://example-anime-site.com", 220)
+	webIn.Width = 56
 	return &sourcesEditorModal{
 		state:     cp,
-		addName:   makeInput("e.g. myconsumet", 32),
+		addName:   makeInput("e.g. myconsumet (auto for web)", 32),
 		addType:   "consumet",
 		addTarget: makeInput("https://your-consumet-host/anime/gogoanime", 220),
 		addRef:    makeInput("optional referrer URL", 180),
+		webURL:    webIn,
 	}
 }
 
@@ -53,6 +74,11 @@ func (s *sourcesEditorModal) syncAddFocus() {
 	s.addName.Blur()
 	s.addTarget.Blur()
 	s.addRef.Blur()
+	s.webURL.Blur()
+	if s.easyWeb {
+		s.webURL.Focus()
+		return
+	}
 	switch s.addField {
 	case 0:
 		s.addName.Focus()
@@ -61,6 +87,165 @@ func (s *sourcesEditorModal) syncAddFocus() {
 	case 3:
 		s.addRef.Focus()
 	}
+}
+
+func normalizeEditorWebInput(raw string) (fullURL string, baseURL string, err error) {
+	uStr := strings.TrimSpace(raw)
+	if uStr == "" {
+		return "", "", fmt.Errorf("Website URL is required")
+	}
+	if !strings.Contains(uStr, "://") {
+		uStr = "https://" + uStr
+	}
+	u, parseErr := url.Parse(uStr)
+	if parseErr != nil {
+		return "", "", fmt.Errorf("Invalid website URL")
+	}
+	scheme := strings.ToLower(strings.TrimSpace(u.Scheme))
+	if scheme != "http" && scheme != "https" {
+		return "", "", fmt.Errorf("Website URL must start with http:// or https://")
+	}
+	if strings.TrimSpace(u.Hostname()) == "" {
+		return "", "", fmt.Errorf("Website URL must include a domain name")
+	}
+	u.Fragment = ""
+	if u.Path == "" {
+		u.Path = "/"
+	}
+	base := strings.TrimRight((&url.URL{Scheme: scheme, Host: u.Host}).String(), "/")
+	return u.String(), base, nil
+}
+
+func deriveEditorWebSourceName(rawURL string) string {
+	_, base, err := normalizeEditorWebInput(rawURL)
+	if err != nil {
+		return "customweb"
+	}
+	u, err := url.Parse(base)
+	if err != nil {
+		return "customweb"
+	}
+	host := strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.")
+	if parts := strings.Split(host, "."); len(parts) > 1 {
+		host = parts[0]
+	}
+	clean := strings.ToLower(strings.TrimSpace(host))
+	clean = strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(clean, "-", ""), "_", ""), " ", "")
+	if clean == "" {
+		return "customweb"
+	}
+	if len(clean) > 20 {
+		clean = clean[:20]
+	}
+	return clean
+}
+
+func (s *sourcesEditorModal) uniqueSourceName(preferred string) string {
+	base := strings.ToLower(strings.TrimSpace(preferred))
+	base = strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(base, "-", ""), "_", ""), " ", "")
+	if base == "" {
+		base = "customweb"
+	}
+	exists := func(cand string) bool {
+		for _, ex := range s.state.Sources {
+			if ex.Name == cand {
+				return true
+			}
+		}
+		return false
+	}
+	if !exists(base) {
+		return base
+	}
+	for n := 2; n <= 99; n++ {
+		cand := fmt.Sprintf("%s%d", base, n)
+		if !exists(cand) {
+			return cand
+		}
+	}
+	return fmt.Sprintf("%s%d", base, len(s.state.Sources)+1)
+}
+
+func (s *sourcesEditorModal) beginWebProbe(rawURL, preferredName, ref string) sourcesEditorAction {
+	fullURL, _, err := normalizeEditorWebInput(rawURL)
+	if err != nil {
+		s.notice = err.Error()
+		s.noticeErr = true
+		return sourcesEditorAction{}
+	}
+	name := strings.TrimSpace(preferredName)
+	if name == "" {
+		name = deriveEditorWebSourceName(fullURL)
+	}
+	name = s.uniqueSourceName(name)
+	if strings.TrimSpace(ref) != "" {
+		s.addRef.SetValue(strings.TrimSpace(ref))
+	}
+	s.easyWeb = false
+	s.adding = false
+	s.testing = true
+	s.testID++
+	s.testURL = fullURL
+	s.testName = name
+	s.testResult = nil
+	s.notice = ""
+	s.noticeErr = false
+	return sourcesEditorAction{
+		startProbe: true,
+		probeID:    s.testID,
+		probeURL:   fullURL,
+		probeName:  name,
+	}
+}
+
+func (s *sourcesEditorModal) applyProbeResult(probeID int, res WebProbeResult) {
+	if !s.testing || probeID != s.testID {
+		return
+	}
+	s.testing = false
+	if strings.TrimSpace(res.URL) == "" {
+		res.URL = s.testURL
+	}
+	cp := res
+	s.testResult = &cp
+	if !res.OK {
+		s.notice = ""
+		s.noticeErr = false
+		return
+	}
+
+	name := strings.TrimSpace(s.testName)
+	if name == "" {
+		name = strings.TrimSpace(res.Name)
+	}
+	name = s.uniqueSourceName(name)
+	baseURL := strings.TrimRight(strings.TrimSpace(res.BaseURL), "/")
+	if baseURL == "" {
+		_, b, err := normalizeEditorWebInput(res.URL)
+		if err == nil {
+			baseURL = b
+		}
+	}
+	ref := strings.TrimSpace(s.addRef.Value())
+	if ref == "" && baseURL != "" {
+		ref = baseURL + "/"
+	}
+	entry := SourceEntry{
+		Name:        name,
+		Enabled:     true,
+		Custom:      true,
+		Type:        "web",
+		BaseURL:     baseURL,
+		Referrer:    ref,
+		SearchPath:  strings.TrimSpace(res.SearchPath),
+		SearchParam: strings.TrimSpace(res.SearchParam),
+		Healthy:     true,
+	}
+	s.state.Sources = append([]SourceEntry{entry}, s.state.Sources...)
+	s.cursor = 0
+	s.testResult.Name = name
+	s.notice = fmt.Sprintf("Added website source %q — press s to save", name)
+	s.noticeErr = false
 }
 
 func (s *sourcesEditorModal) moveCursor(delta int) {
@@ -78,39 +263,102 @@ func (s *sourcesEditorModal) moveCursor(delta int) {
 	s.noticeErr = false
 }
 
-// handleKey processes input; returns (saveRequested, resetStatsRequested, closed).
-func (s *sourcesEditorModal) handleKey(msg tea.KeyMsg) (save bool, resetStats bool, closeModal bool) {
+// handleKey processes input for Sources Manager, Easy Website URL, Add Custom Source, and Testing screens.
+func (s *sourcesEditorModal) handleKey(msg tea.KeyMsg) sourcesEditorAction {
 	key := msg.String()
+
+	if s.testing {
+		if key == "esc" {
+			s.testing = false
+			s.testID++
+			s.notice = "Website test cancelled"
+			s.noticeErr = false
+		}
+		return sourcesEditorAction{}
+	}
+
+	if s.testResult != nil {
+		switch key {
+		case "s", "ctrl+s":
+			if s.testResult.OK {
+				s.testResult = nil
+				return sourcesEditorAction{save: true, closeModal: true}
+			}
+		case "enter":
+			if !s.testResult.OK {
+				prevURL := s.testResult.URL
+				s.testResult = nil
+				s.easyWeb = true
+				s.webURL.SetValue(prevURL)
+				s.syncAddFocus()
+				s.notice = ""
+				return sourcesEditorAction{}
+			}
+			s.testResult = nil
+			return sourcesEditorAction{}
+		case "esc":
+			s.testResult = nil
+			return sourcesEditorAction{}
+		}
+		return sourcesEditorAction{}
+	}
+
+	if s.easyWeb {
+		switch key {
+		case "esc":
+			s.easyWeb = false
+			s.webURL.Blur()
+			s.notice = ""
+			return sourcesEditorAction{}
+		case "enter":
+			return s.beginWebProbe(s.webURL.Value(), "", "")
+		}
+		var cmd tea.Cmd
+		s.webURL, cmd = s.webURL.Update(msg)
+		_ = cmd
+		return sourcesEditorAction{}
+	}
+
 	if s.adding {
 		switch key {
 		case "esc":
 			s.adding = false
 			s.notice = ""
-			return false, false, false
+			return sourcesEditorAction{}
 		case "tab", "down":
 			s.addField = (s.addField + 1) % 4
 			s.syncAddFocus()
-			return false, false, false
+			return sourcesEditorAction{}
 		case "shift+tab", "up":
 			s.addField = (s.addField + 3) % 4
 			s.syncAddFocus()
-			return false, false, false
+			return sourcesEditorAction{}
 		case "left", "right", " ":
 			if s.addField == 1 {
-				if s.addType == "consumet" {
-					s.addType = "command"
+				order := []string{"consumet", "web", "command"}
+				dir := 1
+				if key == "left" {
+					dir = -1
+				}
+				s.addType = cycleOption(s.addType, order, dir, "consumet")
+				switch s.addType {
+				case "command":
 					s.addTarget.Placeholder = "shell script taking: search|episodes|stream"
-				} else {
-					s.addType = "consumet"
+				case "web":
+					s.addTarget.Placeholder = "https://example-anime-site.com"
+				default:
 					s.addTarget.Placeholder = "https://your-consumet-host/anime/gogoanime"
 				}
-				return false, false, false
+				return sourcesEditorAction{}
 			}
 		case "enter":
 			if s.addField < 3 {
 				s.addField++
 				s.syncAddFocus()
-				return false, false, false
+				return sourcesEditorAction{}
+			}
+			if s.addType == "web" {
+				return s.beginWebProbe(s.addTarget.Value(), s.addName.Value(), s.addRef.Value())
 			}
 			name := strings.ToLower(strings.TrimSpace(s.addName.Value()))
 			name = strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(name, " ", ""), "-", ""), "_", "")
@@ -118,13 +366,13 @@ func (s *sourcesEditorModal) handleKey(msg tea.KeyMsg) (save bool, resetStats bo
 			if name == "" || target == "" {
 				s.notice = "Name and URL/Command are required"
 				s.noticeErr = true
-				return false, false, false
+				return sourcesEditorAction{}
 			}
 			for _, ex := range s.state.Sources {
 				if ex.Name == name {
 					s.notice = fmt.Sprintf("Source %q already exists", name)
 					s.noticeErr = true
-					return false, false, false
+					return sourcesEditorAction{}
 				}
 			}
 			entry := SourceEntry{
@@ -145,7 +393,7 @@ func (s *sourcesEditorModal) handleKey(msg tea.KeyMsg) (save bool, resetStats bo
 			s.adding = false
 			s.notice = fmt.Sprintf("Added custom source %q — press s to save", name)
 			s.noticeErr = false
-			return false, false, false
+			return sourcesEditorAction{}
 		}
 		var cmd tea.Cmd
 		switch s.addField {
@@ -157,16 +405,16 @@ func (s *sourcesEditorModal) handleKey(msg tea.KeyMsg) (save bool, resetStats bo
 			s.addRef, cmd = s.addRef.Update(msg)
 		}
 		_ = cmd
-		return false, false, false
+		return sourcesEditorAction{}
 	}
 
 	switch key {
 	case "esc":
-		return false, false, true
+		return sourcesEditorAction{closeModal: true}
 	case "s", "ctrl+s":
-		return true, false, true
+		return sourcesEditorAction{save: true, closeModal: true}
 	case "r":
-		return false, true, false
+		return sourcesEditorAction{resetStats: true}
 	case "up", "k":
 		if s.cursor > 0 {
 			s.cursor--
@@ -190,8 +438,18 @@ func (s *sourcesEditorModal) handleKey(msg tea.KeyMsg) (save bool, resetStats bo
 		s.moveCursor(-1)
 	case "]", "J":
 		s.moveCursor(1)
+	case "w":
+		s.easyWeb = true
+		s.adding = false
+		s.testResult = nil
+		s.webURL.SetValue("")
+		s.addRef.SetValue("")
+		s.syncAddFocus()
+		s.notice = ""
 	case "a":
 		s.adding = true
+		s.easyWeb = false
+		s.testResult = nil
 		s.addField = 0
 		s.addName.SetValue("")
 		s.addTarget.SetValue("")
@@ -204,7 +462,7 @@ func (s *sourcesEditorModal) handleKey(msg tea.KeyMsg) (save bool, resetStats bo
 			if !cur.Custom {
 				s.notice = "Built-in sources cannot be deleted (press Space to disable)"
 				s.noticeErr = true
-				return false, false, false
+				return sourcesEditorAction{}
 			}
 			s.state.Sources = append(s.state.Sources[:s.cursor], s.state.Sources[s.cursor+1:]...)
 			if s.cursor >= len(s.state.Sources) && s.cursor > 0 {
@@ -214,7 +472,7 @@ func (s *sourcesEditorModal) handleKey(msg tea.KeyMsg) (save bool, resetStats bo
 			s.noticeErr = false
 		}
 	}
-	return false, false, false
+	return sourcesEditorAction{}
 }
 
 func formatSourceMetric(se SourceEntry) string {
@@ -228,7 +486,7 @@ func formatSourceMetric(se SourceEntry) string {
 	return fmt.Sprintf("%dms · %d%% ok", se.AvgLatencyMs, se.SuccessRate)
 }
 
-func (s *sourcesEditorModal) render(styles theme.Styles, width, height int) string {
+func (s *sourcesEditorModal) render(styles theme.Styles, spinnerView string, width, height int) string {
 	boxW := 78
 	if width-6 < boxW {
 		boxW = width - 6
@@ -238,10 +496,95 @@ func (s *sourcesEditorModal) render(styles theme.Styles, width, height int) stri
 	}
 	innerW := boxW - 6
 
+	if s.testing {
+		sp := strings.TrimSpace(spinnerView)
+		if sp != "" {
+			sp += " "
+		}
+		lines := []string{
+			styles.PaneTitle.Render(truncateDisplayWidth(sp+"Website Under Testing", innerW)),
+			"",
+			styles.Foreground.Render(truncateDisplayWidth("The website you provided is currently under testing.", innerW)),
+			"",
+			styles.Accent.Render("Website URL: ") + styles.Foreground.Render(truncateDisplayWidth(s.testURL, innerW-13)),
+			"",
+			styles.Muted.Render(truncateDisplayWidth("Checking low-security access and scraping 5 anime + their episodes...", innerW)),
+			"",
+			styles.Muted.Render(truncateDisplayWidth("Esc: cancel test", innerW)),
+		}
+		box := styles.ModalBox.Width(boxW).Render(strings.Join(lines, "\n"))
+		return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, box)
+	}
+
+	if s.testResult != nil {
+		res := s.testResult
+		var lines []string
+		if res.OK {
+			lines = append(lines,
+				styles.Success.Render(truncateDisplayWidth(fmt.Sprintf("✓ Website Verified & Added (%s)", res.Name), innerW)),
+				"",
+				styles.Accent.Render("Website URL: ")+styles.Foreground.Render(truncateDisplayWidth(res.URL, innerW-13)),
+				"",
+				styles.PaneTitle.Render(fmt.Sprintf("Verified %d Anime Samples:", len(res.Samples))),
+			)
+			for i, sample := range res.Samples {
+				row := fmt.Sprintf("  %d. %s (%d eps)", i+1, sample.Title, sample.Episodes)
+				lines = append(lines, styles.Foreground.Render(truncateDisplayWidth(row, innerW)))
+			}
+			lines = append(lines,
+				"",
+				styles.Muted.Render(truncateDisplayWidth("s: Save & Apply  •  Enter / Esc: Back to Sources", innerW)),
+			)
+		} else {
+			reason := strings.TrimSpace(res.Reason)
+			if reason == "" {
+				reason = "This website cannot be scraped as a low-security anime source"
+			}
+			lines = append(lines,
+				styles.Error.Render(truncateDisplayWidth("✗ This website can't be added", innerW)),
+				"",
+				styles.Accent.Render("Website URL: ")+styles.Foreground.Render(truncateDisplayWidth(res.URL, innerW-13)),
+				"",
+			)
+			for _, rl := range strings.Split(wrapText("R: "+reason, innerW), "\n") {
+				lines = append(lines, styles.Warning.Render(rl))
+			}
+			lines = append(lines,
+				"",
+				styles.Muted.Render(truncateDisplayWidth("Enter: edit & retry URL  •  Esc: Back to Sources", innerW)),
+			)
+		}
+		box := styles.ModalBox.Width(boxW).Render(strings.Join(lines, "\n"))
+		return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, box)
+	}
+
+	if s.easyWeb {
+		lines := []string{
+			styles.PaneTitle.Render("Add Anime Website (Easy Mode)"),
+			styles.Muted.Render(truncateDisplayWidth("Paste any open / low-security anime site URL — Kaidy will test 5 anime & episodes first.", innerW)),
+			"",
+			styles.Foreground.Render("Website URL: ") + s.webURL.View(),
+			"",
+		}
+		if s.notice != "" {
+			st := styles.Success
+			if s.noticeErr {
+				st = styles.Error
+			}
+			lines = append(lines, st.Render(truncateDisplayWidth(s.notice, innerW)), "")
+		}
+		lines = append(lines, styles.Muted.Render(truncateDisplayWidth("Enter: accept URL & start testing  •  Esc: back", innerW)))
+		box := styles.ModalBox.Width(boxW).Render(strings.Join(lines, "\n"))
+		return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, box)
+	}
+
 	if s.adding {
 		typeHint := "Consumet HTTP API (/<query>, /info/<id>, /watch/<epId>)"
-		if s.addType == "command" {
+		switch s.addType {
+		case "command":
 			typeHint = "Executable Command (args: search|episodes|stream)"
+		case "web":
+			typeHint = "Low-Security Website URL (auto-probed for 5 anime & episodes)"
 		}
 		lines := []string{
 			styles.PaneTitle.Render("Add Custom Streaming Source"),
@@ -260,7 +603,7 @@ func (s *sourcesEditorModal) render(styles theme.Styles, width, height int) stri
 			}
 			lines = append(lines, st.Render(truncateDisplayWidth(s.notice, innerW)), "")
 		}
-		lines = append(lines, styles.Muted.Render(truncateDisplayWidth("Tab/↑/↓: field  •  Enter: next / add source  •  Esc: back", innerW)))
+		lines = append(lines, styles.Muted.Render(truncateDisplayWidth("Tab/↑/↓: field  •  Enter: next / test or add source  •  Esc: back", innerW)))
 		box := styles.ModalBox.Width(boxW).Render(strings.Join(lines, "\n"))
 		return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, box)
 	}
@@ -319,8 +662,8 @@ func (s *sourcesEditorModal) render(styles theme.Styles, width, height int) stri
 		lines = append(lines, "", st.Render(truncateDisplayWidth(s.notice, innerW)))
 	}
 
-	footer1 := "Space: toggle  •  [/] or J/K: move order  •  a: add custom  •  x: delete custom"
-	footer2 := "m: Auto/Manual  •  r: reset stats  •  s: save & apply  •  Esc: cancel"
+	footer1 := "Space: toggle  •  w: add website (easy)  •  a: add custom  •  x: delete custom"
+	footer2 := "[/] or J/K: move order  •  m: Auto/Manual  •  r: reset stats  •  s: save & Esc"
 	lines = append(lines,
 		"",
 		styles.Muted.Render(truncateDisplayWidth(footer1, innerW)),
