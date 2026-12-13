@@ -258,3 +258,137 @@ func TestConfiguredProviderNamesUsesStackedByDefault(t *testing.T) {
 		}
 	}
 }
+
+func TestVersionUpgradePreservesAllUserSettings(t *testing.T) {
+	origGlobal := GlobalConfigPath
+	t.Cleanup(func() { GlobalConfigPath = origGlobal })
+
+	tempDir := t.TempDir()
+	configPath := filepath.Join(tempDir, "kaidy.conf")
+	storagePath := filepath.Join(tempDir, "share")
+	if err := os.MkdirAll(storagePath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(storagePath, "kaidy_version"), []byte("1.1.12\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	custom := map[string]string{
+		"StoragePath":                storagePath,
+		"Provider":                   `["anikoto","anipm","myweb"]`,
+		"ProviderOrderMode":          "manual",
+		"DisabledProviders":          `["senshi"]`,
+		"Theme":                      "dracula",
+		"UIScale":                    "large",
+		"ImageProtocol":              "kitty",
+		"Player":                     "vlc",
+		"SubOrDub":                   "dub",
+		"SubStyle":                   "hard",
+		"StreamQuality":              "720p",
+		"PercentageToMarkComplete":   "70",
+		"MpvPlaybackStartTimeout":    "35",
+		"MpvArgs":                    `["--hwdec=auto"]`,
+		"DiscordPresence":            "false",
+		"DiscordDisableAdult":        "false",
+		"HideMatureContent":          "false",
+		"HideRestrictedCovers":       "false",
+		"TrackingRemote":             "myanimelist",
+		"TrackingConfigured":         "true",
+		"DownloadDir":                "/tmp/anime",
+		"AnimeNameLanguage":          "romaji",
+		"MetadataSource":             "myanimelist",
+	}
+	if err := SaveConfigToFile(configPath, custom); err != nil {
+		t.Fatalf("SaveConfigToFile: %v", err)
+	}
+
+	for _, nextVer := range []string{"1.1.13", "1.2.0"} {
+		cfg, err := LoadConfig(configPath)
+		if err != nil {
+			t.Fatalf("LoadConfig(%s): %v", nextVer, err)
+		}
+		if _, err := MigrateOnVersionUpgrade(configPath, &cfg, nextVer); err != nil {
+			t.Fatalf("MigrateOnVersionUpgrade(%s): %v", nextVer, err)
+		}
+
+		if cfg.Provider != `["anikoto","anipm","myweb"]` {
+			t.Fatalf("upgrade %s overwrote custom Provider: got %q", nextVer, cfg.Provider)
+		}
+		if cfg.ProviderOrderMode != "manual" || cfg.DisabledProviders != `["senshi"]` {
+			t.Fatalf("upgrade %s overwrote source order/disabled: %q / %q", nextVer, cfg.ProviderOrderMode, cfg.DisabledProviders)
+		}
+		if cfg.Theme != "dracula" || cfg.UIScale != "large" || cfg.ImageProtocol != "kitty" {
+			t.Fatalf("upgrade %s overwrote appearance: %q / %q / %q", nextVer, cfg.Theme, cfg.UIScale, cfg.ImageProtocol)
+		}
+		if cfg.Player != "vlc" || cfg.SubOrDub != "dub" || cfg.SubStyle != "hard" || cfg.StreamQuality != "720p" {
+			t.Fatalf("upgrade %s overwrote playback: %q/%q/%q/%q", nextVer, cfg.Player, cfg.SubOrDub, cfg.SubStyle, cfg.StreamQuality)
+		}
+		if cfg.PercentageToMarkComplete != 70 || cfg.MpvPlaybackStartTimeout != 35 || len(cfg.MpvArgs) != 1 || cfg.MpvArgs[0] != "--hwdec=auto" {
+			t.Fatalf("upgrade %s overwrote thresholds/mpv args: %d/%d/%v", nextVer, cfg.PercentageToMarkComplete, cfg.MpvPlaybackStartTimeout, cfg.MpvArgs)
+		}
+		if cfg.DiscordPresence || cfg.DiscordDisableAdult || cfg.HideMatureContent || cfg.HideRestrictedCovers {
+			t.Fatalf("upgrade %s reset privacy/DRP bools: drp=%v adult=%v mature=%v covers=%v", nextVer, cfg.DiscordPresence, cfg.DiscordDisableAdult, cfg.HideMatureContent, cfg.HideRestrictedCovers)
+		}
+		if cfg.TrackingRemote != "myanimelist" || !cfg.TrackingConfigured || cfg.DownloadDir != "/tmp/anime" || cfg.AnimeNameLanguage != "romaji" || cfg.MetadataSource != "myanimelist" {
+			t.Fatalf("upgrade %s reset tracking/paths: %+v", nextVer, cfg)
+		}
+	}
+
+	onDisk, err := LoadConfigFromFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k, want := range custom {
+		if got := onDisk[k]; got != want {
+			t.Fatalf("on-disk config[%q] = %q, want %q", k, got, want)
+		}
+	}
+}
+
+func TestLoadConfigPreservesExistingTrackingRemoteWithoutFlag(t *testing.T) {
+	origGlobal := GlobalConfigPath
+	t.Cleanup(func() { GlobalConfigPath = origGlobal })
+
+	tempDir := t.TempDir()
+	configPath := filepath.Join(tempDir, "kaidy.conf")
+	storagePath := filepath.Join(tempDir, "share")
+	raw := "StoragePath=" + storagePath + "\nTrackingRemote=anilist\nPlayer=vlc\n"
+	if err := os.WriteFile(configPath, []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := LoadConfig(configPath)
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if !cfg.TrackingConfigured || cfg.TrackingRemote != "anilist" || cfg.Player != "vlc" {
+		t.Fatalf("expected TrackingConfigured=true and preserved fields, got %+v", cfg)
+	}
+}
+
+func TestSaveConfigToFileAtomic(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "nested", "kaidy.conf")
+	want := map[string]string{"Player": "vlc", "Theme": "nord", "CheckUpdates": "true"}
+	if err := SaveConfigToFile(path, want); err != nil {
+		t.Fatalf("SaveConfigToFile: %v", err)
+	}
+	got, err := LoadConfigFromFile(path)
+	if err != nil {
+		t.Fatalf("LoadConfigFromFile: %v", err)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Fatalf("key %s = %q, want %q", k, got[k], v)
+		}
+	}
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".kaidy.conf-") {
+			t.Fatalf("unexpected leftover temp file %q", e.Name())
+		}
+	}
+}

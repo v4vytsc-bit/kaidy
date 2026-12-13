@@ -1499,6 +1499,9 @@ func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 	}
 	cfgMap, err := LoadConfigFromFile(b.configPath)
 	if err != nil {
+		if !os.IsNotExist(err) {
+			return fmt.Errorf("read config before saving settings: %w", err)
+		}
 		cfgMap = defaultConfigMap()
 	}
 	if strings.TrimSpace(s.Player) != "" {
@@ -1692,6 +1695,9 @@ func (b *TUIBridge) SaveSources(s tui.SourcesState) error {
 	}
 	cfgMap, err := LoadConfigFromFile(b.configPath)
 	if err != nil {
+		if !os.IsNotExist(err) {
+			return fmt.Errorf("read config before saving sources: %w", err)
+		}
 		cfgMap = defaultConfigMap()
 	}
 	cfgMap["ProviderOrderMode"] = b.config.ProviderOrderMode

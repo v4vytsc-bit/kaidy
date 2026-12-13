@@ -75,6 +75,9 @@ func RunInteractiveSetupWizard(config *KaidyConfig, configPath string) (bool, bo
 		if targetPath != "" && !IsPrivateSession() {
 			cfgMap, err := LoadConfigFromFile(targetPath)
 			if err != nil {
+				if !os.IsNotExist(err) {
+					return true, false, fmt.Errorf("read config before saving: %w", err)
+				}
 				cfgMap = defaultConfigMap()
 			}
 			cfgMap["TrackingLocal"] = "true"
@@ -122,6 +125,9 @@ func RunInteractiveSetupWizard(config *KaidyConfig, configPath string) (bool, bo
 	if targetPath != "" && !IsPrivateSession() {
 		cfgMap, err := LoadConfigFromFile(targetPath)
 		if err != nil {
+			if !os.IsNotExist(err) {
+				return true, false, fmt.Errorf("read config before saving setup: %w", err)
+			}
 			cfgMap = defaultConfigMap()
 		}
 		cfgMap["TrackingLocal"] = strconv.FormatBool(config.TrackingLocal)

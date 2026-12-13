@@ -349,14 +349,24 @@ func LoadConfig(configPath string) (KaidyConfig, error) {
 		workMap["TrackingRemote"] = TrackingRemoteAniList
 		workMap["TrackingConfigured"] = "true"
 		updated = true
+	} else if !createdConfig && !hadTrackingConfigured && hadTrackingRemote && strings.TrimSpace(configMap["TrackingRemote"]) != "" {
+		// Existing config already specifies a tracker; never force Setup Wizard again on upgrade.
+		fileMap["TrackingConfigured"] = "true"
+		workMap["TrackingConfigured"] = "true"
+		updated = true
 	}
 
 	if providerValue, exists := fileMap["Provider"]; exists {
-		normalizedProviderValue := canonicalProviderConfigValue(providerValue)
-		if normalizedProviderValue != providerValue {
-			fileMap["Provider"] = normalizedProviderValue
-			workMap["Provider"] = normalizedProviderValue
-			updated = true
+		trimmedProv := strings.TrimSpace(providerValue)
+		var existingList []string
+		alreadyJSONList := strings.HasPrefix(trimmedProv, "[") && json.Unmarshal([]byte(trimmedProv), &existingList) == nil && len(existingList) > 0
+		if !alreadyJSONList {
+			normalizedProviderValue := canonicalProviderConfigValue(providerValue)
+			if normalizedProviderValue != providerValue {
+				fileMap["Provider"] = normalizedProviderValue
+				workMap["Provider"] = normalizedProviderValue
+				updated = true
+			}
 		}
 	}
 
@@ -723,13 +733,14 @@ func LoadConfigFromFile(path string) (map[string]string, error) {
 	return configMap, nil
 }
 
-// SaveConfigToFile saves updated config map to file in key=value format
+// SaveConfigToFile atomically writes updated config map to disk in key=value format.
 func SaveConfigToFile(path string, configMap map[string]string) error {
-	file, err := os.Create(path)
-	if err != nil {
-		return err
+	dir := filepath.Dir(path)
+	if dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
 	}
-	defer file.Close()
 
 	keys := make([]string, 0, len(configMap))
 	for key := range configMap {
@@ -737,14 +748,43 @@ func SaveConfigToFile(path string, configMap map[string]string) error {
 	}
 	sort.Strings(keys)
 
-	writer := bufio.NewWriter(file)
+	tmp, err := os.CreateTemp(dir, ".kaidy.conf-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = tmp.Close()
+			_ = os.Remove(tmpName)
+		}
+	}()
+
+	writer := bufio.NewWriter(tmp)
 	for _, key := range keys {
 		line := fmt.Sprintf("%s=%s\n", key, configMap[key])
 		if _, err := writer.WriteString(line); err != nil {
 			return err
 		}
 	}
-	return writer.Flush()
+	if err := writer.Flush(); err != nil {
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		return err
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }
 
 // PopulateConfig populates the KaidyConfig struct from a map

@@ -243,21 +243,24 @@ func MigrateOnVersionUpgrade(configPath string, config *KaidyConfig, appVersion 
 			}
 		}
 
-		if nextProvider, changed := migrateProviderConfig(configMap["Provider"]); changed {
-			configMap["Provider"] = nextProvider
-			// Provider value already exists in the file — rewrite the full map once.
-			if err := SaveConfigToFile(configPath, configMap); err != nil {
-				return configUpdated, err
+		// Only migrate legacy unversioned Provider configs when storedVersion == "" and order mode is not manual.
+		if storedVersion == "" && NormalizeProviderOrderMode(configMap["ProviderOrderMode"]) != "manual" && strings.TrimSpace(configMap["Provider"]) != "" {
+			if nextProvider, changed := migrateProviderConfig(configMap["Provider"]); changed {
+				configMap["Provider"] = nextProvider
+				// Provider value already exists in the file — rewrite the full map once.
+				if err := SaveConfigToFile(configPath, configMap); err != nil {
+					return configUpdated, err
+				}
+				configUpdated = true
 			}
-			configUpdated = true
 		}
 
 		// Refresh in-memory config so new keys (e.g. VimKeys) apply immediately.
 		next := PopulateConfig(configMap)
 		normalizeTrackingConfig(&next)
 		*config = next
-	} else if versionChanged {
-		// No config path, still run in-memory provider migration.
+	} else if versionChanged && storedVersion == "" && NormalizeProviderOrderMode(config.ProviderOrderMode) != "manual" && strings.TrimSpace(config.Provider) != "" {
+		// No config path, still run in-memory legacy provider migration.
 		if nextProvider, changed := migrateProviderConfig(config.Provider); changed {
 			config.Provider = nextProvider
 			configUpdated = true

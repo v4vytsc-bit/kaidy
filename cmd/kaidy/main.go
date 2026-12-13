@@ -86,6 +86,10 @@ func main() {
 	if helpRequested {
 		userKaidyConfig = internal.PopulateConfig(map[string]string{})
 	} else {
+		// Register custom sources before loading config so Provider lists keep custom source names.
+		if csErr := internal.LoadAndRegisterCustomSources(filepath.Dir(configFilePath)); csErr != nil {
+			internal.Log("Warning loading custom_sources.json: " + csErr.Error())
+		}
 		// load kaidy userKaidyConfig
 		userKaidyConfig, err = internal.LoadConfig(configFilePath)
 		if err != nil {
@@ -95,7 +99,7 @@ func main() {
 				fmt.Println("Error loading config:", err)
 				return
 			}
-		} else {
+		} else if !updateRequested {
 			if updated, migrateErr := internal.MigrateOnVersionUpgrade(configFilePath, &userKaidyConfig, resolvedVersion()); migrateErr != nil {
 				fmt.Println("Error applying storage migration:", migrateErr)
 				return
@@ -321,9 +325,6 @@ func main() {
 	}
 	internal.SetGlobalConfig(&userKaidyConfig)
 	internal.InitSmartSources(os.ExpandEnv(userKaidyConfig.StoragePath))
-	if csErr := internal.LoadAndRegisterCustomSources(filepath.Dir(configFilePath)); csErr != nil {
-		internal.Log("Warning loading custom_sources.json: " + csErr.Error())
-	}
 
 	if *changeToken {
 		internal.ChangeTrackingToken(&userKaidyConfig, &user)

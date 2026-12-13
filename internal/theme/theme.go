@@ -279,6 +279,10 @@ func LoadScaled(configDir, presetName, scale string) Styles {
 					base = Preset(filePalette.Preset)
 				}
 				base = Merge(base, filePalette)
+				if strings.TrimSpace(presetName) != "" {
+					// Preserve explicit preset choice from kaidy.conf over starter preset in theme.yaml.
+					base.Preset = baseName
+				}
 			}
 		}
 	}
