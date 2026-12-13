@@ -570,3 +570,63 @@ func TestUpdateKaidyAtPathErrorsWhenAssetMissing(t *testing.T) {
 		t.Fatal("existing executable should remain untouched when asset is missing")
 	}
 }
+
+func TestAvailableUpdateVersionAndLiveSubscription(t *testing.T) {
+	t.Cleanup(clearLiveUpdateNotice)
+	clearLiveUpdateNotice()
+
+	storage := t.TempDir()
+	cfg := &KaidyConfig{CheckUpdates: true, StoragePath: storage}
+
+	if got := AvailableUpdateVersion(cfg, "1.1.13"); got != "" {
+		t.Fatalf("expected empty available update on clean dir, got %q", got)
+	}
+
+	// Persist cached pending update state.
+	if err := saveUpdatePendingState(storage, updatePendingState{
+		Available:     true,
+		LatestVersion: "1.1.14",
+		LatestTag:     "v1.1.14",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := AvailableUpdateVersion(cfg, "1.1.13"); got != "1.1.14" {
+		t.Fatalf("expected cached update '1.1.14', got %q", got)
+	}
+	if got := AvailableUpdateVersion(cfg, "1.1.14"); got != "" {
+		t.Fatalf("expected empty when already on latest, got %q", got)
+	}
+
+	// Respect SkippedVersion and CheckUpdates=false.
+	_ = saveUpdatePendingState(storage, updatePendingState{
+		Available:      true,
+		LatestVersion:  "1.1.14",
+		SkippedVersion: "1.1.14",
+	})
+	if got := AvailableUpdateVersion(cfg, "1.1.13"); got != "" {
+		t.Fatalf("expected empty for skipped version, got %q", got)
+	}
+	_ = saveUpdatePendingState(storage, updatePendingState{Available: true, LatestVersion: "1.1.14"})
+	cfg.CheckUpdates = false
+	if got := AvailableUpdateVersion(cfg, "1.1.13"); got != "" {
+		t.Fatalf("expected empty when CheckUpdates=false, got %q", got)
+	}
+	cfg.CheckUpdates = true
+
+	// Subscription receives live notifications safely and unsubscribes cleanly.
+	ch, unsub := SubscribeUpdateNotice()
+	notifyUpdateAvailable("v1.2.0")
+	select {
+	case got := <-ch:
+		if got != "1.2.0" {
+			t.Fatalf("expected subscribed update '1.2.0', got %q", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for SubscribeUpdateNotice")
+	}
+	if got := AvailableUpdateVersion(cfg, "1.1.13"); got != "1.2.0" {
+		t.Fatalf("expected live update '1.2.0', got %q", got)
+	}
+	unsub()
+	notifyUpdateAvailable("1.2.1") // must not block or panic after unsub
+}

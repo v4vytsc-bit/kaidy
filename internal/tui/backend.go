@@ -34,5 +34,7 @@ type Backend interface {
 	CoverRenderer() *cover.Renderer
 	ThemeConfigDir() string
 	Version() string
+	AvailableUpdate() string
+	UpdateNotices() <-chan string
 	PrivateMode() bool
 }

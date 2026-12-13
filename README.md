@@ -7,17 +7,114 @@
 **Fast, ad-free multi-pane terminal dashboard for anime, downloads & tracker sync**
 
 [![Latest Release](https://img.shields.io/github/v/release/v4vytsc-bit/kaidy?label=Release&color=9b6dff&style=flat-square)](https://github.com/v4vytsc-bit/kaidy/releases/latest)
+[![Version 1.1.13](https://img.shields.io/badge/Version-1.1.13-7aa2f7?style=flat-square)](https://github.com/v4vytsc-bit/kaidy/releases/latest)
 [![Go 1.23+](https://img.shields.io/badge/Go-1.23+-00ADD8?style=flat-square&logo=go&logoColor=white)](https://go.dev/)
 [![Platforms](https://img.shields.io/badge/Platforms-Linux%20%7C%20macOS%20%7C%20Windows-ff6699?style=flat-square)](#install)
 [![License: GPLv3](https://img.shields.io/badge/License-GPLv3-00d2d3?style=flat-square)](./LICENSE)
 [![Zero Ads](https://img.shields.io/badge/Ads-Zero-00d2d3?style=flat-square)](#features)
 [![Made with Love & Robot](https://img.shields.io/badge/Made%20with-%E2%9D%A4%EF%B8%8F%20%26%20%F0%9F%A4%96-ff6699?style=flat-square)](#credits)
 
-*Watch anime, download episodes, and sync trackers in a lightweight terminal dashboard — 100% free, ad-free, and zero telemetry.*
+*Stream anime, download episodes offline, and sync your watch history in a clean terminal interface — 100% free, ad-free, and zero telemetry.*
 
-[🎬 Demo & Screenshots](#demo) · [📥 Download](#install) · [✨ Features](#features) · [⌨️ Keybindings](#keybindings) · [🎨 Themes](#themes) · [⚙️ CLI Flags](#cli) · [⚖️ Disclaimer](#disclaimer) · [💖 Credits](#credits)
+[📖 About](#about) · [⚡ Quick Install](#install) · [🎬 Demo & Screenshots](#demo) · [✨ Features](#features) · [⌨️ Keybindings](#keybindings) · [🎨 Themes](#themes) · [⚙️ CLI Flags](#cli) · [⚖️ Disclaimer](#disclaimer) · [💖 Credits](#credits)
 
 </div>
+
+---
+
+<a id="about"></a>
+
+## 📖 About Kaidy
+
+**Kaidy** is a lightweight, single-binary terminal anime client built in Go. It combines a responsive multi-pane **Bubble Tea** dashboard with an automatic multi-source streaming resolver, built-in **MP4 & HLS downloader**, smart **AniSkip / Jikan** episode skipping, customizable **Discord Rich Presence**, and automatic two-way tracking for **AniList** and **MyAnimeList**.
+
+Designed for speed, readability, and privacy:
+- **Zero ads, zero popups, zero tracking telemetry** — only your local binary talking directly to public APIs and trackers you configure.
+- **Privacy-conscious on launch** — starts on the **Watch** search tab so your personal **Library** stays hidden until you switch to it, hides mature titles and covers by default, and includes a one-flag **Private Mode** (`kaidy -nh`).
+- **Seamless recovery** — closing `mpv`, `vlc`, or `iina` mid-episode never exits Kaidy abruptly; you can continue to the next episode, jump to related anime, return to the exact screen you came from, or return to the homepage.
+
+---
+
+<a id="install"></a>
+
+## ⚡ Quick Install (1 Command)
+
+Pick your system and copy-paste **one command** into your terminal:
+
+### 🐧 Linux & 🍎 macOS
+```bash
+curl -fsSL https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/install.sh | bash
+```
+*Installs Kaidy into `~/.local/bin/kaidy`, checks dependencies (`mpv` / `ffmpeg`), and adds `~/.local/bin` to your shell `PATH` if needed.*
+
+### 🪟 Windows (PowerShell)
+```powershell
+$dir="$env:LOCALAPPDATA\kaidy"; New-Item -ItemType Directory -Force -Path $dir | Out-Null; Invoke-WebRequest -Uri "https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-windows-x86_64.exe" -OutFile "$dir\kaidy.exe"; $p=[Environment]::GetEnvironmentVariable("Path","User"); if ($p -notlike "*$dir*") { [Environment]::SetEnvironmentVariable("Path","$p;$dir","User") }; Write-Host "Installed! Restart your terminal and run: kaidy"
+```
+*Prefer a click-through installer instead? Download **`kaidy-windows-installer.exe`** from the [**Latest Release**](https://github.com/v4vytsc-bit/kaidy/releases/latest) — it even bundles `mpv` automatically.*
+
+### 🔄 Check Version & Update Anytime
+```bash
+kaidy -u    # Update in place to the latest GitHub Release
+kaidy -v    # Print installed version (and cached update status if newer exists)
+```
+When a newer release is published on GitHub, **Kaidy** also notifies you live in the top header bar while running (`⬆ vX.Y.Z (kaidy -u)`).
+
+> [!NOTE]
+> **Video Player Requirement:** Kaidy uses **`mpv`** (recommended for IPC resume, AniSkip, and playlists), **`vlc`** (`-vlc`), or **`iina`** (macOS) to play video.
+> - **Ubuntu / Debian:** `sudo apt update && sudo apt install -y mpv ffmpeg`
+> - **Arch Linux:** `sudo pacman -S mpv ffmpeg`
+> - **Fedora:** `sudo dnf install mpv ffmpeg`
+> - **macOS:** `brew install mpv ffmpeg` *(or install [IINA](https://iina.io/))*
+> - **Windows:** Included automatically in `kaidy-windows-installer.exe` *(or `winget install mpv.net` for portable use)*
+
+<details>
+<summary><strong>📦 All Platform Packages & Manual Downloads (9 Clean Files per Release)</strong></summary>
+
+Download directly from the [**Releases Page**](https://github.com/v4vytsc-bit/kaidy/releases/latest):
+
+| Platform | File Name | How to Use |
+| :--- | :--- | :--- |
+| **Windows** | `kaidy-windows-installer.exe` | Guided setup wizard *(bundles `mpv`; desktop icons unchecked by default)* |
+| **Windows** | `kaidy-windows-x86_64.exe` | Portable single executable *(PowerShell one-liner uses this)* |
+| **macOS** | `kaidy-macos-universal.dmg` | Apple Silicon (`M1`–`M4`) & Intel `.dmg` app bundle |
+| **macOS** | `kaidy-macos-universal` | Direct universal CLI binary & `kaidy -u` target |
+| **Ubuntu / Debian** | `kaidy-linux-x86_64.deb` | `sudo apt install ./kaidy-linux-x86_64.deb` |
+| **Fedora / RHEL** | `kaidy-linux-x86_64.rpm` | `sudo dnf install ./kaidy-linux-x86_64.rpm` |
+| **Any Linux** | `kaidy-linux-x86_64.AppImage` | `chmod +x kaidy-linux-x86_64.AppImage && ./kaidy-linux-x86_64.AppImage` |
+| **Linux CLI / Arch** | `kaidy-linux-x86_64` / `kaidy-linux-arm64` | Standalone binary (`install.sh` & `kaidy -u`) |
+
+</details>
+
+<details>
+<summary><strong>🛠️ Build from Source (Offline Vendored Go Build & Nix Flake)</strong></summary>
+
+All Go dependencies are vendored inside `vendor/`, so building with **Go 1.23+** works offline:
+
+```bash
+git clone https://github.com/v4vytsc-bit/kaidy.git
+cd kaidy
+go build -ldflags="-X main.version=$(cat VERSION.txt) -s -w" -trimpath -o kaidy ./cmd/kaidy
+install -m 755 kaidy ~/.local/bin/kaidy
+```
+
+Run verification suite:
+```bash
+go vet ./...
+go test -race -count=1 ./...
+```
+
+Nix Flake:
+```bash
+nix run github:v4vytsc-bit/kaidy
+```
+
+</details>
+
+> [!TIP]
+> - **Setup Wizard Anytime:** Run `kaidy -setup` (or press <kbd>Shift</kbd>+<kbd>S</kbd> inside **Settings**) to reconfigure trackers, theme, UI scale, player, Discord RPC, and optional desktop icon.
+> - **Optional Start Menu / App Icon *(off by default)*:** Toggle **Start Menu / App Icon** in **Settings**, or run `kaidy -install-icon` (`kaidy -remove-icon` to remove).
+> - **Uninstall (Linux / macOS):** Run `./uninstall.sh` or `curl -fsSL https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/uninstall.sh | bash`.
 
 ---
 
@@ -44,8 +141,8 @@
   </tr>
   <tr>
     <td align="center" width="100%" colspan="2">
-      <img src="./assets/screenshots/settings.png" alt="Live Settings and Theme Switcher" />
-      <br/><sub><b>🎨 Live Settings & Themes</b> — Switch presets, UI scale, title language, DRP & privacy toggles</sub>
+      <img src="./assets/screenshots/settings.png" alt="Settings Tab with Category Pills and Inspector" />
+      <br/><sub><b>⚙️ Categorized Settings & Live Themes</b> — Category pills, filter bar, inspector, DRP & source customization</sub>
     </td>
   </tr>
 </table>
@@ -58,140 +155,20 @@
 
 ## ✨ Features
 
-**Kaidy** delivers instant terminal startup, HD inline cover art, smooth episode workflows, and multi-tracker syncing with zero ads, zero popups, and zero browser bloat.
-
 | Feature | What You Get |
 | :--- | :--- |
-| 🖥️ **Three UI Modes** | **Multi-Pane Dashboard** (`kaidy` default), **Rofi `-show-icons` Cover Grid** (`kaidy -rofi`), and **Classic Fuzzy List** (`kaidy -classic`) over one shared engine |
-| 🧭 **Interactive Setup Wizard** | First-boot **Setup Wizard** (`kaidy -setup` / <kbd>Shift</kbd>+<kbd>S</kbd>) configures tracker login (`AniList + MyAnimeList` / single / Local Only), player, theme, UI scale, Discord RPC, cover privacy & optional app icon |
-| 🛡️ **Privacy-First Defaults** | Opens on **Watch** by default so your personal **Library** isn't exposed on launch, **Hide Mature / 18+ Content** & **Hide R-17+/18+ Covers** (`v` to reveal) are **ON by default**, and **Private / No-History Mode** (`kaidy -nh`) disables tracker sync, history & DRP |
-| 🖼️ **Auto-Detected Cover Art** | Picks **Kitty Graphics**, **Sixel**, **Überzug++** (X11, Hyprland, Sway, Wayfire), **2×2 Quadrant TrueColor**, or **ASCII** automatically *(use **Konsole**, **Kitty**, **Ghostty**, **WezTerm**, or **Foot** for pixel-sharp HD covers)* |
-| 🔍 **Rich Metadata & Editing** | Action Menu (<kbd>Enter</kbd> / Click — Watch, Alt Audio, Pick Ep, Edit, `+1` Progress, Quick Status, Related, Download, Browser), **Full Entry Editor** (`E` / `u`), **Related Anime Browser** (`R`), live **Anime Title Language** (`english` / `romaji`), Age Ratings, and configurable Synopsis Source (**AniList** or **MyAnimeList**) |
-| 🔁 **Smart Post-Playback Prompt** | Closing the player window at any point never quits Kaidy unexpectedly — prompts for **Next Episode**, **Resume / Replay**, **Related Anime** (on final episode), or **Back to Homepage** |
-| 📡 **Modular Multi-Source Engine** | Concurrent multi-source streaming resolver with automated fallback, ad-free stream verification, strict identity matching, and sub/dub detection |
-| ⬇️ **Built-in Download Manager** | Parallel resolver with **MP4** and **HLS `.m3u8`** downloads (AES-128 + lossless `ffmpeg -c copy` remux), subtitle sidecars, pause/resume, cancel, and `.part` cleanup |
-| 🎬 **Flexible Playback & Skips** | **MPV** (JSON IPC), **VLC** (`-vlc`), and **IINA** (macOS); in-MPV episode playlist, direct CLI jump (`kaidy -n 5 "title"`), **AniSkip** OP/ED skip, **Jikan** filler/recap skip, and **Stream Quality** selector (default `best`) |
-| 📊 **Trackers & Discord RPC** | **AniList**, **MyAnimeList**, **Dual-Sync** (`anilist+myanimelist` w/ local backups), **Local History** (`kaidy_history.txt`), and **Discord Rich Presence** (`-no-discord` or auto-suppress for 18+ anime) |
-| ⚡ **Fast, Scalable & Ad-Free** | Native compiled Go binary (~4 ms startup, ~17 MiB RSS, ~0% idle CPU), live **UI Scale** (`compact` / `normal` / `large`) for readability — **zero ads, zero telemetry, zero nag screens** |
-| 🎨 **5 Live Themes & App Icon** | Instant theme switching (`kaizen`, `catppuccin`, `tokyo-night`, `nord`, `dracula`) + theme-matched modals + optional Start Menu / App Launcher icon (**off by default**) |
-
----
-
-<a id="install"></a>
-
-## 📥 Download & Install
-
-Pick your operating system below — no coding experience needed, just expand your platform and follow the steps!
-
-> [!NOTE]
-> **What is `mpv`?** Kaidy is your menu, downloader, and tracker; **`mpv`** (or **VLC** with `-vlc` / **IINA** on macOS) is the lightweight video player window that opens to play episodes. *(On Windows, the installer bundles `mpv` automatically!)*
-
-<details open>
-<summary><strong>🪟 Windows (Easiest Installer or Portable)</strong></summary>
-
-#### Option A — Recommended Installer (Includes `mpv`)
-1. Open the [**Releases Page**](https://github.com/v4vytsc-bit/kaidy/releases/latest) and download **`kaidy-windows-installer.exe`**.
-2. Double-click it and step through the setup wizard *(Start Menu & Desktop icon checkboxes are **unchecked by default** — tick them only if you want shortcuts)*.
-   - *If Windows SmartScreen appears, click **More info** → **Run anyway**.*
-3. Open **Windows Terminal** (or **Command Prompt**), type `kaidy`, and press <kbd>Enter</kbd>!
-
-#### Option B — Portable (Single Executable)
-1. Install `mpv` first (`winget install mpv.net` in PowerShell, or grab it from [mpv.io](https://mpv.io/installation/)).
-2. Download **`kaidy-windows-x86_64.exe`** from the [**Releases Page**](https://github.com/v4vytsc-bit/kaidy/releases/latest).
-3. Double-click `kaidy-windows-x86_64.exe` (or run it from Terminal).
-
-</details>
-
-<details>
-<summary><strong>🍎 macOS (Apple Silicon M1–M4 & Intel)</strong></summary>
-
-1. **Install a video player:** Download **[IINA](https://iina.io/)** (drag to Applications) **or** install `mpv` via [Homebrew](https://brew.sh/):
-   ```bash
-   brew install mpv ffmpeg
-   ```
-2. **Install Kaidy — choose either option:**
-   - **Disk Image:** Download **`kaidy-macos-universal.dmg`** from the [**Releases Page**](https://github.com/v4vytsc-bit/kaidy/releases/latest).
-   - **1-Line Terminal Install:** Open **Terminal** (<kbd>Cmd</kbd>+<kbd>Space</kbd>, type `Terminal`, hit <kbd>Enter</kbd>) and paste:
-     ```bash
-     curl -fsSL https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/install.sh | bash
-     ```
-3. **Start watching:** Type `kaidy` (or `kaidy -player iina` if you use IINA) and press <kbd>Enter</kbd>!
-
-</details>
-
-<details>
-<summary><strong>🐧 Linux (Ubuntu, Debian, Fedora, Arch, AppImage, & More)</strong></summary>
-
-1. **Install `mpv`** (and `ffmpeg` for MP4 downloads, plus `rofi` if you want Rofi mode):
-   - **Ubuntu / Debian / Mint / Pop!_OS:** `sudo apt update && sudo apt install -y mpv ffmpeg`
-   - **Arch / Manjaro / EndeavourOS:** `sudo pacman -S mpv ffmpeg`
-   - **Fedora:** `sudo dnf install mpv ffmpeg`
-2. **Install Kaidy — choose any option:**
-   - **Option A — 1-Line Install Script (Recommended, works on `x86_64` & `arm64`):**
-     ```bash
-     curl -fsSL https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/install.sh | bash
-     ```
-   - **Option B — Direct Package from the [Releases Page](https://github.com/v4vytsc-bit/kaidy/releases/latest):**
-     - **Ubuntu / Debian (`x86_64`):** Download `kaidy-linux-x86_64.deb` → `sudo apt install ./kaidy-linux-x86_64.deb`
-     - **Fedora / RHEL (`x86_64`):** Download `kaidy-linux-x86_64.rpm` → `sudo dnf install ./kaidy-linux-x86_64.rpm`
-     - **Universal AppImage (`x86_64`):** Download `kaidy-linux-x86_64.AppImage` → `chmod +x kaidy-linux-x86_64.AppImage && ./kaidy-linux-x86_64.AppImage`
-     - **Standalone Binaries:** `kaidy-linux-x86_64` or `kaidy-linux-arm64`
-   - **Option C — Clone & Build Locally:**
-     ```bash
-     git clone https://github.com/v4vytsc-bit/kaidy.git && cd kaidy && ./install.sh
-     ```
-3. **Start watching:** Type `kaidy` and press <kbd>Enter</kbd>!
-
-</details>
-
-<details>
-<summary><strong>📦 Release Files Quick Reference (9 Clean Files per Release)</strong></summary>
-
-| Platform | File Name | Best For |
-| :--- | :--- | :--- |
-| Windows | `kaidy-windows-installer.exe` | Easiest guided setup (bundles `mpv`) |
-| Windows | `kaidy-windows-x86_64.exe` | Portable single executable |
-| macOS | `kaidy-macos-universal.dmg` | Apple Silicon & Intel graphical bundle |
-| macOS | `kaidy-macos-universal` | Direct CLI binary / `kaidy -u` |
-| Linux | `kaidy-linux-x86_64.deb` | Ubuntu, Debian, Mint, Pop!\_OS |
-| Linux | `kaidy-linux-x86_64.rpm` | Fedora, RHEL, openSUSE |
-| Linux | `kaidy-linux-x86_64.AppImage` | Any Linux distro without installing |
-| Linux | `kaidy-linux-x86_64` / `kaidy-linux-arm64` | Arch, standalone binary, `install.sh` & `kaidy -u` |
-
-</details>
-
-<details>
-<summary><strong>🛠️ For Developers: Build Offline from Source or Run via Nix</strong></summary>
-
-All Go dependencies are vendored in `vendor/`, so building with **Go 1.23+** works completely offline:
-
-```bash
-git clone https://github.com/v4vytsc-bit/kaidy.git
-cd kaidy
-go build -ldflags="-X main.version=$(cat VERSION.txt) -s -w" -trimpath -o kaidy ./cmd/kaidy
-install -m 755 kaidy ~/.local/bin/kaidy
-```
-
-Cross-platform release scripts:
-```bash
-./Build/buildlinux     # Linux x86_64 & arm64
-./Build/buildmac       # macOS x86_64 & arm64
-./Build/buildwindows   # Windows x86_64
-```
-
-Nix Flake:
-```bash
-nix run github:v4vytsc-bit/kaidy
-```
-
-</details>
-
-> [!TIP]
-> - **Automatic Update:** Run `kaidy -u` in your terminal to update in place to the latest GitHub Release.
-> - **Manual Update (Linux / macOS):** Run `curl -fsSL https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/install.sh | bash` (or re-run the Windows installer on Windows).
-> - **Setup Wizard Anytime:** Run `kaidy -setup` (or press <kbd>Shift</kbd>+<kbd>S</kbd> in **Settings**) to reconfigure modules, tracker accounts, theme, UI scale, and desktop icon.
-> - **Optional Start Menu / App Launcher Icon *(off by default)*:** Toggle **Start Menu / App Icon** in **Settings**, or run `kaidy -install-icon` (`kaidy -remove-icon` to remove). Drop a custom `kaidy.png` (Linux/macOS) or `kaidy.ico` (Windows) into `~/.local/share/kaidy/` first if desired.
-> - **Uninstall (Linux / macOS):** Run `./uninstall.sh` or `curl -fsSL https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/uninstall.sh | bash`.
+| 🖥️ **Three UI Modes** | Multi-pane **Dashboard TUI** (`kaidy`), **Rofi `-show-icons`** cover grid (`kaidy -rofi`), and **Classic Fuzzy List** (`kaidy -classic`) sharing one core engine |
+| 🧭 **First-Boot Setup Wizard** | Guided **Setup Wizard** (`kaidy -setup` / <kbd>Shift</kbd>+<kbd>S</kbd>) configures **AniList**, **MyAnimeList**, **Dual-Sync**, or **Local** history, player, audio, quality, theme, and privacy |
+| 📡 **Smart & Custom Sources** | Automatic **Smart Sources** ranking by live latency and health (`Auto` or `Manual` order), per-anime **Remap Source**, plus custom Consumet / CLI endpoints (`P` in Settings) |
+| 📚 **Rich Library & Inspector** | Action Menu (`Continue Ep` with exact `M:SS` timestamp, `Pick Ep`, `Edit Entry` with `WATCHING`/`REWATCHING` & episodes `+/-`, `+1 Progress`, `Related Anime`, `Download`, `Remap Source`) |
+| 🔁 **Now Playing & Post-Playback** | Integrated **Now Playing** controller + **Post-Playback** prompt: close the player anytime without losing progress, then pick **Next Ep**, **Resume**, **Related Anime**, **Back**, or **Homepage** |
+| ⚙️ **Library-Style Settings** | Clean category pills (`All`, `Appearance`, `Playback`, `Sources`, `Downloads`, `Privacy & DRP`, `Controls & System`), `/` live filter, `←`/`→` stepping, inline text edits, and right-pane **Inspector** |
+| 🎮 **Customizable Shortcuts & DRP** | Live **Keyboard Shortcuts Editor** (`K` -> `keybindings.json`) and **Discord Rich Presence Editor** (`D` -> `discord_rpc.json` presets, templates, timestamps, Client ID & 18+ suppression) |
+| 🛡️ **Privacy-First Defaults** | Starts on **Watch** so your personal **Library** stays private on boot, **Hide Mature Content** & **Hide R-17+/18+ Covers** (`v` to reveal) enabled by default, plus `-nh` no-history sessions |
+| 🖼️ **Auto-Detected Cover Art** | Automatically picks **Kitty Graphics**, **Sixel**, **Überzug++** (X11, Hyprland, Sway, Wayfire), **Quadrant TrueColor**, or **ASCII** |
+| ⬇️ **Built-in Download Manager** | Parallel resolver for **MP4** and **HLS `.m3u8`** streams (AES-128 decryption + `ffmpeg` lossless remux), subtitle sidecars, pause/resume, cancel, and `.part` cleanup |
+| 🎬 **Flexible Players & Skips** | **MPV** (JSON IPC), **VLC** (`-vlc`), and **IINA**; in-MPV episode playlist, direct CLI jump (`kaidy -n 5 "title"`), **AniSkip** OP/ED skip, **Jikan** filler/recap skip, and quality presets |
+| 🔔 **Live Update Notices** | Non-blocking GitHub Release check surfaces available updates directly in the TUI header (`⬆ vX.Y.Z`) and `kaidy -v` without slowing startup |
 
 ---
 
@@ -199,14 +176,14 @@ nix run github:v4vytsc-bit/kaidy
 
 ## ⌨️ Keybindings
 
-### Global Controls *(work everywhere when not typing)*
+### Global Controls *(work across tabs when not typing; customizable via <kbd>K</kbd> in Settings)*
 
 | Key | Action |
 | :--- | :--- |
-| <kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd> | Switch tabs (`Watch` · `Library` · `Downloads` · `Settings`) — works even while typing |
+| <kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd> | Cycle tabs (`Watch` · `Library` · `Downloads` · `Settings`) — works even while typing |
 | <kbd>Ctrl</kbd>+<kbd>D</kbd> | Jump straight to the **Downloads** tab |
 | <kbd>?</kbd> | Toggle interactive keyboard shortcut overlay |
-| <kbd>Esc</kbd> | Close modal / help · Blur search input · Step back |
+| <kbd>Esc</kbd> | Close active modal / clear filter / step back |
 | <kbd>q</kbd> / <kbd>Ctrl</kbd>+<kbd>C</kbd> | Quit Kaidy cleanly |
 
 <details>
@@ -214,12 +191,13 @@ nix run github:v4vytsc-bit/kaidy
 
 | Key | Action |
 | :--- | :--- |
-| <kbd>/</kbd> or <kbd>1</kbd> | Focus Search bar (every character including `? ! @ # $ %` types normally; <kbd>Enter</kbd> searches, <kbd>Esc</kbd> blurs) |
-| <kbd>2</kbd> / <kbd>3</kbd> / <kbd>4</kbd> / <kbd>5</kbd> | Jump focus to **Results Table** / **Sub Episodes** / **Dub Episodes** / **InfoBox** (<kbd>Shift</kbd>+<kbd>1</kbd>–<kbd>5</kbd> also works) |
-| <kbd>t</kbd> | Toggle search source: **AniList (Tracked)** vs **Direct Search (Untracked)** |
-| <kbd>m</kbd> / <kbd>R</kbd> | Open **Action Menu** (Watch, Alt Audio, Pick Ep, Edit, `+1`, Status, Related, Browser) / **Related Anime** modal |
-| <kbd>Enter</kbd> | Search · Select anime · Watch selected episode |
-| <kbd>d</kbd> | Queue selected Sub or Dub episode to **Download Manager** |
+| <kbd>/</kbd> | Focus Search bar (all printable symbols work inside search; <kbd>Enter</kbd> searches, <kbd>Esc</kbd> navigates results) |
+| <kbd>←</kbd> / <kbd>→</kbd> | Move across Results Table, Sub Episodes, Dub Episodes, and InfoBox panes |
+| <kbd>↑</kbd> / <kbd>↓</kbd> or <kbd>j</kbd> / <kbd>k</kbd> | Move selection inside the focused pane *(mouse click & scroll supported)* |
+| <kbd>t</kbd> | Toggle search mode: **AniList (Tracked)** vs **10-Provider Stack (Direct)** |
+| <kbd>m</kbd> | Open **Action Menu** (Continue/Watch, Pick Ep, Edit Entry, `+1`, Related, Download, Remap Source, Browser) |
+| <kbd>R</kbd> / <kbd>v</kbd> | Open **Related Anime** browser · Toggle reveal of hidden `18+` cover |
+| <kbd>Enter</kbd> / <kbd>d</kbd> | Watch selected anime or episode · Queue selected episode to **Downloads** |
 
 </details>
 
@@ -228,39 +206,39 @@ nix run github:v4vytsc-bit/kaidy
 
 | Key | Action |
 | :--- | :--- |
-| <kbd>h</kbd> / <kbd>l</kbd> or <kbd>[</kbd> / <kbd>]</kbd> | Switch tracker category (`Watching`, `Planning`, `Completed`, `Paused`, `Dropped`, `Rewatching`) |
-| <kbd>↑</kbd> / <kbd>↓</kbd> or <kbd>j</kbd> / <kbd>k</kbd> | Navigate entries (mouse click & scroll wheel supported) |
-| <kbd>/</kbd> | Live-filter the active category |
+| <kbd>h</kbd> / <kbd>l</kbd> or <kbd>[</kbd> / <kbd>]</kbd> | Switch Library category (`Watching`, `Planning`, `Completed`, `Paused`, `Dropped`, `Rewatching`) |
+| <kbd>↑</kbd> / <kbd>↓</kbd> or <kbd>j</kbd> / <kbd>k</kbd> | Navigate entries *(mouse click & scroll wheel supported)* |
+| <kbd>/</kbd> | Live-filter entries in the active category |
 | <kbd>i</kbd> | Focus `InfoBox` to scroll synopsis & related anime (<kbd>Esc</kbd> returns to list) |
-| <kbd>Enter</kbd> / Click | Open **Action Menu** (`Watch`, `Alt Audio`, `Pick Ep`, `Edit Entry`, `+1 Progress`, `Quick Status`, `Related`, `Download`, `Remap`, `Browser`) |
-| <kbd>w</kbd> | Quick-watch next episode immediately |
-| <kbd>E</kbd> or <kbd>u</kbd> | Open **Full Entry Editor** (episodes `+/-`, score, status, repeat count, dates) |
-| <kbd>R</kbd> | Open **Related Anime** browser (Sequel, Prequel, OVA, Movie, Spin-off) |
-| <kbd>e</kbd> / <kbd>d</kbd> / <kbd>+</kbd> | Inspect Sub/Dub episodes · Queue download · Increment progress `+1` |
-| <kbd>c</kbd> / <kbd>r</kbd> | Continue last watched · Remap streaming source |
+| <kbd>Enter</kbd> / Click | Open **Action Menu** (`Continue`, `Pick Ep`, `Edit Entry`, `Alt Audio`, `+1 Progress`, `Related`, `Download`, `Remap`, `Browser`) |
+| <kbd>w</kbd> / <kbd>u</kbd> / <kbd>E</kbd> | Quick-watch next episode · Open **Entry Editor** (status, eps `+/-`, score, dates) |
+| <kbd>R</kbd> / <kbd>e</kbd> / <kbd>d</kbd> / <kbd>+</kbd> | Browse **Related Anime** · Inspect episodes · Queue download · Increment progress `+1` |
+| <kbd>c</kbd> / <kbd>r</kbd> | Continue last watched anime · Remap streaming source |
 
 </details>
 
 <details>
-<summary><strong>🎬 Post-Playback, ⬇️ Downloads & ⚙️ Settings Shortcuts</strong></summary>
+<summary><strong>🎬 Playback, ⬇️ Downloads & ⚙️ Settings Shortcuts</strong></summary>
 
-**Post-Playback Prompt (after closing player or finishing an episode):**
-- <kbd>Enter</kbd> / <kbd>1</kbd>–<kbd>9</kbd> — Choose **Next Episode**, **Resume / Replay**, a **Related Anime** (on final episode), **Back to Homepage**, or **Quit Kaidy**
-- <kbd>n</kbd> / <kbd>r</kbd> — Quick-play **Next Episode** or **Resume / Replay**
-- <kbd>h</kbd> / <kbd>Esc</kbd> — **Back to Homepage**
+**Now Playing & Post-Playback Prompt:**
+- <kbd>n</kbd> / <kbd>r</kbd> — Play **Next Episode** or **Resume / Replay**
+- <kbd>b</kbd> / <kbd>Esc</kbd> — **Back** to the exact Library/Browse view you launched from
+- <kbd>h</kbd> — **Back to Homepage** (`Watch` tab)
+- <kbd>1</kbd>–<kbd>9</kbd> / <kbd>Enter</kbd> — Select any listed action (including **Related Anime** after a final episode)
 
 **Downloads Tab:**
-- <kbd>↑</kbd> / <kbd>↓</kbd> or <kbd>j</kbd> / <kbd>k</kbd> — Select job in queue
-- <kbd>p</kbd> / <kbd>Space</kbd> — Pause or Resume active download
-- <kbd>x</kbd> — Cancel selected download (cleans up `.part` files)
-- <kbd>c</kbd> — Clear finished, failed, and cancelled jobs
+- <kbd>↑</kbd> / <kbd>↓</kbd> or <kbd>j</kbd> / <kbd>k</kbd> — Select download job
+- <kbd>p</kbd> / <kbd>Space</kbd> — Pause or Resume active job
+- <kbd>x</kbd> — Cancel selected job *(cleans up `.part` files)*
+- <kbd>c</kbd> — Clear completed, failed, and cancelled jobs
 
 **Settings Tab:**
-- <kbd>↑</kbd> / <kbd>↓</kbd> or <kbd>j</kbd> / <kbd>k</kbd> — Navigate options (including **Theme Preset**, **UI Scale**, **Discord Rich Presence (DRP)**, **Disable DRP for 18+ Anime**, **Anime Title Language**, **Hide Mature Content**, **Hide R-17+/18+ Covers**, etc.)
-- <kbd>Enter</kbd> / <kbd>Space</kbd> — Toggle or cycle setting *(saved immediately to `kaidy.conf` and applied live)*
-- <kbd>Shift</kbd>+<kbd>T</kbd> — Configure tracker (`AniList` / `MyAnimeList` / `Dual-Sync` / `Local`)
-- <kbd>Shift</kbd>+<kbd>S</kbd> — Open the interactive **Setup Wizard**
-- <kbd>Shift</kbd>+<kbd>C</kbd> — Switch to Classic Fuzzy-List TUI
+- <kbd>h</kbd> / <kbd>l</kbd> or <kbd>[</kbd> / <kbd>]</kbd> — Switch category pills (`All`, `Appearance`, `Playback`, `Sources`, `Downloads`, `Privacy & DRP`, `Controls & System`)
+- <kbd>/</kbd> — Filter settings by name, category, value, or description (<kbd>Esc</kbd> clears filter)
+- <kbd>↑</kbd> / <kbd>↓</kbd> or <kbd>j</kbd> / <kbd>k</kbd> — Select option *(details appear in the right-hand Inspector pane)*
+- <kbd>←</kbd> / <kbd>→</kbd> / <kbd>Enter</kbd> / <kbd>Space</kbd> — Toggle, step value, open sub-editor, or edit text inline *(saved immediately to `kaidy.conf`)*
+- <kbd>P</kbd> / <kbd>K</kbd> / <kbd>D</kbd> — Open **Sources Manager**, **Keyboard Shortcuts Editor**, or **Discord RPC Editor**
+- <kbd>T</kbd> / <kbd>S</kbd> / <kbd>C</kbd> — Change tracker · Launch **Setup Wizard** · Switch to Classic Fuzzy-List TUI
 
 </details>
 
@@ -270,7 +248,7 @@ nix run github:v4vytsc-bit/kaidy
 
 ## 🎨 Themes & Customization
 
-Switch themes live in the **Settings** tab or pass `-theme <name>` at launch:
+Switch presets live in **Settings** or launch with `-theme <name>`:
 
 | Preset | Style & Accent Palette |
 | :--- | :--- |
@@ -281,16 +259,21 @@ Switch themes live in the **Settings** tab or pass `-theme <name>` at launch:
 | **`dracula`** | Classic vampire dark, purple `#bd93f9`, pink `#ff79c6`, green `#50fa7b` |
 
 > [!TIP]
-> **Text Size & Density:** Switch **UI Scale** in **Settings** (`compact` · `normal` · `large`) or **Setup Wizard** to adjust list row spacing, padding, and cover proportions. To change actual terminal font size, use your terminal's zoom shortcut (<kbd>Ctrl</kbd>+<kbd>=</kbd> / <kbd>Ctrl</kbd>+<kbd>-</kbd> / <kbd>Ctrl</kbd>+<kbd>0</kbd>).
+> **Text Density & Terminal Zoom:** Switch **UI Scale** in **Settings** (`compact` · `normal` · `large`) to tune padding, row spacing, and cover sizing. Use your terminal's native zoom (<kbd>Ctrl</kbd>+<kbd>=</kbd> / <kbd>Ctrl</kbd>+<kbd>-</kbd> / <kbd>Ctrl</kbd>+<kbd>0</kbd>) to resize the terminal font.
 
 <details>
 <summary><strong>📂 Config, Theme & Data File Locations</strong></summary>
 
-- **Main config:** `~/.config/kaidy/kaidy.conf` *(macOS: `~/Library/Application Support/kaidy/kaidy.conf`, Windows: `%APPDATA%\kaidy\kaidy.conf`)*
-- **Theme overrides:** `~/.config/kaidy/theme.yaml` *(auto-created on first dashboard launch)*
-- **Data & history:** `~/.local/share/kaidy/` *(watch history, tracker tokens, metadata cache, backups)*
-- **Cover art cache:** `~/.cache/kaidy/images/` *(shared between TUI and Rofi)*
-- **Downloaded episodes:** `~/Videos/kaidy/` *(or current directory if `DownloadToWorkingDirectory=true`)*
+| File / Folder | Linux Path | Purpose |
+| :--- | :--- | :--- |
+| **Main config** | `~/.config/kaidy/kaidy.conf` | Playback, tracker, appearance, update & privacy options *(macOS: `~/Library/Application Support/kaidy/`, Windows: `%APPDATA%\kaidy\`)* |
+| **Theme overrides** | `~/.config/kaidy/theme.yaml` | Custom palette hex codes and preset override |
+| **Keyboard shortcuts** | `~/.config/kaidy/keybindings.json` | User-customized dashboard and Now Playing hotkeys |
+| **Discord RPC config** | `~/.config/kaidy/discord_rpc.json` | DRP presets, custom line templates, timestamps, Client ID |
+| **Custom sources** | `~/.config/kaidy/custom_sources.json` | User-added Consumet and CLI stream providers |
+| **Data & stats** | `~/.local/share/kaidy/` | History (`kaidy_history.txt`), tokens, `provider_stats.json`, update cache |
+| **Cover art cache** | `~/.cache/kaidy/images/` | Shared cover cache for TUI & Rofi |
+| **Downloads** | `~/Videos/kaidy/` | Saved episodes *(or current directory if `DownloadToWorkingDirectory=true`)* |
 
 Example `~/.config/kaidy/theme.yaml`:
 ```yaml
@@ -316,12 +299,13 @@ download_accent: "#ff6699"
 kaidy                         # Launch multi-pane dashboard TUI (opens on Watch)
 kaidy -setup                  # Open the interactive Setup Wizard
 kaidy -n 5 "solo leveling"    # Jump straight to Episode 5 without menus
-kaidy -nh                     # Private session (no AniList/MAL updates, no local history)
+kaidy -nh                     # Private session (no AniList/MAL updates, no local history, no DRP)
 kaidy -no-discord             # Disable Discord Rich Presence for this session
 kaidy -rofi -image-preview    # Launch Rofi with cover art icon grid
 kaidy -vlc                    # Use VLC instead of MPV
 kaidy -c                      # Continue last watched anime
 kaidy -quality 720p           # Override preferred stream quality (default: best)
+kaidy -u                      # Self-update to the latest GitHub Release
 ```
 
 <details>
@@ -329,50 +313,44 @@ kaidy -quality 720p           # Override preferred stream quality (default: best
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
-| `-setup` | `false` | Run the interactive Setup Wizard (Tracker, Theme, UI Scale, DRP, Icon) |
-| `-classic` | `false` | Use compact classic fuzzy-list TUI instead of the multi-pane dashboard |
-| `-rofi` / `-no-rofi` | `false` | Enable / disable Rofi menu frontend |
+| `-setup` | `false` | Run the interactive Setup Wizard |
+| `-classic` | `false` | Launch compact classic fuzzy-list TUI instead of the dashboard |
+| `-rofi` / `-no-rofi` | `false` | Enable / disable Rofi selection frontend |
 | `-image-preview` / `-no-image-preview` | `false` | Enable / disable Rofi cover art previews |
-| `-n` | `0` | Direct episode jump when paired with a search query (e.g. `kaidy -n 5 "title"`) |
+| `-n` | `0` | Direct episode jump when paired with a query (e.g. `kaidy -n 5 "title"`) |
 | `-nh` / `-no-history` / `-private` | `false` | Private session: disables tracker sync, local history, and Discord RPC |
-| `-hide-mature` / `-show-mature` | `true` / `false` | Hide (default) or show mature / 18+ entries across front pages & searches |
+| `-hide-mature` / `-show-mature` | `true` / `false` | Hide (default) or show mature / 18+ entries across Library & searches |
 | `-quality` | `best` | Preferred stream & download quality: `best`, `1080p`, `720p`, `480p`, `360p`, `worst` |
 | `-theme` | `kaizen` | Theme preset: `kaizen`, `catppuccin`, `tokyo-night`, `nord`, `dracula` |
 | `-image-protocol` | `auto` | Inline cover protocol: `auto`, `kitty`, `sixel`, `ueberzug`, `halfblock`, `ascii`, `off` |
 | `-metadata-source` | `auto` | Synopsis, score, and details source (`auto`, `anilist`, `myanimelist`) |
-| `-player` / `-vlc` | `mpv` / `false` | Media player binary (`mpv`, `vlc`, `iina`) or `-vlc` shortcut |
+| `-player` / `-vlc` | `mpv` / `false` | Video player binary (`mpv`, `vlc`, `iina`) or `-vlc` shortcut |
 | `-download-dir` | `$HOME/Videos/kaidy` | Base folder for downloaded episodes |
 | `-sub` / `-dub` | `sub` | Preferred audio track |
 | `-softsub` / `-hardsub` | `ask` | Preferred subtitle style when both exist |
 | `-skip-op` / `-skip-ed` | `true` | Auto-skip openings / endings via AniSkip |
 | `-skip-filler` / `-skip-recap` | `true` | Skip filler / recap episodes via Jikan |
-| `-percentage-to-mark-complete` | `85` | Watch percentage (`0`–`100`) to mark episode completed |
-| `-discord-presence` / `-no-discord` | `true` / `false` | Enable/disable Discord Rich Presence |
-| `-discord-disable-adult` | `true` | Automatically suppress Discord Rich Presence while watching 18+ / mature anime |
-| `-vim-keys` | `false` | Enable Vim motions (`j`/`k`/`h`/`l`, `/`) in classic selection menus |
-| `-install-icon` / `-remove-icon` | `false` | Add or remove Kaidy's Start Menu / App Launcher icon |
-| `-storage-path` | `$HOME/.local/share/kaidy` | Data, history, and cache directory |
+| `-percentage-to-mark-complete` | `85` | Watch percentage (`0`–`100`) required to mark an episode complete |
+| `-discord-presence` / `-no-discord` | `true` / `false` | Enable / disable Discord Rich Presence |
+| `-discord-disable-adult` | `true` | Suppress Discord Rich Presence while watching 18+ / mature anime |
+| `-vim-keys` | `false` | Enable Vim motions (`j`/`k`/`h`/`l`, `/`) in classic menus |
+| `-install-icon` / `-remove-icon` | `false` | Install or remove Kaidy's Start Menu / App Launcher icon |
+| `-storage-path` | `$HOME/.local/share/kaidy` | Data, history, stats, and cache directory |
 | `-new` / `-current` / `-c` | `false` | Add new anime · Open Watching list · Continue last watched |
-| `-e` / `-change-token` / `-u` / `-v` | `false` | Edit config · Re-auth tracker · Self-update · Print version |
+| `-e` / `-change-token` / `-u` / `-v` | `false` | Edit config · Re-auth tracker · Self-update · Print version & update status |
 
 </details>
 
 <details>
-<summary><strong>🧩 Architecture & Verification</strong></summary>
+<summary><strong>🧩 Architecture Overview</strong></summary>
 
 ```mermaid
 flowchart LR
-    UI["3 Frontends: Dashboard TUI · Rofi · Classic List"] --> Bridge["Engine & TUI Bridge"]
-    Bridge --> Resolvers["Modular Multi-Source Resolver + HLSVerify"]
+    UI["3 Frontends: Dashboard TUI · Rofi · Classic List"] --> Bridge["Core Engine & TUI Bridge"]
+    Bridge --> Resolvers["Smart & Custom Sources + HLSVerify"]
     Bridge --> Trackers["AniList · MyAnimeList · Dual-Sync · Local History"]
     Bridge --> DL["MP4 + HLS Downloader (AES-128 & ffmpeg remux)"]
     Bridge --> Player["MPV · VLC · IINA · AniSkip · Jikan · Discord RPC"]
-```
-
-Run verification tests:
-```bash
-go vet ./...
-go test -race -count=1 ./...
 ```
 
 </details>
@@ -391,11 +369,11 @@ go test -race -count=1 ./...
 
 ## 💖 Credits & Made With Love
 
-Kaidy is standing on the shoulders of awesome open-source anime CLI & TUI projects:
+Kaidy is built with gratitude on top of pioneering open-source anime CLI & TUI projects:
 
 - **[curd](https://github.com/Wraient/curd)** by **Wraient** — core Go streaming engine, MPV JSON IPC & playlist controller, AniList/MyAnimeList dual-sync, AniSkip, Jikan filler skipping, Discord RPC, and Rofi mode.
 - **[Kaizen](https://github.com/serene-brew/Kaizen)** by **Serene Brew** — inspiration for the multi-pane Bubble Tea dashboard layout, `InfoBox` + inline cover art UX, Sakura ASCII aesthetics, and built-in Download Manager.
-- **[jerry](https://github.com/justchokingaround/jerry)** by **justchokingaround** — the classic shell predecessor that pioneered AniList-tracked CLI anime streaming, Rofi cover previews, and MPV progress syncing.
+- **[jerry](https://github.com/justchokingaround/jerry)** by **justchokingaround** — classic shell predecessor that pioneered AniList-tracked CLI anime streaming, Rofi cover previews, and MPV progress syncing.
 - **[ani-cli](https://github.com/pystardust/ani-cli)** by **pystardust** — foundational inspiration for terminal-first anime streaming.
 
 <div align="center">

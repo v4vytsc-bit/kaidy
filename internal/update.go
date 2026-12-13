@@ -22,7 +22,7 @@ import (
 const (
 	defaultUpdateRepo          = "v4vytsc-bit/kaidy"
 	updatePendingFileName      = "update_pending.json"
-	backgroundUpdateIdleDelay  = 4 * time.Second
+	backgroundUpdateIdleDelay  = 2 * time.Second
 	defaultRemindLaterDuration = 24 * time.Hour
 	maxReleaseNotesRunes       = 1200
 )
@@ -70,7 +70,117 @@ type githubReleaseAPI struct {
 	} `json:"assets"`
 }
 
-var backgroundUpdateOnce sync.Once
+var (
+	backgroundUpdateOnce sync.Once
+	updateNoticeMu       sync.RWMutex
+	liveUpdateVersion    string
+	updateNoticeSubs     = make(map[int]chan string)
+	updateNoticeNextID   int
+)
+
+func notifyUpdateAvailable(ver string) {
+	ver = normalizeReleaseVersion(ver)
+	updateNoticeMu.Lock()
+	liveUpdateVersion = ver
+	subs := make([]chan string, 0, len(updateNoticeSubs))
+	for _, ch := range updateNoticeSubs {
+		subs = append(subs, ch)
+	}
+	updateNoticeMu.Unlock()
+
+	if ver == "" {
+		return
+	}
+	for _, ch := range subs {
+		select {
+		case ch <- ver:
+		default:
+		}
+	}
+}
+
+func clearLiveUpdateNotice() {
+	updateNoticeMu.Lock()
+	liveUpdateVersion = ""
+	updateNoticeMu.Unlock()
+}
+
+// SubscribeUpdateNotice returns a receive-only channel that fires when the background
+// update checker finds a newer GitHub release during the current run.
+func SubscribeUpdateNotice() (<-chan string, func()) {
+	ch := make(chan string, 1)
+	updateNoticeMu.Lock()
+	id := updateNoticeNextID
+	updateNoticeNextID++
+	updateNoticeSubs[id] = ch
+	live := liveUpdateVersion
+	updateNoticeMu.Unlock()
+
+	if live != "" {
+		select {
+		case ch <- live:
+		default:
+		}
+	}
+
+	unsub := func() {
+		updateNoticeMu.Lock()
+		delete(updateNoticeSubs, id)
+		updateNoticeMu.Unlock()
+	}
+	return ch, unsub
+}
+
+// AvailableUpdateVersion returns a newer release version if one has been detected
+// (either in-memory during this run or cached in StoragePath/update_pending.json),
+// respecting CheckUpdates and SkippedVersion without performing network I/O.
+func AvailableUpdateVersion(config *KaidyConfig, currentVersion string) string {
+	if config != nil && !config.CheckUpdates {
+		return ""
+	}
+	storagePath := ""
+	if config != nil {
+		storagePath = config.StoragePath
+	}
+	state := loadUpdatePendingState(storagePath)
+
+	updateNoticeMu.RLock()
+	live := liveUpdateVersion
+	updateNoticeMu.RUnlock()
+
+	if live != "" && isUpdateNewer(live, currentVersion) {
+		if normalizeReleaseVersion(state.SkippedVersion) != normalizeReleaseVersion(live) {
+			return normalizeReleaseVersion(live)
+		}
+		return ""
+	}
+	if !state.Available || strings.TrimSpace(state.LatestVersion) == "" {
+		return ""
+	}
+	if !isUpdateNewer(state.LatestVersion, currentVersion) {
+		return ""
+	}
+	if normalizeReleaseVersion(state.SkippedVersion) == normalizeReleaseVersion(state.LatestVersion) {
+		return ""
+	}
+	return normalizeReleaseVersion(state.LatestVersion)
+}
+
+// CachedAvailableUpdate reads existing config/state without creating config files or hitting GitHub.
+func CachedAvailableUpdate(configFilePath, currentVersion string) string {
+	cfg := KaidyConfig{CheckUpdates: true, StoragePath: GetStoragePath()}
+	if strings.TrimSpace(configFilePath) != "" {
+		if cfgMap, err := LoadConfigFromFile(configFilePath); err == nil {
+			if raw, ok := cfgMap["CheckUpdates"]; ok {
+				cfg.CheckUpdates = strings.EqualFold(strings.TrimSpace(raw), "true")
+			}
+			if raw, ok := cfgMap["StoragePath"]; ok && strings.TrimSpace(raw) != "" {
+				cfg.StoragePath = raw
+			}
+		}
+	}
+	return AvailableUpdateVersion(&cfg, currentVersion)
+}
 
 func updatePendingPath(storagePath string) string {
 	if strings.TrimSpace(storagePath) == "" {
@@ -357,6 +467,7 @@ func updateKaidyAtPath(repo, currentVersion, executablePath string) (UpdateResul
 			_ = saveUpdatePendingState(cfg.StoragePath, state)
 		}
 	}
+	clearLiveUpdateNotice()
 
 	res.Updated = true
 	return res, nil
@@ -420,11 +531,13 @@ func checkForUpdateInBackground(config *KaidyConfig, currentVersion string) erro
 
 	if state.SkippedVersion != "" && normalizeReleaseVersion(state.SkippedVersion) == latest {
 		state.Available = false
+		clearLiveUpdateNotice()
 		return saveUpdatePendingState(storagePath, state)
 	}
 
 	if !isUpdateNewer(latest, currentVersion) {
 		state.Available = false
+		clearLiveUpdateNotice()
 		return saveUpdatePendingState(storagePath, state)
 	}
 
@@ -436,7 +549,12 @@ func checkForUpdateInBackground(config *KaidyConfig, currentVersion string) erro
 		}
 	}
 	Log(fmt.Sprintf("Update available: %s → %s", currentVersion, latest))
-	return saveUpdatePendingState(storagePath, state)
+	if err := saveUpdatePendingState(storagePath, state); err != nil {
+		notifyUpdateAvailable(latest)
+		return err
+	}
+	notifyUpdateAvailable(latest)
+	return nil
 }
 
 func pendingUpdateShouldPrompt(config *KaidyConfig, currentVersion string, state updatePendingState) bool {

@@ -294,6 +294,53 @@ jobs:
           draft: false
           prerelease: false
           generate_release_notes: true
+          body: |
+            ## About Kaidy
+
+            **Kaidy** is a fast, lightweight, ad-free multi-pane terminal dashboard for watching anime, downloading episodes (MP4 & HLS), and syncing progress with **AniList** and **MyAnimeList** — with zero telemetry, zero ads, and full keyboard + mouse control.
+
+            ### Highlights
+            - **Three UI Frontends:** Multi-pane **Dashboard TUI** (default), **Rofi** (`-rofi`) icon grid, and **Classic** (`-classic`) fuzzy list.
+            - **Smart & Custom Sources:** Automatic latency/health ranking (`Auto` or `Manual`), per-anime source remapping, and user-defined custom sources (`P` in Settings).
+            - **Inline HD Cover Art & Privacy:** Kitty, Sixel, Überzug++, or Quadrant TrueColor covers, privacy-first **Watch** startup tab, **Hide Mature Content** & **Hide R-17+/18+ Covers** (`v` to reveal), and private no-history sessions (`kaidy -nh`).
+            - **Trackers, Skips & Discord RPC:** AniList, MyAnimeList, Dual-Sync, local history, AniSkip OP/ED skip, Jikan filler/recap skip, and customizable Discord Rich Presence (`D` in Settings).
+
+            ---
+
+            ### ⚡ Quick 1-Command Install
+
+            **Linux & macOS**
+            ```bash
+            curl -fsSL https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/install.sh | bash
+            ```
+
+            **Windows (PowerShell)**
+            ```powershell
+            $dir="$env:LOCALAPPDATA\kaidy"; New-Item -ItemType Directory -Force -Path $dir | Out-Null; Invoke-WebRequest -Uri "https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-windows-x86_64.exe" -OutFile "$dir\kaidy.exe"; $p=[Environment]::GetEnvironmentVariable("Path","User"); if ($p -notlike "*$dir*") { [Environment]::SetEnvironmentVariable("Path","$p;$dir","User") }; Write-Host "Installed! Restart terminal and run: kaidy"
+            ```
+            *(Or download **`kaidy-windows-installer.exe`** below for a guided Windows installer that includes `mpv`.)*
+
+            **Update Anytime**
+            ```bash
+            kaidy -u
+            ```
+
+            ---
+
+            ### 📦 Which File Should I Download?
+
+            | Platform | Asset | Best For |
+            | :--- | :--- | :--- |
+            | **Windows** | `kaidy-windows-installer.exe` | Guided setup wizard *(bundles `mpv`)* |
+            | **Windows** | `kaidy-windows-x86_64.exe` | Portable single executable |
+            | **macOS** | `kaidy-macos-universal.dmg` | Apple Silicon (M1–M4) & Intel `.dmg` app bundle |
+            | **macOS** | `kaidy-macos-universal` | Direct CLI binary & `kaidy -u` |
+            | **Ubuntu / Debian** | `kaidy-linux-x86_64.deb` | `sudo apt install ./kaidy-linux-x86_64.deb` |
+            | **Fedora / RHEL** | `kaidy-linux-x86_64.rpm` | `sudo dnf install ./kaidy-linux-x86_64.rpm` |
+            | **Any Linux** | `kaidy-linux-x86_64.AppImage` | Portable AppImage *(no root needed)* |
+            | **Linux CLI / Arch** | `kaidy-linux-x86_64` / `kaidy-linux-arm64` | Standalone binary & `install.sh` |
+
+            ---
           files: |
             releases/kaidy-${{ env.KAIDY_VERSION }}/linux/*
             releases/kaidy-${{ env.KAIDY_VERSION }}/macos/*

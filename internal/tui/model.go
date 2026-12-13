@@ -31,6 +31,8 @@ var tabNames = []string{"Watch", "Library", "Downloads", "Settings"}
 
 var libraryCategories = []string{"Watching", "Planning", "Completed", "Paused", "Dropped", "Rewatching"}
 
+var settingsCategories = []string{"All", "Appearance", "Playback", "Sources", "Downloads", "Privacy & DRP", "Controls & System"}
+
 // BrowseFocus identifies which pane has focus inside the Browse tab.
 type BrowseFocus int
 
@@ -80,6 +82,9 @@ type entrySavedMsg struct {
 type browserOpenedMsg struct {
 	err error
 }
+type updateAvailableMsg struct {
+	version string
+}
 
 // Model is the root Bubble Tea model for Kaidy's Kaizen-inspired dashboard.
 type Model struct {
@@ -101,6 +106,7 @@ type Model struct {
 	sourcesEditor     *sourcesEditorModal
 	keybindingsEditor *keybindingsEditorModal
 	keys              KeyBindings
+	updateAvailable   string
 	statusMsg         string
 	statusErr         bool
 
@@ -140,9 +146,12 @@ type Model struct {
 	dlTicking  bool
 
 	// Settings tab state
-	settingsCursor  int
-	settingsEditing bool
-	settingsInput   textinput.Model
+	settingsCatIdx    int
+	settingsCursor    int
+	settingsEditing   bool
+	settingsInput     textinput.Model
+	settingsFiltering bool
+	settingsFilter    textinput.Model
 
 	// Exit / handoff action
 	result ActionResult
@@ -183,6 +192,11 @@ func NewModelWithSnapshot(b Backend, snap *ViewSnapshot) Model {
 	setIn.CharLimit = 240
 	setIn.Width = 28
 
+	setFilter := textinput.New()
+	setFilter.Placeholder = "Filter settings..."
+	setFilter.CharLimit = 80
+	setFilter.Width = 24
+
 	keys := LoadKeyBindings(b.ThemeConfigDir())
 
 	lib := b.LoadLibrary()
@@ -219,10 +233,12 @@ func NewModelWithSnapshot(b Backend, snap *ViewSnapshot) Model {
 		browseFocus: FocusSearch,
 		searchInput: searchIn,
 		browseInfo:    browseInfo,
-		dlProgress:    prog,
-		keys:          keys,
-		settingsInput: setIn,
-		result:        ActionResult{Kind: ActionQuit},
+		dlProgress:     prog,
+		keys:           keys,
+		updateAvailable: strings.TrimSpace(b.AvailableUpdate()),
+		settingsInput:  setIn,
+		settingsFilter: setFilter,
+		result:         ActionResult{Kind: ActionQuit},
 	}
 
 	m.ensureActiveTabVisible()
@@ -441,6 +457,9 @@ func (m Model) Init() tea.Cmd {
 	if ch := m.backend.LibraryUpdates(); ch != nil {
 		cmds = append(cmds, waitForLibraryUpdate(ch))
 	}
+	if ch := m.backend.UpdateNotices(); ch != nil {
+		cmds = append(cmds, waitForUpdateNotice(ch))
+	}
 	if m.activeTab == TabLibrary {
 		if cmd := m.loadLibrarySelectionCmd(); cmd != nil {
 			cmds = append(cmds, cmd)
@@ -476,6 +495,16 @@ func waitForLibraryUpdate(ch <-chan LibrarySnapshot) tea.Cmd {
 	}
 }
 
+func waitForUpdateNotice(ch <-chan string) tea.Cmd {
+	return func() tea.Msg {
+		ver, ok := <-ch
+		if !ok {
+			return nil
+		}
+		return updateAvailableMsg{version: ver}
+	}
+}
+
 func downloadTickCmd() tea.Cmd {
 	return tea.Tick(200*time.Millisecond, func(time.Time) tea.Msg {
 		return downloadTickMsg{}
@@ -489,7 +518,7 @@ func (m Model) isTyping() bool {
 	if m.activeTab == TabLibrary && m.libFiltering && m.libFilter.Focused() {
 		return true
 	}
-	if m.activeTab == TabSettings && m.settingsEditing && m.settingsInput.Focused() {
+	if m.activeTab == TabSettings && ((m.settingsEditing && m.settingsInput.Focused()) || (m.settingsFiltering && m.settingsFilter.Focused())) {
 		return true
 	}
 	return false
@@ -668,6 +697,19 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.setStatus("Open browser failed: "+msg.err.Error(), true)
 		} else {
 			m.setStatus("Opened anime page in browser", false)
+		}
+		return m, nil
+
+	case updateAvailableMsg:
+		ver := strings.TrimSpace(msg.version)
+		if ver != "" {
+			m.updateAvailable = ver
+			if !m.loading && !m.statusErr {
+				m.setStatus(fmt.Sprintf("⬆ Update v%s available — run kaidy -u to update", ver), false)
+			}
+		}
+		if ch := m.backend.UpdateNotices(); ch != nil {
+			return m, waitForUpdateNotice(ch)
 		}
 		return m, nil
 
@@ -884,6 +926,19 @@ func (m Model) handleTypingKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.syncLibrarySelection()
 		return m, cmd
 	}
+	if m.activeTab == TabSettings && m.settingsFiltering {
+		switch key {
+		case "esc", "enter":
+			m.settingsFilter.Blur()
+			m.settingsFiltering = false
+			m.settingsCursor = 0
+			return m, nil
+		}
+		var cmd tea.Cmd
+		m.settingsFilter, cmd = m.settingsFilter.Update(msg)
+		m.settingsCursor = 0
+		return m, cmd
+	}
 	if m.activeTab == TabSettings && m.settingsEditing {
 		switch key {
 		case "esc":
@@ -894,8 +949,7 @@ func (m Model) handleTypingKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "enter":
 			m.settingsEditing = false
 			m.settingsInput.Blur()
-			if m.settingsCursor >= 0 && m.settingsCursor < len(settingsRows) && settingsRows[m.settingsCursor].setText != nil {
-				row := settingsRows[m.settingsCursor]
+			if row, ok := m.currentSettingRow(); ok && row.setText != nil {
 				prevMeta := normalizeSettingsMetadataSource(m.settings.MetadataSource)
 				prevLang := normalizeSettingsAnimeNameLanguage(m.settings.AnimeNameLanguage)
 				prevScale := normalizeSettingsUIScale(m.settings.UIScale)
@@ -1290,13 +1344,16 @@ func normalizeSettingsAnimeNameLanguage(raw string) string {
 }
 
 type settingRow struct {
-	label    string
-	value    func(SettingsState) string
-	apply    func(*SettingsState)
-	step     func(*SettingsState, int)
-	textEdit bool
-	getText  func(SettingsState) string
-	setText  func(*SettingsState, string)
+	label       string
+	category    string
+	description string
+	hint        string
+	value       func(SettingsState) string
+	apply       func(*SettingsState)
+	step        func(*SettingsState, int)
+	textEdit    bool
+	getText     func(SettingsState) string
+	setText     func(*SettingsState, string)
 }
 
 func cycleOption(cur string, order []string, delta int, fallback string) string {
@@ -1311,36 +1368,51 @@ func cycleOption(cur string, order []string, delta int, fallback string) string 
 
 var settingsRows = []settingRow{
 	{
-		label: "Theme Preset",
-		value: func(s SettingsState) string { return theme.NormalizePreset(s.Theme) },
+		label:       "Theme Preset",
+		category:    "Appearance",
+		description: "Switches Kaidy's color palette across all tabs, tables, pills, and modals immediately.",
+		hint:        "←/→ or Enter to cycle presets",
+		value:       func(s SettingsState) string { return theme.NormalizePreset(s.Theme) },
 		step: func(s *SettingsState, d int) {
 			presets := theme.PresetNames()
 			s.Theme = cycleOption(theme.NormalizePreset(s.Theme), presets, d, presets[0])
 		},
 	},
 	{
-		label: "UI Scale (Text Density)",
-		value: func(s SettingsState) string { return normalizeSettingsUIScale(s.UIScale) },
+		label:       "UI Scale (Text Density)",
+		category:    "Appearance",
+		description: "Controls padding, row spacing, and cover art proportions (compact, normal, or large).",
+		hint:        "←/→ or Enter to cycle scale",
+		value:       func(s SettingsState) string { return normalizeSettingsUIScale(s.UIScale) },
 		step: func(s *SettingsState, d int) {
 			s.UIScale = cycleOption(normalizeSettingsUIScale(s.UIScale), []string{"compact", "normal", "large"}, d, "normal")
 		},
 	},
 	{
-		label: "Cover Image Protocol",
-		value: func(s SettingsState) string { return string(cover.NormalizeProtocol(s.ImageProtocol)) },
+		label:       "Cover Image Protocol",
+		category:    "Appearance",
+		description: "Selects how anime cover art renders inside the terminal (auto picks best supported protocol).",
+		hint:        "←/→ or Enter to cycle protocol",
+		value:       func(s SettingsState) string { return string(cover.NormalizeProtocol(s.ImageProtocol)) },
 		step: func(s *SettingsState, d int) {
 			s.ImageProtocol = cycleOption(string(cover.NormalizeProtocol(s.ImageProtocol)), []string{"auto", "ueberzug", "kitty", "sixel", "halfblock", "ascii", "off"}, d, "auto")
 		},
 	},
 	{
-		label: "Synopsis & Score Source",
-		value: func(s SettingsState) string { return normalizeSettingsMetadataSource(s.MetadataSource) },
+		label:       "Synopsis & Score Source",
+		category:    "Sources",
+		description: "Chooses whether synopses, community scores, and studios load from AniList or MyAnimeList.",
+		hint:        "←/→ or Enter to cycle metadata source",
+		value:       func(s SettingsState) string { return normalizeSettingsMetadataSource(s.MetadataSource) },
 		step: func(s *SettingsState, d int) {
 			s.MetadataSource = cycleOption(normalizeSettingsMetadataSource(s.MetadataSource), []string{"auto", "anilist", "myanimelist"}, d, "auto")
 		},
 	},
 	{
-		label: "Manage Sources (Smart / Custom)...",
+		label:       "Manage Sources (Smart / Custom)...",
+		category:    "Sources",
+		description: "Switch Auto Smart Sources (latency & success ranking) vs Manual priority, reorder providers, or add custom endpoints.",
+		hint:        "Enter or P to open Sources Manager",
 		value: func(s SettingsState) string {
 			mode := "Auto"
 			if strings.EqualFold(strings.TrimSpace(s.ProviderOrderMode), "manual") {
@@ -1350,11 +1422,17 @@ var settingsRows = []settingRow{
 		},
 	},
 	{
-		label: "Edit Keyboard Shortcuts...",
-		value: func(_ SettingsState) string { return "[Customize] →" },
+		label:       "Edit Keyboard Shortcuts...",
+		category:    "Controls & System",
+		description: "Customize single-key dashboard and Now Playing shortcuts stored in keybindings.json.",
+		hint:        "Enter or K to open Shortcuts Editor",
+		value:       func(_ SettingsState) string { return "[Customize] →" },
 	},
 	{
-		label: "Stream Quality",
+		label:       "Stream Quality",
+		category:    "Playback",
+		description: "Preferred stream & download resolution; best automatically picks the highest working quality without errors.",
+		hint:        "←/→ or Enter to step quality",
 		value: func(s SettingsState) string {
 			if strings.TrimSpace(s.StreamQuality) == "" {
 				return "best"
@@ -1370,7 +1448,10 @@ var settingsRows = []settingRow{
 		},
 	},
 	{
-		label: "Video Player",
+		label:       "Video Player",
+		category:    "Playback",
+		description: "External media player used for playback: mpv (recommended, IPC progress + AniSkip), vlc, or iina (macOS).",
+		hint:        "←/→ or Enter to cycle player",
 		value: func(s SettingsState) string {
 			p := strings.ToLower(strings.TrimSpace(s.Player))
 			if p == "" {
@@ -1387,8 +1468,11 @@ var settingsRows = []settingRow{
 		},
 	},
 	{
-		label: "Preferred Audio (Sub/Dub)",
-		value: func(s SettingsState) string { return s.SubOrDub },
+		label:       "Preferred Audio (Sub/Dub)",
+		category:    "Playback",
+		description: "Default audio stream preference when launching episodes via Quick Watch or Continue.",
+		hint:        "Enter / ← / → to toggle sub/dub",
+		value:       func(s SettingsState) string { return s.SubOrDub },
 		apply: func(s *SettingsState) {
 			if s.SubOrDub == "dub" {
 				s.SubOrDub = "sub"
@@ -1398,15 +1482,21 @@ var settingsRows = []settingRow{
 		},
 	},
 	{
-		label: "Subtitle Style",
-		value: func(s SettingsState) string { return s.SubStyle },
+		label:       "Subtitle Style",
+		category:    "Playback",
+		description: "Chooses soft (toggleable track), hard (burned-in), or ask when providers offer both.",
+		hint:        "←/→ or Enter to cycle style",
+		value:       func(s SettingsState) string { return s.SubStyle },
 		step: func(s *SettingsState, d int) {
 			s.SubStyle = cycleOption(s.SubStyle, []string{"soft", "hard", "ask"}, d, "soft")
 		},
 	},
 	{
-		label: "Anime Title Language",
-		value: func(s SettingsState) string { return normalizeSettingsAnimeNameLanguage(s.AnimeNameLanguage) },
+		label:       "Anime Title Language",
+		category:    "Appearance",
+		description: "Displays anime and Related Anime titles in English or Romaji across Library, Watch, and Modals.",
+		hint:        "Enter / ← / → to toggle english/romaji",
+		value:       func(s SettingsState) string { return normalizeSettingsAnimeNameLanguage(s.AnimeNameLanguage) },
 		apply: func(s *SettingsState) {
 			if normalizeSettingsAnimeNameLanguage(s.AnimeNameLanguage) == "romaji" {
 				s.AnimeNameLanguage = "english"
@@ -1416,7 +1506,10 @@ var settingsRows = []settingRow{
 		},
 	},
 	{
-		label: "Mark Complete Threshold",
+		label:       "Mark Complete Threshold",
+		category:    "Playback",
+		description: "Percentage of an episode watched before automatically updating tracker progress as completed (50%-100%).",
+		hint:        "←/→ to step by 5%",
 		value: func(s SettingsState) string {
 			pct := s.PercentageToMarkComplete
 			if pct <= 0 {
@@ -1439,7 +1532,10 @@ var settingsRows = []settingRow{
 		},
 	},
 	{
-		label: "Player Start Timeout",
+		label:       "Player Start Timeout",
+		category:    "Playback",
+		description: "Seconds to wait for MPV IPC socket initialization before failing over or timing out (10s-60s).",
+		hint:        "←/→ to step by 5s",
 		value: func(s SettingsState) string {
 			t := s.MpvPlaybackStartTimeout
 			if t <= 0 {
@@ -1462,8 +1558,11 @@ var settingsRows = []settingRow{
 		},
 	},
 	{
-		label:    "Download Directory",
-		textEdit: true,
+		label:       "Download Directory",
+		category:    "Downloads",
+		description: "Base folder where downloaded episodes are saved when Download to Working Dir is OFF.",
+		hint:        "Enter to edit path inline",
+		textEdit:    true,
 		value: func(s SettingsState) string {
 			if strings.TrimSpace(s.DownloadDir) == "" {
 				return "$HOME/Videos/kaidy"
@@ -1474,8 +1573,11 @@ var settingsRows = []settingRow{
 		setText: func(s *SettingsState, v string) { s.DownloadDir = strings.TrimSpace(v) },
 	},
 	{
-		label:    "Extra MPV Args",
-		textEdit: true,
+		label:       "Extra MPV Args",
+		category:    "Playback",
+		description: "Additional flags passed directly to MPV on launch (for example: --hwdec=auto or --fs).",
+		hint:        "Enter to edit flags inline",
+		textEdit:    true,
 		value: func(s SettingsState) string {
 			if strings.TrimSpace(s.MpvArgs) == "" {
 				return "(none)"
@@ -1486,88 +1588,139 @@ var settingsRows = []settingRow{
 		setText: func(s *SettingsState, v string) { s.MpvArgs = strings.TrimSpace(v) },
 	},
 	{
-		label: "Auto-Skip Openings (AniSkip)",
-		value: func(s SettingsState) string { return boolBadge(s.SkipOp) },
-		apply: func(s *SettingsState) { s.SkipOp = !s.SkipOp },
+		label:       "Auto-Skip Openings (AniSkip)",
+		category:    "Playback",
+		description: "Automatically seeks past anime opening theme timestamps supplied by AniSkip inside MPV.",
+		hint:        "Enter / ← / → to toggle ON/OFF",
+		value:       func(s SettingsState) string { return boolBadge(s.SkipOp) },
+		apply:       func(s *SettingsState) { s.SkipOp = !s.SkipOp },
 	},
 	{
-		label: "Auto-Skip Endings (AniSkip)",
-		value: func(s SettingsState) string { return boolBadge(s.SkipEd) },
-		apply: func(s *SettingsState) { s.SkipEd = !s.SkipEd },
+		label:       "Auto-Skip Endings (AniSkip)",
+		category:    "Playback",
+		description: "Automatically skips ending credits when AniSkip ending timestamps are available.",
+		hint:        "Enter / ← / → to toggle ON/OFF",
+		value:       func(s SettingsState) string { return boolBadge(s.SkipEd) },
+		apply:       func(s *SettingsState) { s.SkipEd = !s.SkipEd },
 	},
 	{
-		label: "Skip Filler Episodes (Jikan)",
-		value: func(s SettingsState) string { return boolBadge(s.SkipFiller) },
-		apply: func(s *SettingsState) { s.SkipFiller = !s.SkipFiller },
+		label:       "Skip Filler Episodes (Jikan)",
+		category:    "Playback",
+		description: "Detects filler episodes via MyAnimeList/Jikan metadata and prompts to skip over them.",
+		hint:        "Enter / ← / → to toggle ON/OFF",
+		value:       func(s SettingsState) string { return boolBadge(s.SkipFiller) },
+		apply:       func(s *SettingsState) { s.SkipFiller = !s.SkipFiller },
 	},
 	{
-		label: "Skip Recap Episodes (Jikan)",
-		value: func(s SettingsState) string { return boolBadge(s.SkipRecap) },
-		apply: func(s *SettingsState) { s.SkipRecap = !s.SkipRecap },
+		label:       "Skip Recap Episodes (Jikan)",
+		category:    "Playback",
+		description: "Detects recap episodes via Jikan metadata and skips them during continuous playback.",
+		hint:        "Enter / ← / → to toggle ON/OFF",
+		value:       func(s SettingsState) string { return boolBadge(s.SkipRecap) },
+		apply:       func(s *SettingsState) { s.SkipRecap = !s.SkipRecap },
 	},
 	{
-		label: "In-MPV Episode Playlist",
-		value: func(s SettingsState) string { return boolBadge(s.MpvEpisodePlaylist) },
-		apply: func(s *SettingsState) { s.MpvEpisodePlaylist = !s.MpvEpisodePlaylist },
+		label:       "In-MPV Episode Playlist",
+		category:    "Playback",
+		description: "Loads the season's episodes into MPV's playlist so pressing > / < advances inside MPV smoothly.",
+		hint:        "Enter / ← / → to toggle ON/OFF",
+		value:       func(s SettingsState) string { return boolBadge(s.MpvEpisodePlaylist) },
+		apply:       func(s *SettingsState) { s.MpvEpisodePlaylist = !s.MpvEpisodePlaylist },
 	},
 	{
-		label: "Score on Completion",
-		value: func(s SettingsState) string { return boolBadge(s.ScoreOnCompletion) },
-		apply: func(s *SettingsState) { s.ScoreOnCompletion = !s.ScoreOnCompletion },
+		label:       "Score on Completion",
+		category:    "Playback",
+		description: "Prompts you to rate an anime on AniList/MAL right when you complete its final episode.",
+		hint:        "Enter / ← / → to toggle ON/OFF",
+		value:       func(s SettingsState) string { return boolBadge(s.ScoreOnCompletion) },
+		apply:       func(s *SettingsState) { s.ScoreOnCompletion = !s.ScoreOnCompletion },
 	},
 	{
-		label: "Remember MPV Speed",
-		value: func(s SettingsState) string { return boolBadge(s.SaveMpvSpeed) },
-		apply: func(s *SettingsState) { s.SaveMpvSpeed = !s.SaveMpvSpeed },
+		label:       "Remember MPV Speed",
+		category:    "Playback",
+		description: "Preserves your adjusted MPV playback speed across episodes in the same watching session.",
+		hint:        "Enter / ← / → to toggle ON/OFF",
+		value:       func(s SettingsState) string { return boolBadge(s.SaveMpvSpeed) },
+		apply:       func(s *SettingsState) { s.SaveMpvSpeed = !s.SaveMpvSpeed },
 	},
 	{
-		label: "Show [NEW] Episode Badges",
-		value: func(s SettingsState) string { return boolBadge(s.ShowNewEpisodes) },
-		apply: func(s *SettingsState) { s.ShowNewEpisodes = !s.ShowNewEpisodes },
+		label:       "Show [NEW] Episode Badges",
+		category:    "Appearance",
+		description: "Highlights airing shows in your Library with a [NEW] badge when unseen aired episodes are out.",
+		hint:        "Enter / ← / → to toggle ON/OFF",
+		value:       func(s SettingsState) string { return boolBadge(s.ShowNewEpisodes) },
+		apply:       func(s *SettingsState) { s.ShowNewEpisodes = !s.ShowNewEpisodes },
 	},
 	{
-		label: "Check Updates on Startup",
-		value: func(s SettingsState) string { return boolBadge(s.CheckUpdates) },
-		apply: func(s *SettingsState) { s.CheckUpdates = !s.CheckUpdates },
+		label:       "Check Updates on Startup",
+		category:    "Controls & System",
+		description: "Checks GitHub Releases in the background without slowing launch and surfaces live update notices.",
+		hint:        "Enter / ← / → to toggle ON/OFF",
+		value:       func(s SettingsState) string { return boolBadge(s.CheckUpdates) },
+		apply:       func(s *SettingsState) { s.CheckUpdates = !s.CheckUpdates },
 	},
 	{
-		label: "Discord Rich Presence (DRP)",
-		value: func(s SettingsState) string { return boolBadge(s.DiscordPresence) },
-		apply: func(s *SettingsState) { s.DiscordPresence = !s.DiscordPresence },
+		label:       "Discord Rich Presence (DRP)",
+		category:    "Privacy & DRP",
+		description: "Broadcasts current anime title, episode, and progress to Discord while watching.",
+		hint:        "Enter / ← / → to toggle ON/OFF",
+		value:       func(s SettingsState) string { return boolBadge(s.DiscordPresence) },
+		apply:       func(s *SettingsState) { s.DiscordPresence = !s.DiscordPresence },
 	},
 	{
-		label: "Disable DRP for 18+ Anime",
-		value: func(s SettingsState) string { return boolBadge(s.DiscordDisableAdult) },
-		apply: func(s *SettingsState) { s.DiscordDisableAdult = !s.DiscordDisableAdult },
+		label:       "Disable DRP for 18+ Anime",
+		category:    "Privacy & DRP",
+		description: "Automatically suppresses Discord Rich Presence whenever the active anime is rated 18+ or Adult.",
+		hint:        "Enter / ← / → to toggle ON/OFF",
+		value:       func(s SettingsState) string { return boolBadge(s.DiscordDisableAdult) },
+		apply:       func(s *SettingsState) { s.DiscordDisableAdult = !s.DiscordDisableAdult },
 	},
 	{
-		label: "Edit Discord Presence (DRP)...",
-		value: func(s SettingsState) string { return fmt.Sprintf("[%s] →", discordPresetDisplayName(s.DiscordPreset)) },
+		label:       "Edit Discord Presence (DRP)...",
+		category:    "Privacy & DRP",
+		description: "Configure DRP presets, custom line templates, playback timestamps, Client ID, and live preview.",
+		hint:        "Enter or D to open DRP Editor",
+		value:       func(s SettingsState) string { return fmt.Sprintf("[%s] →", discordPresetDisplayName(s.DiscordPreset)) },
 	},
 	{
-		label: "Download to Working Dir",
-		value: func(s SettingsState) string { return boolBadge(s.DownloadToWorkingDirectory) },
-		apply: func(s *SettingsState) { s.DownloadToWorkingDirectory = !s.DownloadToWorkingDirectory },
+		label:       "Download to Working Dir",
+		category:    "Downloads",
+		description: "Saves downloaded episodes inside the directory where kaidy was launched instead of Download Directory.",
+		hint:        "Enter / ← / → to toggle ON/OFF",
+		value:       func(s SettingsState) string { return boolBadge(s.DownloadToWorkingDirectory) },
+		apply:       func(s *SettingsState) { s.DownloadToWorkingDirectory = !s.DownloadToWorkingDirectory },
 	},
 	{
-		label: "Start Menu / App Icon",
-		value: func(s SettingsState) string { return boolBadge(s.StartMenuIcon) },
-		apply: func(s *SettingsState) { s.StartMenuIcon = !s.StartMenuIcon },
+		label:       "Start Menu / App Icon",
+		category:    "Controls & System",
+		description: "Controls whether Kaidy installs an application launcher entry and icon on your desktop.",
+		hint:        "Enter / ← / → to toggle ON/OFF",
+		value:       func(s SettingsState) string { return boolBadge(s.StartMenuIcon) },
+		apply:       func(s *SettingsState) { s.StartMenuIcon = !s.StartMenuIcon },
 	},
 	{
-		label: "Vim Keys (Classic Menus)",
-		value: func(s SettingsState) string { return boolBadge(s.VimKeys) },
-		apply: func(s *SettingsState) { s.VimKeys = !s.VimKeys },
+		label:       "Vim Keys (Classic Menus)",
+		category:    "Controls & System",
+		description: "Enables j/k/h/l and / navigation bindings inside classic fuzzy selection menus.",
+		hint:        "Enter / ← / → to toggle ON/OFF",
+		value:       func(s SettingsState) string { return boolBadge(s.VimKeys) },
+		apply:       func(s *SettingsState) { s.VimKeys = !s.VimKeys },
 	},
 	{
-		label: "Hide Mature Content",
-		value: func(s SettingsState) string { return boolBadge(s.HideMatureContent) },
-		apply: func(s *SettingsState) { s.HideMatureContent = !s.HideMatureContent },
+		label:       "Hide Mature Content",
+		category:    "Privacy & DRP",
+		description: "Hides 18+ / Adult titles from Watch searches and your Library front page by default.",
+		hint:        "Enter / ← / → to toggle ON/OFF",
+		value:       func(s SettingsState) string { return boolBadge(s.HideMatureContent) },
+		apply:       func(s *SettingsState) { s.HideMatureContent = !s.HideMatureContent },
 	},
 	{
-		label: "Hide R-17+/18+ Covers",
-		value: func(s SettingsState) string { return boolBadge(s.HideRestrictedCovers) },
-		apply: func(s *SettingsState) { s.HideRestrictedCovers = !s.HideRestrictedCovers },
+		label:       "Hide R-17+/18+ Covers",
+		category:    "Privacy & DRP",
+		description: "Replaces R-17+/18+ cover art with a safe placeholder until revealed with v.",
+		hint:        "Enter / ← / → to toggle ON/OFF",
+		value:       func(s SettingsState) string { return boolBadge(s.HideRestrictedCovers) },
+		apply:       func(s *SettingsState) { s.HideRestrictedCovers = !s.HideRestrictedCovers },
 	},
 }
 
@@ -1639,33 +1792,102 @@ func (m Model) finishSettingsChange(label, prevMeta, prevLang, prevScale string,
 	return m, nil
 }
 
+func (m Model) settingsRowsForCategory(cat string) []settingRow {
+	if cat == "" || cat == "All" {
+		return settingsRows
+	}
+	out := make([]settingRow, 0, len(settingsRows))
+	for _, r := range settingsRows {
+		if r.category == cat {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func (m Model) filteredSettingsRows() []settingRow {
+	idx := m.settingsCatIdx
+	if idx < 0 || idx >= len(settingsCategories) {
+		idx = 0
+	}
+	raw := m.settingsRowsForCategory(settingsCategories[idx])
+	q := strings.ToLower(strings.TrimSpace(m.settingsFilter.Value()))
+	if q == "" {
+		return raw
+	}
+	filtered := make([]settingRow, 0, len(raw))
+	for _, r := range raw {
+		val := strings.ToLower(r.value(m.settings))
+		if strings.Contains(strings.ToLower(r.label), q) ||
+			strings.Contains(strings.ToLower(r.category), q) ||
+			strings.Contains(strings.ToLower(r.description), q) ||
+			strings.Contains(val, q) {
+			filtered = append(filtered, r)
+		}
+	}
+	return filtered
+}
+
+func (m Model) currentSettingRow() (settingRow, bool) {
+	rows := m.filteredSettingsRows()
+	if len(rows) == 0 {
+		return settingRow{}, false
+	}
+	cur := m.settingsCursor
+	if cur < 0 {
+		cur = 0
+	}
+	if cur >= len(rows) {
+		cur = len(rows) - 1
+	}
+	return rows[cur], true
+}
+
 func (m Model) handleSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
+	rows := m.filteredSettingsRows()
 	switch key {
+	case m.keys.SearchFocus:
+		m.settingsFiltering = true
+		m.settingsFilter.Focus()
+		return m, textinput.Blink
+	case "esc":
+		if m.settingsFilter.Value() != "" {
+			m.settingsFilter.SetValue("")
+			m.settingsCursor = 0
+		}
+		return m, nil
+	case "h", "[":
+		m.settingsCatIdx = (m.settingsCatIdx + len(settingsCategories) - 1) % len(settingsCategories)
+		m.settingsCursor = 0
+		return m, nil
+	case "l", "]":
+		m.settingsCatIdx = (m.settingsCatIdx + 1) % len(settingsCategories)
+		m.settingsCursor = 0
+		return m, nil
 	case "up", "k":
 		if m.settingsCursor > 0 {
 			m.settingsCursor--
 		}
 	case "down", "j":
-		if m.settingsCursor+1 < len(settingsRows) {
+		if m.settingsCursor+1 < len(rows) {
 			m.settingsCursor++
 		}
-	case "left", "h", "right", "l", "enter", " ":
-		if m.settingsCursor < len(settingsRows) {
-			row := settingsRows[m.settingsCursor]
+	case "left", "right", "enter", " ":
+		if row, ok := m.currentSettingRow(); ok {
 			switch row.label {
 			case "Edit Discord Presence (DRP)...":
-				if key == "enter" || key == " " || key == "right" || key == "l" {
+				if key == "enter" || key == " " || key == "right" {
 					m.discordEditor = newDiscordEditorModal(m.settings, LoadDiscordRPCConfig(m.backend.ThemeConfigDir()))
 				}
 				return m, nil
 			case "Manage Sources (Smart / Custom)...":
-				if key == "enter" || key == " " || key == "right" || key == "l" {
+				if key == "enter" || key == " " || key == "right" {
 					m.sourcesEditor = newSourcesEditorModal(m.backend.LoadSources())
 				}
 				return m, nil
 			case "Edit Keyboard Shortcuts...":
-				if key == "enter" || key == " " || key == "right" || key == "l" {
+				if key == "enter" || key == " " || key == "right" {
 					m.keybindingsEditor = newKeybindingsEditorModal(m.keys)
 				}
 				return m, nil
@@ -1680,7 +1902,7 @@ func (m Model) handleSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			delta := 1
-			if key == "left" || key == "h" {
+			if key == "left" {
 				delta = -1
 			}
 			prevMeta := normalizeSettingsMetadataSource(m.settings.MetadataSource)
@@ -1723,6 +1945,8 @@ func (m *Model) onTabEntered() tea.Cmd {
 	m.libFiltering = false
 	m.settingsEditing = false
 	m.settingsInput.Blur()
+	m.settingsFiltering = false
+	m.settingsFilter.Blur()
 	m.libInfoFocus = false
 	m.libInfo.Blur()
 	m.browseInfo.Blur()
@@ -2032,6 +2256,7 @@ func (m *Model) resizeComponents() {
 	}
 	m.searchInput.Width = maxInt(20, m.width-34)
 	m.libFilter.Width = maxInt(16, m.width/3)
+	m.settingsFilter.Width = maxInt(14, minInt(28, m.width/4))
 	m.dlProgress.Width = maxInt(20, m.width/2-8)
 
 	// Library InfoBox dimensions.
@@ -2236,8 +2461,20 @@ func (m Model) renderHeader() string {
 	if qual == "" {
 		qual = "best"
 	}
-	rightMeta := m.styles.Muted.Render(fmt.Sprintf("v%s · %s · %s · %s", m.backend.Version(), m.settings.SubOrDub, qual, string(m.proto)))
+	rightText := fmt.Sprintf("v%s · %s · %s · %s", m.backend.Version(), m.settings.SubOrDub, qual, string(m.proto))
 	left := lipgloss.JoinHorizontal(lipgloss.Center, append([]string{brand, " "}, tabs...)...)
+
+	updateBadge := ""
+	if ver := strings.TrimSpace(m.updateAvailable); ver != "" {
+		shortBadge := "⬆ v" + ver
+		fullBadge := shortBadge + " (kaidy -u)"
+		if lipgloss.Width(left)+lipgloss.Width(fullBadge)+lipgloss.Width(rightText)+5 <= m.width {
+			updateBadge = m.styles.Warning.Render(fullBadge) + "  "
+		} else {
+			updateBadge = m.styles.Warning.Render(shortBadge) + "  "
+		}
+	}
+	rightMeta := updateBadge + m.styles.Muted.Render(rightText)
 
 	gap := m.width - lipgloss.Width(left) - lipgloss.Width(rightMeta) - 1
 	if gap < 1 {
@@ -2259,7 +2496,7 @@ func (m Model) renderStatusBar() string {
 	case TabDownloads:
 		left = fmt.Sprintf("j/k: select  •  p: pause/resume  •  x: cancel  •  c: clear finished  •  %s: help", m.keys.Help)
 	case TabSettings:
-		left = "←/→/Enter: edit  •  P: sources  •  K: keys  •  D: DRP  •  T: tracker  •  S: setup  •  C: classic"
+		left = fmt.Sprintf("←/→/Enter: edit  •  h/l: category  •  %s: filter  •  P: sources  •  K: keys  •  D: DRP  •  S: setup", m.keys.SearchFocus)
 	}
 
 	status := m.statusMsg
@@ -2590,72 +2827,134 @@ func (m Model) renderDownloadsTab() string {
 
 func (m Model) renderSettingsTab() string {
 	bodyH := maxInt(10, m.height-5)
+
+	// Category pills row (matching Library tab layout)
+	pills := make([]string, 0, len(settingsCategories))
+	for i, cat := range settingsCategories {
+		cnt := len(m.settingsRowsForCategory(cat))
+		lbl := fmt.Sprintf("%s (%d)", cat, cnt)
+		if i == m.settingsCatIdx {
+			pills = append(pills, m.styles.PillActive.Render(lbl))
+		} else {
+			pills = append(pills, m.styles.PillInactive.Render(lbl))
+		}
+	}
+	pillBar := lipgloss.JoinHorizontal(lipgloss.Center, pills...)
+	if m.settingsFiltering || m.settingsFilter.Value() != "" {
+		pillBar = lipgloss.JoinHorizontal(lipgloss.Center, pillBar, "  ", m.settingsFilter.View())
+	}
+
+	rows := m.filteredSettingsRows()
+	listPaneH := maxInt(8, bodyH-3)
+	narrow := m.width < 95
 	leftW := m.width / 2
-	if m.width < 90 {
+	if narrow {
 		leftW = m.width
 	}
 	rightW := m.width - leftW
 
-	lines := []string{m.styles.PaneTitle.Render("Settings (←/→/Enter to change, saved to kaidy.conf)"), ""}
+	cur := m.settingsCursor
+	if cur >= len(rows) {
+		cur = maxInt(0, len(rows)-1)
+	}
 	stride := m.listRowStride()
-	rowsVisible := maxInt(3, (bodyH-7)/stride)
-	start := scrollWindow(m.settingsCursor, rowsVisible, len(settingsRows))
-	end := minInt(len(settingsRows), start+rowsVisible)
-	for i := start; i < end; i++ {
-		row := settingsRows[i]
-		val := row.value(m.settings)
-		if i == m.settingsCursor && m.settingsEditing && row.textEdit {
-			line := fmt.Sprintf("  %-34s  %s", row.label, m.settingsInput.View())
-			lines = append(lines, m.styles.TableSelected.Width(leftW-4).Render(line))
-		} else {
-			line := fmt.Sprintf("  %-34s  %s", row.label, val)
-			if i == m.settingsCursor {
-				lines = append(lines, m.styles.TableSelected.Width(leftW-4).Render(line))
+	rowsVisible := maxInt(2, (listPaneH-4)/stride)
+	start := scrollWindow(cur, rowsVisible, len(rows))
+	end := minInt(len(rows), start+rowsVisible)
+
+	innerLeftW := maxInt(20, leftW-4)
+	valW := minInt(22, maxInt(14, innerLeftW/3))
+	labelW := maxInt(16, innerLeftW-valW-4)
+	headerLine := m.styles.TableHeader.Width(innerLeftW).Render(
+		fmt.Sprintf("  %-*s  %s", labelW, "Setting", "Value"),
+	)
+
+	var lines []string
+	lines = append(lines, headerLine)
+	if len(rows) == 0 {
+		lines = append(lines, "", m.styles.Muted.Render("  No matching settings. Press Esc to clear filter."))
+	} else {
+		for i := start; i < end; i++ {
+			row := rows[i]
+			val := row.value(m.settings)
+			if i == cur && m.settingsEditing && row.textEdit {
+				line := fmt.Sprintf("  %-*s  %s", labelW, truncateRunes(row.label, labelW), m.settingsInput.View())
+				lines = append(lines, m.styles.TableSelected.Width(innerLeftW).Render(line))
 			} else {
-				lines = append(lines, m.styles.Foreground.Render(line))
+				line := fmt.Sprintf("  %-*s  %-*s", labelW, truncateRunes(row.label, labelW), valW, truncateRunes(val, valW))
+				if i == cur {
+					lines = append(lines, m.styles.TableSelected.Width(innerLeftW).Render(line))
+				} else {
+					lines = append(lines, m.styles.Foreground.Render(line))
+				}
+			}
+			if stride > 1 && i+1 < end {
+				lines = append(lines, "")
 			}
 		}
-		if stride > 1 && i+1 < end {
-			lines = append(lines, "")
-		}
-	}
-	footer := "  P: Sources  •  K: Shortcuts  •  D: DRP  •  T: Tracker  •  S: Setup  •  C: Classic"
-	lines = append(lines, "", m.styles.Muted.Render(truncateRunes(footer, leftW-4)))
-	leftPane := m.styles.PaneActive.Width(leftW - 2).Height(bodyH - 2).Render(strings.Join(lines, "\n"))
-
-	if m.width < 90 {
-		return leftPane
 	}
 
-	themePath := theme.ThemeFilePath(m.backend.ThemeConfigDir())
-	metaBlock := lipgloss.JoinVertical(lipgloss.Left,
-		m.styles.Muted.Render(truncateRunes("UI Scale:         "+normalizeSettingsUIScale(m.settings.UIScale), rightW-6)),
-		m.styles.Muted.Render(truncateRunes("Font Zoom:        Ctrl+= / Ctrl+- / Ctrl+0 (terminal)", rightW-6)),
-		m.styles.Muted.Render(truncateRunes("Active Tracker:   "+m.settings.TrackingRemote, rightW-6)),
-		m.styles.Muted.Render(truncateRunes("Provider Stack:   "+m.settings.Provider, rightW-6)),
-		m.styles.Muted.Render(truncateRunes("Detected Images:  "+string(m.proto), rightW-6)),
-		m.styles.Muted.Render(truncateRunes("Theme File:       "+themePath, rightW-6)),
-	)
-	aboutParts := []string{
-		m.styles.AsciiArt.Render(cover.KaidyJapaneseASCII()),
-		"",
-		m.styles.Accent.Render("Kaidy v" + m.backend.Version()),
-		m.styles.Foreground.Render(truncateRunes("Fast terminal anime & tracker dashboard", rightW-6)),
-		"",
-		metaBlock,
+	leftPane := m.styles.PaneActive.Width(leftW - 2).Height(listPaneH - 2).Render(strings.Join(lines, "\n"))
+	if narrow {
+		return lipgloss.JoinVertical(lipgloss.Left, pillBar, leftPane)
 	}
-	if m.proto == cover.ProtocolHalfBlock {
-		aboutParts = append(aboutParts,
+
+	// Right pane: contextual Setting Inspector + Kaidy Status & Shortcuts
+	innerRightW := maxInt(24, rightW-4)
+	var inspector []string
+	if row, ok := m.currentSettingRow(); ok {
+		catBadge := m.styles.BadgeSub.Render("[" + row.category + "]")
+		inspector = append(inspector,
+			lipgloss.JoinHorizontal(lipgloss.Center, m.styles.Accent.Render(truncateRunes(row.label, innerRightW-len(row.category)-5)), "  ", catBadge),
 			"",
-			m.styles.Muted.Render(truncateRunes("Cover Tip: Current terminal lacks Kitty/Sixel graphics.", rightW-6)),
-			m.styles.Muted.Render(truncateRunes("For HD covers, try Konsole, Kitty, Ghostty, WezTerm, or Foot.", rightW-6)),
+			m.styles.PaneTitle.Render("Current Value: ")+m.styles.Foreground.Render(truncateRunes(row.value(m.settings), innerRightW-16)),
+			"",
+		)
+		if desc := strings.TrimSpace(row.description); desc != "" {
+			for _, dl := range strings.Split(wrapText(desc, innerRightW), "\n") {
+				inspector = append(inspector, m.styles.Foreground.Render(dl))
+			}
+		}
+		if row.hint != "" {
+			inspector = append(inspector, "", m.styles.BadgeSub.Render("▸ "+truncateRunes(row.hint, innerRightW-2)))
+		}
+	} else {
+		inspector = append(inspector,
+			m.styles.Accent.Render("Settings Inspector"),
+			"",
+			m.styles.Muted.Render("No setting matches the current filter."),
 		)
 	}
-	aboutContent := lipgloss.JoinVertical(lipgloss.Center, aboutParts...)
-	rightPane := m.styles.PaneInactive.Width(rightW - 2).Height(bodyH - 2).Render(
-		lipgloss.Place(rightW-4, bodyH-4, lipgloss.Center, lipgloss.Center, aboutContent),
+
+	divW := maxInt(10, innerRightW)
+	inspector = append(inspector, "", m.styles.Muted.Render(strings.Repeat("─", divW)), "")
+
+	verLine := m.styles.Accent.Render("Kaidy v" + m.backend.Version())
+	if ver := strings.TrimSpace(m.updateAvailable); ver != "" {
+		verLine += "  " + m.styles.Warning.Render("⬆ Update v"+ver+" available (run kaidy -u)")
+	}
+	themePath := theme.ThemeFilePath(m.backend.ThemeConfigDir())
+	inspector = append(inspector,
+		verLine,
+		m.styles.Muted.Render(truncateRunes("Tracker: "+m.settings.TrackingRemote+"  •  Stack: "+m.settings.Provider+" ("+strings.ToLower(defaultString(m.settings.ProviderOrderMode, "auto"))+")", innerRightW)),
+		m.styles.Muted.Render(truncateRunes("UI Scale: "+normalizeSettingsUIScale(m.settings.UIScale)+"  •  Covers: "+string(m.proto)+"  •  Zoom: Ctrl+= / Ctrl+-", innerRightW)),
+		m.styles.Muted.Render(truncateRunes("Theme File: "+themePath, innerRightW)),
+		"",
+		m.styles.Muted.Render(truncateRunes("Shortcuts: P Sources • K Keys • D DRP • T Tracker • S Setup • C Classic", innerRightW)),
 	)
-	return lipgloss.JoinHorizontal(lipgloss.Top, leftPane, rightPane)
+	if m.proto == cover.ProtocolHalfBlock {
+		inspector = append(inspector, m.styles.Muted.Render(truncateRunes("Cover Tip: For HD covers try Konsole, Kitty, Ghostty, WezTerm, or Foot.", innerRightW)))
+	}
+
+	rightPane := m.styles.PaneInactive.Width(rightW - 2).Height(listPaneH - 2).Render(strings.Join(inspector, "\n"))
+	return lipgloss.JoinVertical(lipgloss.Left, pillBar, lipgloss.JoinHorizontal(lipgloss.Top, leftPane, rightPane))
+}
+
+func defaultString(s, fallback string) string {
+	if strings.TrimSpace(s) == "" {
+		return fallback
+	}
+	return s
 }
 
 func normalizeSettingsUIScale(v string) string {

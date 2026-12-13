@@ -37,12 +37,14 @@ type TUIBridge struct {
 	databaseAnimes *[]Anime
 	version        string
 
-	dlManager *downloader.Manager
-	covers    *cover.Renderer
-	libCh     chan tui.LibrarySnapshot
-	closeOnce sync.Once
-	done      chan struct{}
-	startTab  string
+	dlManager   *downloader.Manager
+	covers      *cover.Renderer
+	libCh       chan tui.LibrarySnapshot
+	updateCh    <-chan string
+	unsubUpdate func()
+	closeOnce   sync.Once
+	done        chan struct{}
+	startTab    string
 
 	detailsMu    sync.RWMutex
 	detailsCache map[string]tui.AnimeItem
@@ -89,6 +91,9 @@ func NewTUIBridge(config *KaidyConfig, configPath string, user *User, databaseAn
 		b.libCh = make(chan tui.LibrarySnapshot, 4)
 		go b.forwardLibraryUpdates()
 	}
+	if !IsPrivateSession() && config != nil && config.CheckUpdates {
+		b.updateCh, b.unsubUpdate = SubscribeUpdateNotice()
+	}
 
 	return b
 }
@@ -97,6 +102,9 @@ func NewTUIBridge(config *KaidyConfig, configPath string, user *User, databaseAn
 func (b *TUIBridge) Close() {
 	b.closeOnce.Do(func() {
 		close(b.done)
+		if b.unsubUpdate != nil {
+			b.unsubUpdate()
+		}
 		if b.dlManager != nil {
 			b.dlManager.Close()
 		}
@@ -1695,8 +1703,15 @@ func (b *TUIBridge) ResetSourceStats() error {
 func (b *TUIBridge) DownloadManager() *downloader.Manager { return b.dlManager }
 func (b *TUIBridge) CoverRenderer() *cover.Renderer       { return b.covers }
 func (b *TUIBridge) ThemeConfigDir() string               { return filepath.Dir(b.configPath) }
-func (b *TUIBridge) Version() string                      { return b.version }
-func (b *TUIBridge) PrivateMode() bool                    { return IsPrivateSession() }
+func (b *TUIBridge) Version() string { return b.version }
+func (b *TUIBridge) AvailableUpdate() string {
+	if IsPrivateSession() {
+		return ""
+	}
+	return AvailableUpdateVersion(b.config, b.version)
+}
+func (b *TUIBridge) UpdateNotices() <-chan string { return b.updateCh }
+func (b *TUIBridge) PrivateMode() bool            { return IsPrivateSession() }
 
 func animeFromTUIItem(item tui.AnimeItem) Anime {
 	return Anime{

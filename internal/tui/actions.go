@@ -269,9 +269,10 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 				}
 			}
 		case TabSettings:
+			rows := m.filteredSettingsRows()
 			if up && m.settingsCursor > 0 {
 				m.settingsCursor--
-			} else if !up && m.settingsCursor+1 < len(settingsRows) {
+			} else if !up && m.settingsCursor+1 < len(rows) {
 				m.settingsCursor++
 			}
 		}
@@ -334,18 +335,57 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	case TabBrowse:
 		return m.handleBrowseMouse(msg)
 	case TabSettings:
-		// Settings rows start at row 5 (header 2 + border 1 + title 1 + blank 1)
-		bodyH := maxInt(10, m.height-5)
-		stride := m.listRowStride()
-		rowsVisible := maxInt(3, (bodyH-6)/stride)
-		start := scrollWindow(m.settingsCursor, rowsVisible, len(settingsRows))
-		rowOffset := (msg.Y - 5) / stride
-		if rowOffset >= 0 && rowOffset < rowsVisible {
-			idx := start + rowOffset
-			if idx >= 0 && idx < len(settingsRows) {
-				m.settingsCursor = idx
+		return m.handleSettingsMouse(msg)
+	}
+	return m, nil
+}
+
+func (m Model) handleSettingsMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+	// Category pills sit on row 2.
+	if msg.Y == 2 {
+		x := 0
+		for i, cat := range settingsCategories {
+			cnt := len(m.settingsRowsForCategory(cat))
+			lbl := fmt.Sprintf("%s (%d)", cat, cnt)
+			w := lipgloss.Width(m.styles.PillInactive.Render(lbl))
+			if i == m.settingsCatIdx {
+				w = lipgloss.Width(m.styles.PillActive.Render(lbl))
+			}
+			if msg.X >= x && msg.X < x+w {
+				m.settingsCatIdx = i
+				m.settingsCursor = 0
+				return m, nil
+			}
+			x += w
+		}
+		return m, nil
+	}
+
+	leftW := m.width / 2
+	if m.width < 95 {
+		leftW = m.width
+	}
+	if msg.X >= leftW && m.width >= 95 {
+		return m, nil
+	}
+
+	rows := m.filteredSettingsRows()
+	bodyH := maxInt(10, m.height-5)
+	listPaneH := maxInt(8, bodyH-3)
+	stride := m.listRowStride()
+	rowsVisible := maxInt(2, (listPaneH-4)/stride)
+	start := scrollWindow(m.settingsCursor, rowsVisible, len(rows))
+
+	// Rows start at Y == 6 (header=2, pills=1, pane border=1, tableHeader+border=2)
+	rowOffset := (msg.Y - 6) / stride
+	if rowOffset >= 0 && rowOffset < rowsVisible {
+		idx := start + rowOffset
+		if idx >= 0 && idx < len(rows) {
+			if idx == m.settingsCursor {
 				return m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
 			}
+			m.settingsCursor = idx
+			return m, nil
 		}
 	}
 	return m, nil

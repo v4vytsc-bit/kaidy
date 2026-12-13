@@ -25,10 +25,30 @@ var version string // Will be set by ldflags during build
 
 func resolvedVersion() string {
 	if version == "" {
-		return "1.1.12"
+		return "1.1.13"
 	}
 
 	return version
+}
+
+func defaultKaidyConfigPath() string {
+	configDir, err := os.UserConfigDir()
+	if err != nil {
+		if runtime.GOOS == "windows" {
+			configDir = filepath.Join(os.Getenv("USERPROFILE"), "AppData", "Roaming")
+		} else {
+			configDir = filepath.Join(os.Getenv("HOME"), ".config")
+		}
+	}
+	return filepath.Join(configDir, "kaidy", "kaidy.conf")
+}
+
+func printVersionAndUpdateStatus() {
+	ver := resolvedVersion()
+	fmt.Printf("Kaidy version: %s\n", ver)
+	if latest := internal.CachedAvailableUpdate(defaultKaidyConfigPath(), ver); latest != "" {
+		fmt.Printf("Update available: v%s (run 'kaidy -u' to update)\n", latest)
+	}
 }
 
 func main() {
@@ -38,7 +58,7 @@ func main() {
 	for _, arg := range os.Args[1:] {
 		switch arg {
 		case "-v", "--version", "-version":
-			fmt.Printf("Kaidy version: %s\n", resolvedVersion())
+			printVersionAndUpdateStatus()
 			os.Exit(0)
 		case "-h", "--help", "-help":
 			helpRequested = true
@@ -58,20 +78,11 @@ func main() {
 	internal.SetGlobalAnime(&anime)
 	internal.SetGlobalUser(&user)
 
-	configDir, err := os.UserConfigDir()
-	if err != nil {
-		// Fallback if UserConfigDir fails
-		if runtime.GOOS == "windows" {
-			configDir = filepath.Join(os.Getenv("USERPROFILE"), "AppData", "Roaming")
-		} else {
-			configDir = filepath.Join(os.Getenv("HOME"), ".config")
-		}
-	}
-
-	configFilePath := filepath.Join(configDir, "kaidy", "kaidy.conf")
+	configFilePath := defaultKaidyConfigPath()
 
 	var userKaidyConfig internal.KaidyConfig
 	internal.SetKaidyVersion(resolvedVersion())
+	var err error
 	if helpRequested {
 		userKaidyConfig = internal.PopulateConfig(map[string]string{})
 	} else {
@@ -181,7 +192,7 @@ func main() {
 
 	// Check version before screen clearing
 	if *versionFlag {
-		fmt.Printf("Kaidy version: %s\n", resolvedVersion())
+		printVersionAndUpdateStatus()
 		os.Exit(0)
 	}
 	if *installIconFlag {
@@ -408,7 +419,7 @@ sessionLoop:
 				continue sessionLoop
 			}
 		} else if useDashboard {
-			_ = theme.EnsureDefaultFile(filepath.Join(configDir, "kaidy"))
+			_ = theme.EnsureDefaultFile(filepath.Dir(configFilePath))
 			if initErr := internal.InitializeUserAnimeList(&userKaidyConfig, &user); initErr != nil {
 				internal.Log("Warning initializing anime list for dashboard: " + initErr.Error())
 			}

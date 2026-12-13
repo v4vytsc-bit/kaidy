@@ -23,6 +23,8 @@ type mockBackend struct {
 	openedURL       []AnimeItem
 	fetchEpCalls    int
 	privateMode     bool
+	updateAvailable string
+	updateCh        chan string
 	dlMgr           *downloader.Manager
 	themeDir        string
 }
@@ -45,6 +47,8 @@ func (b *mockBackend) DownloadManager() *downloader.Manager     { return b.dlMgr
 func (b *mockBackend) CoverRenderer() *cover.Renderer           { return nil }
 func (b *mockBackend) ThemeConfigDir() string                   { return b.themeDir }
 func (b *mockBackend) Version() string                          { return "1.1.0-test" }
+func (b *mockBackend) AvailableUpdate() string                  { return b.updateAvailable }
+func (b *mockBackend) UpdateNotices() <-chan string             { return b.updateCh }
 func (b *mockBackend) PrivateMode() bool                        { return b.privateMode }
 func (b *mockBackend) StartTab() string                         { return "" }
 func (b *mockBackend) ContinueLast() (*AnimeItem, int, bool)    { return nil, 0, false }
@@ -1666,4 +1670,119 @@ func TestSettingsSteppingAndInlineTextEdit(t *testing.T) {
 	if m.settingsEditing || m.settings.MpvArgs != "--hwdec=auto" {
 		t.Fatalf("expected saved Extra MPV Args '--hwdec=auto', got %q", m.settings.MpvArgs)
 	}
+}
+
+func TestSettingsLibraryStyleCategoriesFilterAndInspector(t *testing.T) {
+	b := newTestMockBackend(t)
+	m := NewModel(b)
+	m.width = 140
+	m.height = 38
+	m.activeTab = TabSettings
+
+	// Initial render shows All pill + right-pane Inspector with description & current value.
+	view := m.renderSettingsTab()
+	if !strings.Contains(view, "All (") || !strings.Contains(view, "[Appearance]") || !strings.Contains(view, "Current Value:") {
+		t.Fatalf("expected Library-style category pills and Inspector in Settings:\n%s", view)
+	}
+
+	// 'l' switches category pill All -> Appearance, 'h' wraps back -> Controls & System -> Back to All.
+	m, _ = sendKey(m, "l")
+	if settingsCategories[m.settingsCatIdx] != "Appearance" {
+		t.Fatalf("expected Appearance category via 'l', got %q", settingsCategories[m.settingsCatIdx])
+	}
+	for _, r := range m.filteredSettingsRows() {
+		if r.category != "Appearance" {
+			t.Fatalf("unexpected row %q in Appearance category", r.label)
+		}
+	}
+	m, _ = sendKey(m, "h")
+	if settingsCategories[m.settingsCatIdx] != "All" {
+		t.Fatalf("expected All category via 'h', got %q", settingsCategories[m.settingsCatIdx])
+	}
+
+	// '/' filters settings live and stepping with right arrow updates the matched setting.
+	m, _ = sendKey(m, "/")
+	if !m.settingsFiltering || !m.isTyping() {
+		t.Fatalf("expected '/' to activate settings filter")
+	}
+	for _, r := range "threshold" {
+		m, _ = sendKey(m, string(r))
+	}
+	m, _ = sendKey(m, "enter")
+	rows := m.filteredSettingsRows()
+	if len(rows) != 1 || rows[0].label != "Mark Complete Threshold" {
+		t.Fatalf("expected filtered setting 'Mark Complete Threshold', got %+v", rows)
+	}
+	m, _ = sendKey(m, "right")
+	if m.settings.PercentageToMarkComplete != 90 {
+		t.Fatalf("expected right arrow to step filtered setting 85 -> 90, got %d", m.settings.PercentageToMarkComplete)
+	}
+	m, _ = sendKey(m, "esc")
+	if m.settingsFilter.Value() != "" {
+		t.Fatalf("expected esc to clear settings filter, got %q", m.settingsFilter.Value())
+	}
+
+	// Mouse click on second category pill (Appearance) switches category.
+	firstLbl := "All (" + itoa(len(settingsRows)) + ")"
+	xAppearance := lipgloss.Width(m.styles.PillActive.Render(firstLbl)) + 1
+	upd, _ := m.Update(tea.MouseMsg{X: xAppearance, Y: 2, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = upd.(Model)
+	if settingsCategories[m.settingsCatIdx] != "Appearance" {
+		t.Fatalf("expected mouse click on pill row 2 to select Appearance, got %q", settingsCategories[m.settingsCatIdx])
+	}
+}
+
+func TestLiveUpdateNoticeBannerAndSettingsDisplay(t *testing.T) {
+	b := newTestMockBackend(t)
+	b.updateCh = make(chan string, 1)
+	m := NewModel(b)
+	m.width = 140
+	m.height = 38
+
+	// Simulate Init() subscription + live update event arriving mid-session.
+	b.updateCh <- "1.2.0"
+	cmd := m.Init()
+	if cmd == nil {
+		t.Fatalf("expected Init command to listen for updates")
+	}
+	upd, _ := m.Update(updateAvailableMsg{version: "1.2.0"})
+	m = upd.(Model)
+
+	hdr := m.renderHeader()
+	if !strings.Contains(hdr, "v1.2.0") || !strings.Contains(hdr, "kaidy -u") {
+		t.Fatalf("expected live update badge in header, got:\n%s", hdr)
+	}
+	if !strings.Contains(m.statusMsg, "Update v1.2.0 available") {
+		t.Fatalf("expected update status message, got %q", m.statusMsg)
+	}
+	m.activeTab = TabSettings
+	if sView := m.renderSettingsTab(); !strings.Contains(sView, "Update v1.2.0 available") {
+		t.Fatalf("expected update notice in Settings Inspector, got:\n%s", sView)
+	}
+}
+
+func itoa(n int) string {
+	return strings.TrimSpace(strings.ReplaceAll(fmtInt(n), " ", ""))
+}
+
+func fmtInt(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	neg := n < 0
+	if neg {
+		n = -n
+	}
+	buf := [20]byte{}
+	i := len(buf)
+	for n > 0 {
+		i--
+		buf[i] = byte('0' + n%10)
+		n /= 10
+	}
+	if neg {
+		i--
+		buf[i] = '-'
+	}
+	return string(buf[i:])
 }
