@@ -83,6 +83,9 @@ func ClearLogFile(logFile string) error {
 
 // LogData logs the input data into a specified log file with the format [LOG] time lineNumber: logData
 func Log(data interface{}) error {
+	if IsPrivateSession() {
+		return nil
+	}
 	logFile := GetGlobalLogFile()
 	// Open or create the log file
 	file, err := os.OpenFile(logFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0666)
@@ -173,7 +176,31 @@ func ExitKaidy(err error) {
 	exitWithRestore(0)
 }
 
+var (
+	kaidyOutMu   sync.RWMutex
+	kaidyOutHook func(string)
+)
+
+// SetKaidyOutHook registers an optional UI sink (e.g. the Now Playing TUI)
+// so background playback messages never write raw text onto stdout. Pass nil to restore.
+func SetKaidyOutHook(fn func(string)) {
+	kaidyOutMu.Lock()
+	kaidyOutHook = fn
+	kaidyOutMu.Unlock()
+}
+
 func KaidyOut(data interface{}) {
+	kaidyOutMu.RLock()
+	hook := kaidyOutHook
+	kaidyOutMu.RUnlock()
+	if hook != nil {
+		msg := strings.TrimSpace(fmt.Sprintf("%v", data))
+		if msg != "" {
+			Log(msg)
+			hook(msg)
+		}
+		return
+	}
 	userKaidyConfig := GetGlobalConfig()
 	if userKaidyConfig == nil {
 		userKaidyConfig = &KaidyConfig{}
@@ -433,77 +460,8 @@ updateOptionLoop:
 }
 
 func UpdateKaidy(repo, fileName string) error {
-	// Get the path of the currently running executable
-	executablePath, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("unable to find current executable: %v", err)
-	}
-	// Resolve symlinks so we replace the real binary (e.g. /usr/local/bin/kaidy).
-	if resolved, resolveErr := filepath.EvalSymlinks(executablePath); resolveErr == nil && resolved != "" {
-		executablePath = resolved
-	}
-
-	binaryName, err := kaidyReleaseBinaryName()
-	if err != nil {
-		return err
-	}
-	_ = fileName // retained for call-site compatibility
-
-	if strings.TrimSpace(repo) == "" {
-		repo = defaultUpdateRepo
-	}
-	// GitHub release URL for kaidy
-	url := fmt.Sprintf("https://github.com/%s/releases/latest/download/%s", repo, binaryName)
-
-	// Prefer a temp file next to the executable (same filesystem → atomic rename).
-	// Fall back to OS temp dir when the install dir is not writable (e.g. /usr/bin).
-	tmpPath, out, err := createUpdateTempFile(executablePath, binaryName)
-	if err != nil {
-		return fmt.Errorf("failed to create temporary file: %v", err)
-	}
-
-	// Download the kaidy executable with a generous timeout (independent of sharedHTTPClient's 15s limit).
-	client := &http.Client{Timeout: 5 * time.Minute}
-	if sharedHTTPClient != nil {
-		client.Transport = sharedHTTPClient.Transport
-	}
-	resp, err := client.Get(url)
-	if err != nil {
-		out.Close()
-		_ = os.Remove(tmpPath)
-		return fmt.Errorf("failed to download file: %v", err)
-	}
-	defer resp.Body.Close()
-
-	// Check if the download was successful
-	if resp.StatusCode != http.StatusOK {
-		out.Close()
-		_ = os.Remove(tmpPath)
-		return fmt.Errorf("failed to download file: received status code %d", resp.StatusCode)
-	}
-
-	// Copy the downloaded content to the temporary file
-	if _, err := io.Copy(out, resp.Body); err != nil {
-		out.Close()
-		_ = os.Remove(tmpPath)
-		return fmt.Errorf("failed to write to temporary file: %v", err)
-	}
-	if err := out.Chmod(0755); err != nil {
-		out.Close()
-		_ = os.Remove(tmpPath)
-		return fmt.Errorf("failed to set file permissions: %v", err)
-	}
-	if err := out.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return fmt.Errorf("failed to close temporary file: %v", err)
-	}
-
-	// Replace the old executable (prompts for sudo if the install path is not writable).
-	if err := replaceExecutable(tmpPath, executablePath); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	return nil
+	_, err := UpdateKaidyWithResult(repo, fileName, KaidyVersion())
+	return err
 }
 
 func AddNewAnime(userKaidyConfig *KaidyConfig, anime *Anime, user *User, databaseAnimes *[]Anime) SelectionOption {
@@ -881,6 +839,8 @@ func SetupKaidy(userKaidyConfig *KaidyConfig, anime *Anime, user *User, database
 					Episodes: fallbackAnime.TotalEpisodes,
 					Title:    fallbackAnime.Title,
 					Status:   "FINISHED",
+					IsAdult:  fallbackAnime.IsAdult,
+					Genres:   append([]string(nil), fallbackAnime.Genres...),
 				},
 				Progress:   0,
 				Status:     "CURRENT",
@@ -898,6 +858,8 @@ func SetupKaidy(userKaidyConfig *KaidyConfig, anime *Anime, user *User, database
 		anime.Title = selectedAnilistAnime.Media.Title
 		anime.TotalEpisodes = selectedAnilistAnime.Media.Episodes
 		anime.CoverImage = selectedAnilistAnime.CoverImage
+		anime.IsAdult = selectedAnilistAnime.Media.IsAdult
+		anime.Genres = append([]string(nil), selectedAnilistAnime.Media.Genres...)
 		if selectedAnilistAnime.Media.MalID != 0 {
 			anime.MalId = selectedAnilistAnime.Media.MalID
 		}
@@ -1397,13 +1359,15 @@ func StartKaidy(userKaidyConfig *KaidyConfig, anime *Anime) string {
 	}()
 
 	// Write anime.AnilistId to kaidy_id in the storage path
-	idFilePath := filepath.Join(os.ExpandEnv(userKaidyConfig.StoragePath), "kaidy_id")
-	Log(fmt.Sprintf("idFilePath: %v", idFilePath))
-	if err := os.MkdirAll(filepath.Dir(idFilePath), 0755); err != nil {
-		Log(fmt.Sprintf("Failed to create directory for kaidy_id: %v", err))
-	} else {
-		if err := os.WriteFile(idFilePath, []byte(fmt.Sprintf("%d", anilistID)), 0644); err != nil {
-			Log(fmt.Sprintf("Failed to write AnilistId to file: %v", err))
+	if !IsPrivateSession() {
+		idFilePath := filepath.Join(os.ExpandEnv(userKaidyConfig.StoragePath), "kaidy_id")
+		Log(fmt.Sprintf("idFilePath: %v", idFilePath))
+		if err := os.MkdirAll(filepath.Dir(idFilePath), 0755); err != nil {
+			Log(fmt.Sprintf("Failed to create directory for kaidy_id: %v", err))
+		} else {
+			if err := os.WriteFile(idFilePath, []byte(fmt.Sprintf("%d", anilistID)), 0644); err != nil {
+				Log(fmt.Sprintf("Failed to write AnilistId to file: %v", err))
+			}
 		}
 	}
 

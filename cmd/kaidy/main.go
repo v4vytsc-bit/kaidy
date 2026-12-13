@@ -4,29 +4,54 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/v4vytsc-bit/kaidy/internal"
 	"github.com/v4vytsc-bit/kaidy/internal/desktop"
 	"github.com/v4vytsc-bit/kaidy/internal/theme"
 	"github.com/v4vytsc-bit/kaidy/internal/tui"
+	"golang.org/x/term"
 )
 
 var version string // Will be set by ldflags during build
 
 func resolvedVersion() string {
 	if version == "" {
-		return "1.0.2"
+		return "1.1.12"
 	}
 
 	return version
 }
 
 func main() {
+	helpRequested := false
+	updateRequested := false
+	privateRequested := false
+	for _, arg := range os.Args[1:] {
+		switch arg {
+		case "-v", "--version", "-version":
+			fmt.Printf("Kaidy version: %s\n", resolvedVersion())
+			os.Exit(0)
+		case "-h", "--help", "-help":
+			helpRequested = true
+		case "-u", "--u", "-u=true", "--u=true":
+			updateRequested = true
+		case "-nh", "--nh", "-no-history", "--no-history", "-private", "--private":
+			privateRequested = true
+		}
+	}
+	if privateRequested {
+		internal.SetPrivateSession(true)
+	}
+
 	var anime internal.Anime
 	var user internal.User
 
@@ -45,27 +70,39 @@ func main() {
 
 	configFilePath := filepath.Join(configDir, "kaidy", "kaidy.conf")
 
-	// load kaidy userKaidyConfig
-	userKaidyConfig, err := internal.LoadConfig(configFilePath)
-	if err != nil {
-		fmt.Println("Error loading config:", err)
-		return
-	}
+	var userKaidyConfig internal.KaidyConfig
 	internal.SetKaidyVersion(resolvedVersion())
-	if updated, migrateErr := internal.MigrateOnVersionUpgrade(configFilePath, &userKaidyConfig, resolvedVersion()); migrateErr != nil {
-		fmt.Println("Error applying storage migration:", migrateErr)
-		return
-	} else if updated {
-		fmt.Println("Updated config for this kaidy version (new options and/or migrations).")
+	if helpRequested {
+		userKaidyConfig = internal.PopulateConfig(map[string]string{})
+	} else {
+		// load kaidy userKaidyConfig
+		userKaidyConfig, err = internal.LoadConfig(configFilePath)
+		if err != nil {
+			if updateRequested {
+				userKaidyConfig = internal.PopulateConfig(map[string]string{})
+			} else {
+				fmt.Println("Error loading config:", err)
+				return
+			}
+		} else {
+			if updated, migrateErr := internal.MigrateOnVersionUpgrade(configFilePath, &userKaidyConfig, resolvedVersion()); migrateErr != nil {
+				fmt.Println("Error applying storage migration:", migrateErr)
+				return
+			} else if updated {
+				fmt.Println("Updated config for this kaidy version (new options and/or migrations).")
+			}
+		}
 	}
 	internal.SetGlobalConfig(&userKaidyConfig)
 
-	logFile := filepath.Join(os.ExpandEnv(userKaidyConfig.StoragePath), "debug.log")
-	internal.SetGlobalLogFile(logFile)
-	internal.ClearLogFile(logFile)
+	if !helpRequested && !updateRequested && !internal.IsPrivateSession() {
+		logFile := filepath.Join(os.ExpandEnv(userKaidyConfig.StoragePath), "debug.log")
+		internal.SetGlobalLogFile(logFile)
+		internal.ClearLogFile(logFile)
+	}
 
 	// Flags configured here cause userconfig needs to be changed.
-	flag.StringVar(&userKaidyConfig.Player, "player", userKaidyConfig.Player, "Player binary for playback (mpv-compatible; falls back to mpv if unavailable)")
+	flag.StringVar(&userKaidyConfig.Player, "player", userKaidyConfig.Player, "Video player binary for playback (mpv, vlc, iina)")
 	flag.StringVar(&userKaidyConfig.StoragePath, "storage-path", userKaidyConfig.StoragePath, "Path to the storage directory")
 	flag.StringVar(&userKaidyConfig.SubsLanguage, "subs-lang", userKaidyConfig.SubsLanguage, "Subtitles language")
 	flag.IntVar(&userKaidyConfig.PercentageToMarkComplete, "percentage-to-mark-complete", userKaidyConfig.PercentageToMarkComplete, "Percentage to mark episode as complete")
@@ -79,18 +116,27 @@ func main() {
 	flag.BoolVar(&userKaidyConfig.ScoreOnCompletion, "score-on-completion", userKaidyConfig.ScoreOnCompletion, "Score on episode completion (true/false)")
 	flag.BoolVar(&userKaidyConfig.SaveMpvSpeed, "save-mpv-speed", userKaidyConfig.SaveMpvSpeed, "Save MPV speed setting (true/false)")
 	flag.BoolVar(&userKaidyConfig.DiscordPresence, "discord-presence", userKaidyConfig.DiscordPresence, "Enable Discord presence (true/false)")
+	flag.BoolVar(&userKaidyConfig.DiscordDisableAdult, "discord-disable-adult", userKaidyConfig.DiscordDisableAdult, "Disable Discord Rich Presence when watching 18+ / mature anime (true/false)")
+	noDiscordFlag := flag.Bool("no-discord", false, "Disable Discord Rich Presence for this session")
+	flag.BoolVar(&userKaidyConfig.HideMatureContent, "hide-mature", userKaidyConfig.HideMatureContent, "Hide mature / 18+ content from front pages and searches (true/false)")
+	showMatureFlag := flag.Bool("show-mature", false, "Show mature / 18+ content on front pages and searches")
 	flag.StringVar(&userKaidyConfig.DiscordClientId, "discord-client-id", userKaidyConfig.DiscordClientId, "Discord client ID for Rich Presence")
 	flag.BoolVar(&userKaidyConfig.VimKeys, "vim-keys", userKaidyConfig.VimKeys, "Enable vim motions in selection menus (j/k/h/l, / search) (true/false)")
 	flag.BoolVar(&userKaidyConfig.CheckUpdates, "check-updates", userKaidyConfig.CheckUpdates, "Check for kaidy updates in the background when idle (true/false)")
 	flag.BoolVar(&userKaidyConfig.ShowNewEpisodes, "show-new-episodes", userKaidyConfig.ShowNewEpisodes, "Show new episode indicators in currently watching list (true/false)")
 	flag.BoolVar(&userKaidyConfig.ClassicTUI, "classic", userKaidyConfig.ClassicTUI, "Use classic compact fuzzy-list TUI instead of the multi-pane dashboard")
 	flag.StringVar(&userKaidyConfig.Theme, "theme", userKaidyConfig.Theme, "Dashboard color theme preset (kaizen, catppuccin, tokyo-night, nord, dracula)")
-	flag.StringVar(&userKaidyConfig.ImageProtocol, "image-protocol", userKaidyConfig.ImageProtocol, "Inline cover image protocol (auto, kitty, sixel, halfblock, ascii, off)")
+	flag.StringVar(&userKaidyConfig.ImageProtocol, "image-protocol", userKaidyConfig.ImageProtocol, "Inline cover image protocol (auto, kitty, sixel, ueberzug, halfblock, ascii, off)")
 	flag.StringVar(&userKaidyConfig.MetadataSource, "metadata-source", userKaidyConfig.MetadataSource, "Metadata & synopsis source (auto, anilist, myanimelist)")
 	flag.StringVar(&userKaidyConfig.DownloadDir, "download-dir", userKaidyConfig.DownloadDir, "Directory for downloaded anime episodes")
 	flag.StringVar(&userKaidyConfig.StreamQuality, "quality", userKaidyConfig.StreamQuality, "Preferred stream/download quality (best, 1080p, 720p, 480p, 360p, worst)")
 	continueLast := flag.Bool("c", false, "Continue last episode")
 	addNewAnime := flag.Bool("new", false, "Add new anime")
+	episodeNumFlag := flag.Int("n", 0, "Episode number to play directly when passing a search query (e.g. kaidy -n 5 \"solo leveling\")")
+	vlcFlag := flag.Bool("vlc", false, "Use VLC as the video player")
+	nhFlag := flag.Bool("nh", false, "Private / no-history mode: skip AniList/MAL updates, local history, and Discord RPC")
+	noHistoryFlag := flag.Bool("no-history", false, "Alias for -nh (private / no-history mode)")
+	privateFlag := flag.Bool("private", false, "Alias for -nh (private / no-history mode)")
 	rofiSelection := flag.Bool("rofi", false, "Open selection in rofi")
 	noRofi := flag.Bool("no-rofi", false, "No rofi")
 	imagePreview := flag.Bool("image-preview", false, "Show image preview")
@@ -99,10 +145,11 @@ func main() {
 	currentCategory := flag.Bool("current", false, "Current category")
 	updateScript := flag.Bool("u", false, "Update the script")
 	editConfig := flag.Bool("e", false, "Edit config")
+	setupFlag := flag.Bool("setup", false, "Run the interactive first-time setup wizard")
 	subFlag := flag.Bool("sub", false, "Watch sub version")
 	dubFlag := flag.Bool("dub", false, "Watch dub version")
-	softSubFlag := flag.Bool("softsub", false, "Prefer soft subtitles when available (anineko)")
-	hardSubFlag := flag.Bool("hardsub", false, "Prefer hard subtitles when available (anineko)")
+	softSubFlag := flag.Bool("softsub", false, "Prefer soft subtitles when available")
+	hardSubFlag := flag.Bool("hardsub", false, "Prefer hard subtitles when available")
 	versionFlag := flag.Bool("v", false, "Print version information")
 	installIconFlag := flag.Bool("install-icon", false, "Create a Start Menu / App Launcher icon for Kaidy and exit")
 	removeIconFlag := flag.Bool("remove-icon", false, "Remove Kaidy's Start Menu / App Launcher icon and exit")
@@ -110,15 +157,21 @@ func main() {
 	// Custom help/usage function
 	flag.Usage = func() {
 		internal.RestoreScreen()
-		fmt.Fprintf(os.Stderr, "Kaidy is a CLI tool to manage anime playback with advanced features like skipping intro, outro, filler, recap, tracking progress, and integrating with Discord.\n")
+		fmt.Fprintf(os.Stderr, "Kaidy is a terminal anime client with AniList/MAL tracking, downloads, skip features, Discord RPC, and private mode (-nh).\n")
 		fmt.Fprintf(os.Stderr, "Usage of %s:\n", os.Args[0])
 		flag.PrintDefaults() // This prints the default flag information
 	}
 
 	flag.Parse()
+	directQuery := strings.TrimSpace(strings.Join(flag.Args(), " "))
 
 	userKaidyConfig.StreamQuality = internal.NormalizeStreamQuality(userKaidyConfig.StreamQuality)
 	userKaidyConfig.MetadataSource = internal.NormalizeMetadataSource(userKaidyConfig.MetadataSource)
+	userKaidyConfig.AnimeNameLanguage = internal.NormalizeAnimeNameLanguage(userKaidyConfig.AnimeNameLanguage)
+	userKaidyConfig.UIScale = internal.NormalizeUIScale(userKaidyConfig.UIScale)
+	if *vlcFlag {
+		userKaidyConfig.Player = "vlc"
+	}
 	// Validate PercentageToMarkComplete range (0-100) from CLI flag
 	if userKaidyConfig.PercentageToMarkComplete < 0 {
 		userKaidyConfig.PercentageToMarkComplete = 0
@@ -151,6 +204,21 @@ func main() {
 		os.Exit(0)
 	}
 
+	if *noDiscordFlag {
+		userKaidyConfig.DiscordPresence = false
+	}
+	if *showMatureFlag {
+		userKaidyConfig.HideMatureContent = false
+	}
+	if *nhFlag || *noHistoryFlag || *privateFlag || privateRequested {
+		internal.SetPrivateSession(true)
+	}
+	defer internal.CleanupPrivateSession()
+	if internal.IsPrivateSession() {
+		userKaidyConfig.DiscordPresence = false
+		userKaidyConfig.ScoreOnCompletion = false
+	}
+
 	anime.Ep.ContinueLast = *continueLast
 
 	// Apply UI flags before -u so password prompt mode (terminal vs GTK) is correct.
@@ -170,12 +238,26 @@ func main() {
 	if *updateScript {
 		repo := "v4vytsc-bit/kaidy"
 		fileName := "kaidy"
+		fmt.Printf("Checking for Kaidy updates (current: v%s)...\n", resolvedVersion())
 
-		if err := internal.UpdateKaidy(repo, fileName); err != nil {
+		res, err := internal.UpdateKaidyWithResult(repo, fileName, resolvedVersion())
+		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error updating executable: %v\n", err)
 			os.Exit(1)
 		}
-		fmt.Println("Program Updated!")
+		switch {
+		case res.AlreadyUpToDate:
+			fmt.Printf("Kaidy is already up to date (v%s).\n", res.LatestVersion)
+		case res.LocalAhead:
+			fmt.Printf("Installed Kaidy v%s is newer than the latest published release (v%s); skipping downgrade.\n", res.CurrentVersion, res.LatestVersion)
+		case res.Updated:
+			fmt.Printf("Updated Kaidy: v%s -> v%s (%s)\n", res.CurrentVersion, res.LatestVersion, res.AssetName)
+			if desktop.IsInstalled("") && res.ExecutablePath != "" {
+				_ = exec.Command(res.ExecutablePath, "-install-icon").Run()
+			}
+		default:
+			fmt.Println("Program Updated!")
+		}
 		os.Exit(0)
 	}
 
@@ -211,6 +293,17 @@ func main() {
 		}
 	}
 
+	if *setupFlag || (!userKaidyConfig.TrackingConfigured && !userKaidyConfig.RofiSelection) {
+		_, aborted, setupErr := internal.RunInteractiveSetupWizard(&userKaidyConfig, configFilePath)
+		if setupErr != nil {
+			fmt.Println("Error running setup wizard:", setupErr)
+			return
+		}
+		if aborted {
+			return
+		}
+	}
+
 	if err := internal.EnsureTrackingConfigured(&userKaidyConfig); err != nil {
 		fmt.Println("Error configuring tracking:", err)
 		return
@@ -240,12 +333,14 @@ func main() {
 	}
 
 	// Show update found by a previous idle check (no network on the hot path).
-	if internal.HandlePendingUpdatePrompt(&userKaidyConfig, resolvedVersion()) {
-		return
-	}
+	if !internal.IsPrivateSession() {
+		if internal.HandlePendingUpdatePrompt(&userKaidyConfig, resolvedVersion()) {
+			return
+		}
 
-	// Idle background check — does not block startup; stores result for next launch.
-	internal.StartBackgroundUpdateCheck(&userKaidyConfig, resolvedVersion())
+		// Idle background check — does not block startup; stores result for next launch.
+		internal.StartBackgroundUpdateCheck(&userKaidyConfig, resolvedVersion())
+	}
 
 	// Get the token from the token file for the configured remote tracker.
 	if internal.UsesRemoteTracking(&userKaidyConfig) {
@@ -255,907 +350,928 @@ func main() {
 		}
 	}
 
-	// Load animes in database
+	// Load animes in database (skipped in -nh private session).
 	databaseFile := filepath.Join(os.ExpandEnv(userKaidyConfig.StoragePath), "kaidy_history.txt")
-	databaseAnimes := internal.LocalGetAllAnime(databaseFile)
+	var databaseAnimes []internal.Anime
+	if !internal.IsPrivateSession() {
+		databaseAnimes = internal.LocalGetAllAnime(databaseFile)
+	}
 
-	useDashboard := !userKaidyConfig.RofiSelection && !userKaidyConfig.ClassicTUI && !*continueLast && !*addNewAnime && !*currentCategory
+	type episodeEndReason struct {
+		PlayerClosed bool
+		Completed    bool
+		WatchedSec   int
+		DurationSec  int
+	}
 
-	if useDashboard {
-		_ = theme.EnsureDefaultFile(filepath.Join(configDir, "kaidy"))
-		if initErr := internal.InitializeUserAnimeList(&userKaidyConfig, &user); initErr != nil {
-			internal.Log("Warning initializing anime list for dashboard: " + initErr.Error())
-		}
+	pendingDirectQuery := directQuery
+	pendingContinueLast := *continueLast
+	pendingAddNew := *addNewAnime
+	pendingCurrent := *currentCategory
+	var pendingRelated *tui.RelatedAnime
 
-		bridge := internal.NewTUIBridge(&userKaidyConfig, configFilePath, &user, &databaseAnimes, resolvedVersion())
-		defer bridge.Close()
+sessionLoop:
+	for {
+		anime = internal.Anime{}
+		anime.Ep.ContinueLast = pendingContinueLast
+		useDashboard := pendingDirectQuery == "" && pendingRelated == nil && !userKaidyConfig.RofiSelection && !userKaidyConfig.ClassicTUI && !pendingContinueLast && !pendingAddNew && !pendingCurrent
 
-		launchClassic := false
-		for {
-			internal.RestoreScreen()
-			action, runErr := tui.Run(bridge)
-			if runErr != nil {
-				internal.Log("Dashboard error: " + runErr.Error())
-				launchClassic = true
+		if pendingRelated != nil {
+			rel := *pendingRelated
+			pendingRelated = nil
+			if initErr := internal.InitializeUserAnimeList(&userKaidyConfig, &user); initErr != nil {
+				internal.Log("Warning initializing anime list for related playback: " + initErr.Error())
+			}
+			if prepErr := internal.PreparePlaybackFromRelated(&userKaidyConfig, rel, &anime, &user, &databaseAnimes); prepErr != nil {
+				internal.Log("Related playback prep cancelled/failed: " + prepErr.Error())
+				internal.KaidyOut("Could not open related anime: " + prepErr.Error())
+				continue sessionLoop
+			}
+		} else if pendingDirectQuery != "" {
+			q := pendingDirectQuery
+			pendingDirectQuery = ""
+			if initErr := internal.InitializeUserAnimeList(&userKaidyConfig, &user); initErr != nil {
+				internal.Log("Warning initializing anime list for direct playback: " + initErr.Error())
+			}
+			if prepErr := internal.PrepareDirectCLIPlayback(&userKaidyConfig, q, *episodeNumFlag, &anime, &user, &databaseAnimes); prepErr != nil {
+				internal.KaidyOut("Error: " + prepErr.Error())
+				continue sessionLoop
+			}
+		} else if useDashboard {
+			_ = theme.EnsureDefaultFile(filepath.Join(configDir, "kaidy"))
+			if initErr := internal.InitializeUserAnimeList(&userKaidyConfig, &user); initErr != nil {
+				internal.Log("Warning initializing anime list for dashboard: " + initErr.Error())
+			}
+
+			bridge := internal.NewTUIBridge(&userKaidyConfig, configFilePath, &user, &databaseAnimes, resolvedVersion())
+			launchClassic := false
+			selectedPlay := false
+			for {
+				internal.RestoreScreen()
+				action, runErr := tui.Run(bridge)
+				if runErr != nil {
+					internal.Log("Dashboard error: " + runErr.Error())
+					launchClassic = true
+					break
+				}
+				switch action.Kind {
+				case tui.ActionQuit:
+					bridge.Close()
+					return
+				case tui.ActionSwitchClassic:
+					launchClassic = true
+				case tui.ActionChangeTracker:
+					internal.ClearScreen()
+					internal.ChangeTracker(&userKaidyConfig, &user)
+					_ = internal.InitializeUserAnimeList(&userKaidyConfig, &user)
+					continue
+				case tui.ActionRunSetup:
+					internal.RestoreScreen()
+					if saved, _, setupErr := internal.RunInteractiveSetupWizard(&userKaidyConfig, configFilePath); setupErr == nil && saved {
+						if internal.UsesRemoteTracking(&userKaidyConfig) {
+							_ = internal.EnsureConfiguredTrackersReady(&userKaidyConfig, &user)
+							_ = internal.InitializeUserAnimeList(&userKaidyConfig, &user)
+						}
+					}
+					continue
+				case tui.ActionRemapProvider:
+					internal.ClearScreen()
+					internal.RemapProviderAnime(&userKaidyConfig, &user, &databaseAnimes)
+					databaseAnimes = internal.LocalGetAllAnime(databaseFile)
+					continue
+				case tui.ActionPlay:
+					internal.ClearScreen()
+					if prepErr := internal.PreparePlaybackFromTUI(&userKaidyConfig, action.Playback, &anime, &user, &databaseAnimes); prepErr != nil {
+						internal.Log("Playback prep aborted: " + prepErr.Error())
+						continue
+					}
+					selectedPlay = true
+				}
 				break
 			}
-			switch action.Kind {
-			case tui.ActionQuit:
-				bridge.Close()
-				return
-			case tui.ActionSwitchClassic:
-				launchClassic = true
-			case tui.ActionChangeTracker:
-				internal.ClearScreen()
-				internal.ChangeTracker(&userKaidyConfig, &user)
-				_ = internal.InitializeUserAnimeList(&userKaidyConfig, &user)
-				continue
-			case tui.ActionRemapProvider:
-				internal.ClearScreen()
-				internal.RemapProviderAnime(&userKaidyConfig, &user, &databaseAnimes)
-				databaseAnimes = internal.LocalGetAllAnime(databaseFile)
-				continue
-			case tui.ActionPlay:
-				internal.ClearScreen()
-				if prepErr := internal.PreparePlaybackFromTUI(&userKaidyConfig, action.Playback, &anime, &user, &databaseAnimes); prepErr != nil {
-					internal.Log("Playback prep aborted: " + prepErr.Error())
-					continue
-				}
-			}
-			break
-		}
+			bridge.Close()
 
-		if launchClassic {
-			internal.ClearScreen()
+			if launchClassic {
+				internal.ClearScreen()
+				internal.SetupKaidy(&userKaidyConfig, &anime, &user, &databaseAnimes)
+			} else if !selectedPlay {
+				return
+			}
+		} else {
+			if pendingAddNew {
+				pendingAddNew = false
+				internal.AddNewAnime(&userKaidyConfig, &anime, &user, &databaseAnimes)
+			}
+			pendingContinueLast = false
+			pendingCurrent = false
 			internal.SetupKaidy(&userKaidyConfig, &anime, &user, &databaseAnimes)
 		}
-	} else {
-		if *addNewAnime {
-			internal.AddNewAnime(&userKaidyConfig, &anime, &user, &databaseAnimes)
+
+		temp_anime, err := internal.FindAnimeByAnilistID(user.AnimeList, strconv.Itoa(anime.AnilistId))
+		if err != nil {
+			internal.Log("Error finding anime by Anilist ID: " + err.Error())
 		}
-		internal.SetupKaidy(&userKaidyConfig, &anime, &user, &databaseAnimes)
-	}
 
-	temp_anime, err := internal.FindAnimeByAnilistID(user.AnimeList, strconv.Itoa(anime.AnilistId))
-	if err != nil {
-		internal.Log("Error finding anime by Anilist ID: " + err.Error())
-	}
+		if err == nil && temp_anime != nil {
+			if temp_anime.Media.IsAdult {
+				anime.IsAdult = true
+			}
+			if len(anime.Genres) == 0 && len(temp_anime.Media.Genres) > 0 {
+				anime.Genres = append([]string(nil), temp_anime.Media.Genres...)
+			}
+		}
 
-	if err == nil && temp_anime != nil && anime.TotalEpisodes == temp_anime.Progress && temp_anime.Status != "CURRENT" {
-		internal.Log(temp_anime.Progress)
-		internal.Log(anime.TotalEpisodes)
-		internal.Log(user.AnimeList)
-		internal.Log("Rewatching anime: " + internal.GetAnimeName(anime))
-		anime.Rewatching = true
-	}
+		if err == nil && temp_anime != nil && anime.TotalEpisodes == temp_anime.Progress && temp_anime.Status != "CURRENT" {
+			internal.Log(temp_anime.Progress)
+			internal.Log(anime.TotalEpisodes)
+			internal.Log(user.AnimeList)
+			internal.Log("Rewatching anime: " + internal.GetAnimeName(anime))
+			anime.Rewatching = true
+		}
 
-	anime.Ep.Player.Speed = 1.0
-	if userKaidyConfig.DiscordPresence {
-		internal.KaidyOut("Starting Discord broadcast.")
-	}
+		if userKaidyConfig.DiscordPresence && userKaidyConfig.DiscordDisableAdult && !internal.IsMatureAnime(anime) && anime.AnilistId > 0 && len(anime.Genres) == 0 && anime.AgeRating == "" {
+			if fetched, fetchErr := internal.GetAnimeDataByID(anime.AnilistId, user.Token); fetchErr == nil {
+				if fetched.IsAdult {
+					anime.IsAdult = true
+				}
+				if len(fetched.Genres) > 0 {
+					anime.Genres = append([]string(nil), fetched.Genres...)
+				}
+				if anime.MalId == 0 && fetched.MalId != 0 {
+					anime.MalId = fetched.MalId
+				}
+				if anime.CoverImage == "" && fetched.CoverImage != "" {
+					anime.CoverImage = fetched.CoverImage
+				}
+			}
+		}
 
-	// Get filler list concurrently
-	go func() {
-		// Get MAL ID first if not already set
-		if anime.MalId == 0 {
-			malID, err := internal.GetAnimeMalID(anime.AnilistId)
-			if err != nil {
-				internal.Log("Error getting MAL ID: " + err.Error())
+		anime.Ep.Player.Speed = 1.0
+		isTTY := !userKaidyConfig.RofiSelection && term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
+		discordEnabled := internal.ShouldBroadcastDiscordPresence(&userKaidyConfig, anime)
+		drpStatus := "OFF"
+		if internal.IsPrivateSession() {
+			drpStatus = "OFF (-nh)"
+		} else if discordEnabled {
+			rpcCfg := internal.LoadActiveDiscordRPCConfig()
+			presetName := "Full"
+			if len(rpcCfg.Preset) > 0 {
+				presetName = strings.ToUpper(rpcCfg.Preset[:1]) + rpcCfg.Preset[1:]
+			}
+			drpStatus = "ON · " + presetName
+			internal.Log("Starting Discord broadcast.")
+			if !isTTY {
+				internal.KaidyOut("Starting Discord broadcast.")
+			}
+		} else if userKaidyConfig.DiscordPresence {
+			drpStatus = "OFF (18+)"
+			internal.Log("Discord Rich Presence suppressed for 18+ / mature anime: " + internal.GetAnimeName(anime))
+			if !isTTY {
+				internal.KaidyOut("Discord Rich Presence disabled for 18+ anime.")
+			}
+		}
+
+		// Get filler list concurrently without mutating anime directly across goroutines.
+		fillerCh := make(chan []int, 1)
+		go func(anilistID, malID int) {
+			if malID == 0 && anilistID > 0 {
+				var idErr error
+				malID, idErr = internal.GetAnimeMalID(anilistID)
+				if idErr != nil {
+					internal.Log("Error getting MAL ID: " + idErr.Error())
+					return
+				}
+			}
+			if malID <= 0 {
 				return
 			}
-			anime.MalId = malID
-		}
-
-		fillerList, err := internal.FetchFillerEpisodes(anime.MalId)
-		if err != nil {
-			internal.Log("Error getting filler list: " + err.Error())
-		} else {
-			anime.FillerEpisodes = fillerList
+			fillerList, fErr := internal.FetchFillerEpisodes(malID)
+			if fErr != nil {
+				internal.Log("Error getting filler list: " + fErr.Error())
+				return
+			}
 			internal.Log("Filler list fetched successfully")
-			// fmt.Println("Filler episodes: ", anime.FillerEpisodes)
-		}
-	}()
-
-	// Main loop (loop to keep starting new episodes)
-	for {
-
-		internal.Log(anime)
-
-		// Create a channel to signal when to exit the skip loop
-		var wg sync.WaitGroup
-		skipLoopDone := make(chan struct{})
-		skipLoopClosed := make(chan bool, 1) // Channel to track if skipLoopDone has been closed
-		skipLoopClosed <- false              // Initialize to false (not closed yet)
-
-		// Get MalId and CoverImage (only if discord presence is enabled)
-		// Both are immutable per show and usually known from the tracker list
-		// already; only look up what's missing (cached), and never let a
-		// failed lookup clobber a known MAL ID with 0 — that silently
-		// disabled AniSkip and filler detection for the whole session.
-		if userKaidyConfig.DiscordPresence && (anime.MalId == 0 || anime.CoverImage == "") {
-			malID, cover, idErr := internal.GetAnimeIDAndImage(anime.AnilistId)
-			if idErr != nil {
-				internal.Log("Error getting anime ID and image: " + idErr.Error())
+			select {
+			case fillerCh <- fillerList:
+			default:
 			}
-			if malID != 0 {
-				anime.MalId = malID
-			}
-			if cover != "" {
-				anime.CoverImage = cover
-			}
-			// Skip initial Discord presence - wait for MPV to provide real duration
-			// This avoids showing the default 25-minute duration before the video starts
-			internal.Log("Waiting for MPV to start to get actual video duration before showing Discord presence")
-		} else if anime.MalId == 0 {
-			anime.MalId, err = internal.GetAnimeMalID(anime.AnilistId)
-			if err != nil {
-				internal.Log("Error getting anime MAL ID: " + err.Error())
-			}
-		}
+		}(anime.AnilistId, anime.MalId)
 
-		// Start kaidy (loop while episode is playing)
+	episodeLoop:
 		for {
-			// Check if current episode is filler/recap. Time-boxed: Jikan is
-			// optional metadata and must never hold playback hostage. A late
-			// answer is still picked up by the in-episode check below.
-			internal.GetEpisodeDataWithin(anime.MalId, anime.Ep.Number, &anime, internal.JikanPrePlayBudget())
+			select {
+			case fl := <-fillerCh:
+				anime.FillerEpisodes = fl
+			default:
+			}
 
-			// Check if episode is filler
-			anime.Ep.IsFiller = internal.IsEpisodeFiller(anime.FillerEpisodes, anime.Ep.Number)
+			internal.Log(anime)
 
-			// If not filler/recap (or skip is disabled), break and continue with playback
-			if !((anime.Ep.IsFiller && userKaidyConfig.SkipFiller) || (anime.Ep.IsRecap && userKaidyConfig.SkipRecap)) {
-				if anime.Ep.LastWasSkipped {
-					internal.QueueAnimeProgress(user.Token, anime.AnilistId, anime.Ep.Number-1, nil)
+			var wg sync.WaitGroup
+			var stopOnce sync.Once
+			skipLoopDone := make(chan struct{})
+			closeSkipLoop := func() {
+				stopOnce.Do(func() {
+					close(skipLoopDone)
+				})
+			}
+
+			var endedMu sync.Mutex
+			episodeEnded := make(chan episodeEndReason, 1)
+			var npProg *tea.Program
+			var npStopped atomic.Bool
+			finishEpisode := func(r episodeEndReason) {
+				endedMu.Lock()
+				select {
+				case episodeEnded <- r:
+				default:
 				}
-				break
+				endedMu.Unlock()
+				closeSkipLoop()
+				if npProg != nil && !npStopped.Load() {
+					npProg.Send(tui.NowPlayingExitMsg{})
+				}
 			}
 
-			// If it is filler/recap, log it and move to next episode
-			if anime.Ep.IsFiller {
-				internal.KaidyOut(fmt.Sprint("Filler episode, skipping: ", anime.Ep.Number))
-				// Get next canon episode
-				anime.Ep.Number = internal.GetNextCanonEpisode(anime.FillerEpisodes, anime.Ep.Number)
-			} else {
-				internal.KaidyOut(fmt.Sprint("Recap episode, skipping: ", anime.Ep.Number))
-				anime.Ep.Number++
+			// Get MalId and CoverImage (only if discord presence is enabled)
+			if discordEnabled && (anime.MalId == 0 || anime.CoverImage == "") {
+				malID, cover, idErr := internal.GetAnimeIDAndImage(anime.AnilistId)
+				if idErr != nil {
+					internal.Log("Error getting anime ID and image: " + idErr.Error())
+				}
+				if malID != 0 {
+					anime.MalId = malID
+				}
+				if cover != "" {
+					anime.CoverImage = cover
+				}
+				internal.Log("Waiting for MPV to start to get actual video duration before showing Discord presence")
+			} else if anime.MalId == 0 && anime.AnilistId > 0 {
+				anime.MalId, err = internal.GetAnimeMalID(anime.AnilistId)
+				if err != nil {
+					internal.Log("Error getting anime MAL ID: " + err.Error())
+				}
 			}
 
-			anime.Ep.LastWasSkipped = true
-			anime.Ep.Started = false
-			internal.LocalUpdateAnime(databaseFile, anime.AnilistId, anime.ProviderId, anime.Ep.Number, 0, 0, internal.GetAnimeName(anime), internal.GetProvider().Name())
+			// Skip pre-playback filler / recap episodes without exiting Kaidy at end of series.
+			reachedSeriesEnd := false
+			for {
+				internal.GetEpisodeDataWithin(anime.MalId, anime.Ep.Number, &anime, internal.JikanPrePlayBudget())
+				anime.Ep.IsFiller = internal.IsEpisodeFiller(anime.FillerEpisodes, anime.Ep.Number)
 
-			// Check if we've reached the end of the series
-			if anime.TotalEpisodes > 0 && anime.Ep.Number > anime.TotalEpisodes {
+				if !((anime.Ep.IsFiller && userKaidyConfig.SkipFiller) || (anime.Ep.IsRecap && userKaidyConfig.SkipRecap)) {
+					if anime.Ep.LastWasSkipped && !anime.Rewatching && !anime.SkipRemoteSync && anime.AnilistId > 0 {
+						internal.QueueAnimeProgress(user.Token, anime.AnilistId, anime.Ep.Number-1, nil)
+					}
+					break
+				}
+
+				if anime.Ep.IsFiller {
+					internal.KaidyOut(fmt.Sprint("Filler episode, skipping: ", anime.Ep.Number))
+					anime.Ep.Number = internal.GetNextCanonEpisode(anime.FillerEpisodes, anime.Ep.Number)
+				} else {
+					internal.KaidyOut(fmt.Sprint("Recap episode, skipping: ", anime.Ep.Number))
+					anime.Ep.Number++
+				}
+
+				anime.Ep.LastWasSkipped = true
+				anime.Ep.Started = false
+				if !internal.IsPrivateSession() && anime.AnilistId > 0 {
+					_ = internal.LocalUpdateAnime(databaseFile, anime.AnilistId, anime.ProviderId, anime.Ep.Number, 0, 0, internal.GetAnimeName(anime), internal.GetProvider().Name())
+				}
+
+				if anime.TotalEpisodes > 0 && anime.Ep.Number > anime.TotalEpisodes {
+					anime.Ep.Number = anime.TotalEpisodes
+					reachedSeriesEnd = true
+					break
+				}
+			}
+
+			var endReason episodeEndReason
+			haveEndReason := false
+			forceNextFromUI := false
+
+			if reachedSeriesEnd {
 				internal.KaidyOut("Reached end of series")
-				internal.ExitKaidy(nil)
-			}
-		}
-
-		// Now start playback for the non-filler episode
-		anime.Ep.Player.SocketPath = internal.StartKaidy(&userKaidyConfig, &anime)
-		internal.Log(fmt.Sprint("Playback starting time: ", anime.Ep.Player.PlaybackTime))
-		internal.Log(anime.Ep.Player.SocketPath)
-
-		// After playback is running, lazily build MPV episode playlist / audio
-		// options while idle (no startup cost, no mid-buffer stutter).
-		if anime.Ep.Player.SocketPath != "" && anime.Ep.Player.SocketPath != "android-intent" {
-			internal.StartMPVPlaylistController(&userKaidyConfig, &anime, anime.Ep.Player.SocketPath, skipLoopDone)
-		}
-
-		// Handle Android Intent external player
-		if anime.Ep.Player.SocketPath == "android-intent" {
-			internal.KaidyOut(fmt.Sprintf("\nOpened external player for Episode %d.", anime.Ep.Number))
-			internal.KaidyOut("Press Enter when you have finished watching...")
-
-			// Wait for user input to confirm completion
-			var input string
-			fmt.Scanln(&input)
-
-			// Mark as completed
-			anime.Ep.IsCompleted = true
-
-			// Update progress for the finished episode
-			// Local update
-			internal.LocalUpdateAnime(databaseFile, anime.AnilistId, anime.ProviderId, anime.Ep.Number, 0, 0, internal.GetAnimeName(anime), internal.GetProvider().Name())
-
-			// Check if we should continue to next episode
-			// On Android we always prompt because we don't know exactly when video ended
-			shouldContinue := internal.NextEpisodePromptCLI(&userKaidyConfig)
-
-			if shouldContinue {
-				internal.StartNextEpisode(&anime, &userKaidyConfig, databaseFile, user.Token)
-				continue
+				endReason = episodeEndReason{Completed: true}
+				haveEndReason = true
 			} else {
-				// Handle completion if this was the last episode
-				if anime.Ep.Number == anime.TotalEpisodes {
-					internal.HandleLastEpisodeCompletion(&userKaidyConfig, &anime, user.Token)
-				}
-				// Update progress for the just finished episode (StartNextEpisode usually does this for previous ep, but here we exit)
-				if !anime.Rewatching {
-					_ = internal.UpdateAnimeProgressOrdered(user.Token, anime.AnilistId, anime.Ep.Number, 20*time.Second)
-				}
-				internal.ExitKaidy(nil)
-			}
-		}
+				// Start playback for the non-filler episode
+				anime.Ep.Player.SocketPath = internal.StartKaidy(&userKaidyConfig, &anime)
+				internal.Log(fmt.Sprint("Playback starting time: ", anime.Ep.Player.PlaybackTime))
+				internal.Log(anime.Ep.Player.SocketPath)
 
-		wg.Add(1)
-		// Get episode data
-		go func() {
-			defer wg.Done()
-			if episodeErr := internal.GetEpisodeData(anime.MalId, anime.Ep.Number, &anime); episodeErr != nil {
-				internal.Log("Error getting episode data: " + episodeErr.Error())
-			} else {
-				internal.Log(anime)
-
-				// if filler episode or recap episode and skip is enabled
-				// Not while the playlist controller drives: its queue was
-				// built with the same skip rule and a second advancer here
-				// would race it (the controller keeps a late-discovered
-				// filler playing rather than tearing down playback).
-				if ((anime.Ep.IsFiller && userKaidyConfig.SkipFiller) || (anime.Ep.IsRecap && userKaidyConfig.SkipRecap)) && !internal.MPVPlaylistActive() {
-					if anime.Ep.IsFiller && userKaidyConfig.SkipFiller {
-						internal.KaidyOut(fmt.Sprint("Filler Episode, starting next episode: ", anime.Ep.Number+1))
-						internal.Log("Filler episode detected")
-					} else if anime.Ep.IsRecap && userKaidyConfig.SkipRecap {
-						internal.KaidyOut(fmt.Sprint("Recap Episode, starting next episode: ", anime.Ep.Number+1))
-						internal.Log("Recap episode detected")
+				if anime.Ep.Player.SocketPath == "" {
+					endReason = episodeEndReason{PlayerClosed: true, Completed: false, WatchedSec: anime.Ep.Player.PlaybackTime, DurationSec: anime.Ep.Duration}
+					haveEndReason = true
+				} else if anime.Ep.Player.SocketPath == "android-intent" || anime.Ep.Player.SocketPath == "external-vlc" {
+					if anime.Ep.Player.SocketPath == "android-intent" {
+						internal.KaidyOut(fmt.Sprintf("\nOpened external player for Episode %d.", anime.Ep.Number))
+						internal.KaidyOut("Press Enter when you have finished watching...")
+						var input string
+						fmt.Scanln(&input)
 					}
-
 					anime.Ep.IsCompleted = true
-					if !userKaidyConfig.NextEpisodePrompt {
-						// fmt.Println("[DEBUG] Starting next episode from filler/recap skip")
-						internal.StartNextEpisode(&anime, &userKaidyConfig, databaseFile, user.Token)
-					} else {
-						// When NextEpisodePrompt is enabled, just call StartNextEpisode - it handles Rofi prompting internally
-						internal.ExitMPV(anime.Ep.Player.SocketPath)
-						internal.StartNextEpisode(&anime, &userKaidyConfig, databaseFile, user.Token)
-						return
+					endReason = episodeEndReason{PlayerClosed: true, Completed: true}
+					haveEndReason = true
+				} else {
+					sockPath := anime.Ep.Player.SocketPath
+
+					if isTTY {
+						provName := internal.CurrentAnimeProviderName(&anime)
+						npModel := tui.NewNowPlayingModel(tui.NowPlayingOptions{
+							ThemeConfigDir: filepath.Dir(configFilePath),
+							Theme:          userKaidyConfig.Theme,
+							UIScale:        userKaidyConfig.UIScale,
+							Title:          internal.GetAnimeName(anime),
+							Episode:        anime.Ep.Number,
+							TotalEpisodes:  anime.TotalEpisodes,
+							SubOrDub:       userKaidyConfig.SubOrDub,
+							Quality:        userKaidyConfig.StreamQuality,
+							Provider:       provName,
+							TrackerLabel:   internal.RemoteTrackingDisplayName(&userKaidyConfig),
+							DRPStatus:      drpStatus,
+							PrivateMode:    internal.IsPrivateSession(),
+							SkipOp:         userKaidyConfig.SkipOp,
+							SkipEd:         userKaidyConfig.SkipEd,
+							OnTogglePause: func() {
+								_, _ = internal.MPVSendCommand(sockPath, []interface{}{"cycle", "pause"})
+							},
+							OnSeek: func(deltaSec int) {
+								_, _ = internal.MPVSendCommand(sockPath, []interface{}{"seek", deltaSec, "relative"})
+							},
+							OnAdjustSpeed: func(delta float64) {
+								_, _ = internal.MPVSendCommand(sockPath, []interface{}{"add", "speed", delta})
+							},
+							OnSkipSegment: func() {
+								_, _ = internal.MPVSendCommand(sockPath, []interface{}{"seek", 85, "relative"})
+							},
+						})
+						npProg = tea.NewProgram(npModel, tea.WithAltScreen())
+						internal.SetKaidyOutHook(func(s string) {
+							if npProg != nil && !npStopped.Load() {
+								npProg.Send(tui.NowPlayingUpdateMsg{Toast: s, ToastOnly: true})
+							}
+						})
 					}
-					// Send command to close MPV
-					_, err := internal.MPVSendCommand(anime.Ep.Player.SocketPath, []interface{}{"quit"})
-					if err != nil {
-						internal.Log("Error closing MPV: " + err.Error())
-					}
-					// Exit the skip loop - only close if not already closed
-					select {
-					case isClosed := <-skipLoopClosed:
-						if !isClosed {
-							close(skipLoopDone)
-							skipLoopClosed <- true // Mark as closed
-						}
-					default:
-						// Channel is busy, another goroutine is handling closure
-					}
-				}
-			}
-		}()
 
-		wg.Add(1)
-		// Thread to update Discord presence with simple position-gap seek detection
-		go func() {
-			defer wg.Done()
-			if userKaidyConfig.DiscordPresence {
-				var lastKnownPauseState bool = false
-				var lastKnownPosition int = 0
-				var lastStateCheck time.Time
-				var discordPresenceInitialized bool = false // Track if Discord presence has been set with real duration
+					// Lazily build MPV episode playlist while idle.
+					internal.StartMPVPlaylistController(&userKaidyConfig, &anime, sockPath, skipLoopDone)
 
-				for {
-					select {
-					case <-skipLoopDone:
-						return
-					default:
-						// Get current state from MPV
-						isPaused, err := internal.MPVSendCommand(anime.Ep.Player.SocketPath, []interface{}{"get_property", "pause"})
-						if err != nil {
-							internal.Log("Error getting pause status: " + err.Error())
-							time.Sleep(5 * time.Second)
-							continue
-						}
-
-						if isPaused == nil {
-							isPaused = true
-						}
-
-						// Get current time position
-						currentPos := 0
-						timePos, err := internal.MPVSendCommand(anime.Ep.Player.SocketPath, []interface{}{"get_property", "time-pos"})
-						if err == nil && timePos != nil {
-							if pos, ok := timePos.(float64); ok {
-								currentPos = int(pos + 0.5) // Round to nearest integer
-							}
-						}
-
-						currentPauseState, ok := isPaused.(bool)
-						if !ok {
-							internal.Log(fmt.Sprintf("Error: pause state is not a bool (%T)", isPaused))
-							currentPauseState = true
-						}
-
-						// Simple seek detection: position gap > 5 seconds
-						hasSeekEvent := false
-						if lastKnownPosition > 0 {
-							positionDiff := currentPos - lastKnownPosition
-							if positionDiff < -5 || positionDiff > 7 { // 5 sec backward or 7 sec forward (allowing normal playback + buffer)
-								hasSeekEvent = true
-							}
-						}
-
-						hasPlayPauseEvent := currentPauseState != lastKnownPauseState
-
-						// Determine if we should update Discord presence
-						shouldUpdate := false
-
-						// Force update every 30 seconds for Discord keep-alive
-						if lastStateCheck.IsZero() || time.Since(lastStateCheck) >= 30*time.Second {
-							shouldUpdate = true
-						}
-
-						// Update on pause state change
-						if hasPlayPauseEvent {
-							shouldUpdate = true
-						}
-
-						// Update on seek events
-						if hasSeekEvent {
-							shouldUpdate = true
-						}
-
-						if shouldUpdate {
-							// Only update Discord if we have real duration OR if presence was already initialized
-							totalDuration := anime.Ep.Duration
-							if totalDuration == 0 {
-								// Skip Discord updates until we have real duration from MPV
-								if !discordPresenceInitialized {
-									lastKnownPauseState = currentPauseState
-									lastKnownPosition = currentPos
-									lastStateCheck = time.Now()
-									time.Sleep(2 * time.Second)
-									continue
-								}
-								totalDuration = currentPos + 1 // Small duration to avoid divide by zero
-							} else {
-								discordPresenceInitialized = true // Mark as initialized once we have real duration
-							}
-
-							// Force update on seek events to bypass Discord's internal filtering
-							var presenceErr error
-							if hasSeekEvent {
-								presenceErr = internal.DiscordPresenceWithForce(anime, currentPauseState, currentPos, totalDuration, userKaidyConfig.DiscordClientId, true)
-							} else {
-								presenceErr = internal.DiscordPresence(anime, currentPauseState, currentPos, totalDuration, userKaidyConfig.DiscordClientId)
-							}
-
-							if presenceErr != nil {
-								internal.Log("Error setting Discord presence: " + presenceErr.Error())
-							}
-
-							lastKnownPauseState = currentPauseState
-							lastStateCheck = time.Now()
-						}
-
-						// Always update position for next comparison
-						lastKnownPosition = currentPos
-
-						time.Sleep(2 * time.Second) // Check every 2 seconds
-					}
-				}
-			}
-		}()
-
-		// Get skip times Parallel
-		go func() {
-			if skipErr := internal.GetAndParseAniSkipData(anime.MalId, anime.Ep.Number, 1, &anime); skipErr != nil {
-				internal.Log("Error getting and parsing AniSkip data: " + skipErr.Error())
-			}
-			internal.Log(anime.Ep.SkipTimes)
-		}()
-
-		// Get video duration
-		go func() {
-			for {
-				if anime.Ep.Started {
-					if anime.Ep.Duration == 0 {
-						// Get video duration
-						durationPos, err := internal.MPVSendCommand(anime.Ep.Player.SocketPath, []interface{}{"get_property", "duration"})
-						if err != nil {
-							internal.Log("Error getting video duration: " + err.Error())
-						} else if durationPos != nil {
-							if duration, ok := durationPos.(float64); ok {
-								anime.Ep.Duration = int(duration + 0.5) // Round to nearest integer
-								internal.Log(fmt.Sprintf("Video duration: %d seconds", anime.Ep.Duration))
-
-								// Initialize Discord presence with correct duration (first time with real duration)
-								if userKaidyConfig.DiscordPresence {
-									isPaused, _ := internal.MPVSendCommand(anime.Ep.Player.SocketPath, []interface{}{"get_property", "pause"})
-									currentPos := 0
-									if timePos, err := internal.MPVSendCommand(anime.Ep.Player.SocketPath, []interface{}{"get_property", "time-pos"}); err == nil && timePos != nil {
-										if pos, ok := timePos.(float64); ok {
-											currentPos = int(pos + 0.5)
-										}
-									}
-									pauseState := false
-									if isPaused != nil {
-										if value, ok := isPaused.(bool); ok {
-											pauseState = value
-										} else {
-											internal.Log(fmt.Sprintf("Error: pause state is not a bool (%T)", isPaused))
-										}
-									}
-									internal.Log("Initializing Discord presence with real video duration")
-									if presenceErr := internal.DiscordPresence(anime, pauseState, currentPos, anime.Ep.Duration, userKaidyConfig.DiscordClientId); presenceErr != nil {
-										internal.Log("Discord presence error: " + presenceErr.Error())
-									}
-								}
-							} else {
-								internal.Log("Error: duration is not a float64")
-							}
-						}
-						break
-					}
-				}
-				time.Sleep(1 * time.Second)
-			}
-		}()
-
-		// Thread for continuous next episode prompt in CLI mode (throughout episode duration)
-		go func() {
-			if userKaidyConfig.NextEpisodePrompt && !userKaidyConfig.RofiSelection {
-				internal.NextEpisodePromptContinuous(&userKaidyConfig, databaseFile, user.Token)
-				// If the function returns, it means user made a decision
-				// Exit the skip loop - only close if not already closed
-				select {
-				case isClosed := <-skipLoopClosed:
-					if !isClosed {
-						close(skipLoopDone)
-						skipLoopClosed <- true // Mark as closed
-					}
-				default:
-					// Channel is busy, another goroutine is handling closure
-				}
-			}
-		}()
-
-		wg.Add(1)
-		// Thread to update playback time in database
-		go func() {
-			defer wg.Done()
-			for {
-				select {
-				case <-skipLoopDone:
-					return
-				default:
-					time.Sleep(1 * time.Second)
-
-					// Get current playback time
-					// internal.Log("Getting playback time "+anime.Ep.Player.SocketPath)
-					timePos, err := internal.MPVSendCommand(anime.Ep.Player.SocketPath, []interface{}{"get_property", "time-pos"})
-					if err != nil {
-						internal.Log("Error getting playback time: " + err.Error())
-
-						// The playlist controller owns advancement while active:
-						// its own watcher already handles episode ends, so the
-						// monitor must not advance, prompt, or exit underneath
-						// it. The only monitor duty left is noticing a dead
-						// player (the gated prompt can no longer quit for us).
-						if internal.MPVPlaylistActive() {
-							if !internal.IsMPVRunning(anime.Ep.Player.SocketPath) {
-								time.Sleep(2 * time.Second)
-								if !internal.IsMPVRunning(anime.Ep.Player.SocketPath) {
-									internal.Log("MPV exited while playlist controller active; exiting")
-									internal.ExitKaidy(nil)
-									return
-								}
-							}
-							continue
-						}
-
-						// For CLI mode with next episode prompt, let the continuous prompt handle everything
-						if userKaidyConfig.NextEpisodePrompt && !userKaidyConfig.RofiSelection {
-							continue
-						}
-
-						if anime.Ep.Started {
-							percentageWatched := internal.PercentageWatched(anime.Ep.Player.PlaybackTime, anime.Ep.Duration)
-							action := internal.ClassifyPlaybackLoss(
-								anime.Ep.Player.SocketPath,
-								anime.Ep.Started,
-								percentageWatched,
-								userKaidyConfig.PercentageToMarkComplete,
-							)
-							internal.Log(fmt.Sprintf("playback loss: pct=%.1f action=%d mpvRunning=%v switching=%v",
-								percentageWatched, action,
-								internal.IsMPVRunning(anime.Ep.Player.SocketPath),
-								internal.MPVPlaylistIsSwitching()))
-
-							switch action {
-							case internal.PlaybackLossWait:
-								// Playlist jump / demuxer reload / pause — MPV still open.
-								continue
-							case internal.PlaybackLossExit:
-								internal.Log("Episode is not completed, exiting")
-								internal.ExitKaidy(nil)
-								return
-							case internal.PlaybackLossComplete:
-								// fall through to completion handling below
-							}
-
-							// Episode completed (threshold met, with or without MPV still idle).
-							internal.Log(fmt.Sprint(percentageWatched))
-							internal.Log(fmt.Sprint(anime.Ep.Player.Speed))
-							internal.Log(fmt.Sprint(anime.Ep.Player.PlaybackTime))
-							internal.Log(fmt.Sprint(anime.Ep.Duration))
-							internal.Log(fmt.Sprint(userKaidyConfig.PercentageToMarkComplete))
-							// Controller already advanced (or is advancing) past
-							// this end: completing here would double-advance.
-							if internal.MPVPlaylistActive() {
-								continue
-							}
-							anime.Ep.IsCompleted = true
-							if !userKaidyConfig.NextEpisodePrompt {
-								internal.StartNextEpisode(&anime, &userKaidyConfig, databaseFile, user.Token)
-							} else {
-								// For Rofi mode, show prompt immediately after completion
-								if userKaidyConfig.RofiSelection {
-									shouldContinue := internal.NextEpisodePromptRofi(&userKaidyConfig)
-									if shouldContinue {
-										internal.StartNextEpisode(&anime, &userKaidyConfig, databaseFile, user.Token)
-									} else {
-										// Episode was already marked as completed above
-										// Handle completion if this was the last episode
-										if anime.Ep.Number == anime.TotalEpisodes {
-											internal.HandleLastEpisodeCompletion(&userKaidyConfig, &anime, user.Token)
-										}
-										// Update local database with completed episode
-										err := internal.LocalUpdateAnime(databaseFile, anime.AnilistId, anime.ProviderId, anime.Ep.Number, anime.Ep.Player.PlaybackTime, internal.ConvertSecondsToMinutes(anime.Ep.Duration), internal.GetAnimeName(anime), internal.GetProvider().Name())
-										if err != nil {
-											internal.Log("Error updating local database on quit: " + err.Error())
-										}
-
-										// Update Anilist progress if not rewatching
-										if !anime.Rewatching {
-											if progressErr := internal.UpdateAnimeProgressOrdered(user.Token, anime.AnilistId, anime.Ep.Number, 20*time.Second); progressErr != nil {
-												internal.Log("Error updating Anilist progress on quit: " + progressErr.Error())
-											} else {
-												internal.KaidyOut(fmt.Sprintf("Episode completed! Progress updated: %d", anime.Ep.Number))
-											}
-										}
-
-										internal.ExitKaidy(nil)
-									}
-								} else {
-									// For CLI mode, let the continuous prompt handle it
-									internal.Log("Episode completed, exiting monitoring to let CLI prompt handle next episode")
-								}
-								// Exit the skip loop - only close if not already closed
-								select {
-								case isClosed := <-skipLoopClosed:
-									if !isClosed {
-										close(skipLoopDone)
-										skipLoopClosed <- true // Mark as closed
-									}
-								default:
-									// Channel is busy, another goroutine is handling closure
-								}
-								return
-							}
-							// Exit the skip loop - only close if not already closed
-							select {
-							case isClosed := <-skipLoopClosed:
-								if !isClosed {
-									close(skipLoopDone)
-									skipLoopClosed <- true // Mark as closed
-								}
-							default:
-								// Channel is busy, another goroutine is handling closure
-							}
+					// Get episode data concurrently
+					wg.Add(1)
+					go func() {
+						defer wg.Done()
+						if episodeErr := internal.GetEpisodeData(anime.MalId, anime.Ep.Number, &anime); episodeErr != nil {
+							internal.Log("Error getting episode data: " + episodeErr.Error())
 							return
 						}
-					}
+						internal.Log(anime)
+						if ((anime.Ep.IsFiller && userKaidyConfig.SkipFiller) || (anime.Ep.IsRecap && userKaidyConfig.SkipRecap)) && !internal.MPVPlaylistActive() {
+							if anime.Ep.IsFiller && userKaidyConfig.SkipFiller {
+								internal.KaidyOut(fmt.Sprint("Filler Episode, skipping Episode ", anime.Ep.Number))
+								internal.Log("Filler episode detected")
+							} else if anime.Ep.IsRecap && userKaidyConfig.SkipRecap {
+								internal.KaidyOut(fmt.Sprint("Recap Episode, skipping Episode ", anime.Ep.Number))
+								internal.Log("Recap episode detected")
+							}
+							internal.ExitMPV(sockPath)
+							finishEpisode(episodeEndReason{
+								Completed:   true,
+								WatchedSec:  anime.Ep.Player.PlaybackTime,
+								DurationSec: anime.Ep.Duration,
+							})
+						}
+					}()
 
-					// Convert timePos to integer
-					if timePos != nil {
-						if !anime.Ep.Started {
-							anime.Ep.Started = true
-							// Set the playback speed
-							if userKaidyConfig.SaveMpvSpeed {
-								speedCmd := []interface{}{"set_property", "speed", anime.Ep.Player.Speed}
-								if _, speedErr := internal.MPVSendCommand(anime.Ep.Player.SocketPath, speedCmd); speedErr != nil {
-									internal.Log("Error setting playback speed: " + speedErr.Error())
+					// Thread to update Discord presence with seek & pause detection
+					wg.Add(1)
+					go func() {
+						defer wg.Done()
+						if !discordEnabled {
+							return
+						}
+						var lastKnownPauseState bool
+						var lastKnownPosition int
+						var lastStateCheck time.Time
+						var discordPresenceInitialized bool
+
+						for {
+							select {
+							case <-skipLoopDone:
+								return
+							default:
+							}
+
+							isPaused, err := internal.MPVSendCommand(sockPath, []interface{}{"get_property", "pause"})
+							if err != nil {
+								internal.Log("Error getting pause status: " + err.Error())
+								select {
+								case <-skipLoopDone:
+									return
+								case <-time.After(3 * time.Second):
+									continue
+								}
+							}
+							if isPaused == nil {
+								isPaused = true
+							}
+
+							currentPos := 0
+							if timePos, tpErr := internal.MPVSendCommand(sockPath, []interface{}{"get_property", "time-pos"}); tpErr == nil && timePos != nil {
+								if pos, ok := timePos.(float64); ok {
+									currentPos = int(pos + 0.5)
 								}
 							}
 
-							// Apply OP/ED Chapters
-							if skipErr := internal.SendSkipTimesToMPV(&anime); skipErr != nil {
-								internal.Log("Error sending skip times to MPV: " + skipErr.Error())
+							currentPauseState, ok := isPaused.(bool)
+							if !ok {
+								internal.Log(fmt.Sprintf("Error: pause state is not a bool (%T)", isPaused))
+								currentPauseState = true
+							}
+
+							hasSeekEvent := false
+							if lastKnownPosition > 0 {
+								positionDiff := currentPos - lastKnownPosition
+								if positionDiff < -5 || positionDiff > 7 {
+									hasSeekEvent = true
+								}
+							}
+
+							shouldUpdate := lastStateCheck.IsZero() ||
+								time.Since(lastStateCheck) >= 30*time.Second ||
+								currentPauseState != lastKnownPauseState ||
+								hasSeekEvent
+
+							if shouldUpdate {
+								totalDuration := anime.Ep.Duration
+								if totalDuration == 0 {
+									if !discordPresenceInitialized {
+										lastKnownPauseState = currentPauseState
+										lastKnownPosition = currentPos
+										lastStateCheck = time.Now()
+										select {
+										case <-skipLoopDone:
+											return
+										case <-time.After(2 * time.Second):
+											continue
+										}
+									}
+									totalDuration = currentPos + 1
+								} else {
+									discordPresenceInitialized = true
+								}
+
+								var presenceErr error
+								if hasSeekEvent {
+									presenceErr = internal.DiscordPresenceWithForce(anime, currentPauseState, currentPos, totalDuration, userKaidyConfig.DiscordClientId, true)
+								} else {
+									presenceErr = internal.DiscordPresence(anime, currentPauseState, currentPos, totalDuration, userKaidyConfig.DiscordClientId)
+								}
+								if presenceErr != nil {
+									internal.Log("Error setting Discord presence: " + presenceErr.Error())
+								}
+								lastKnownPauseState = currentPauseState
+								lastStateCheck = time.Now()
+							}
+
+							lastKnownPosition = currentPos
+							select {
+							case <-skipLoopDone:
+								return
+							case <-time.After(2 * time.Second):
 							}
 						}
+					}()
 
-						// If resume is true, seek to the playback time
-						if anime.Ep.Resume {
-							internal.SeekMPV(anime.Ep.Player.SocketPath, anime.Ep.Player.PlaybackTime)
-							anime.Ep.Resume = false
+					// Get AniSkip data in parallel
+					go func(malID, epNum int) {
+						if skipErr := internal.GetAndParseAniSkipData(malID, epNum, 1, &anime); skipErr != nil {
+							internal.Log("Error getting and parsing AniSkip data: " + skipErr.Error())
+						}
+						internal.Log(anime.Ep.SkipTimes)
+					}(anime.MalId, anime.Ep.Number)
+
+					// Get video duration cleanly with exit check
+					wg.Add(1)
+					go func() {
+						defer wg.Done()
+						for {
+							select {
+							case <-skipLoopDone:
+								return
+							default:
+							}
+							if anime.Ep.Started && anime.Ep.Duration == 0 {
+								durationPos, dErr := internal.MPVSendCommand(sockPath, []interface{}{"get_property", "duration"})
+								if dErr != nil {
+									internal.Log("Error getting video duration: " + dErr.Error())
+								} else if durationPos != nil {
+									if duration, ok := durationPos.(float64); ok {
+										anime.Ep.Duration = int(duration + 0.5)
+										internal.Log(fmt.Sprintf("Video duration: %d seconds", anime.Ep.Duration))
+										if discordEnabled && internal.ShouldBroadcastDiscordPresence(&userKaidyConfig, anime) {
+											isPaused, _ := internal.MPVSendCommand(sockPath, []interface{}{"get_property", "pause"})
+											currentPos := 0
+											if tp, tpErr := internal.MPVSendCommand(sockPath, []interface{}{"get_property", "time-pos"}); tpErr == nil && tp != nil {
+												if pos, ok := tp.(float64); ok {
+													currentPos = int(pos + 0.5)
+												}
+											}
+											pauseState := false
+											if b, ok := isPaused.(bool); ok {
+												pauseState = b
+											}
+											internal.Log("Initializing Discord presence with real video duration")
+											if presenceErr := internal.DiscordPresence(anime, pauseState, currentPos, anime.Ep.Duration, userKaidyConfig.DiscordClientId); presenceErr != nil {
+												internal.Log("Discord presence error: " + presenceErr.Error())
+											}
+										}
+									}
+								}
+							}
+							select {
+							case <-skipLoopDone:
+								return
+							case <-time.After(1 * time.Second):
+							}
+						}
+					}()
+
+					// Monitor MPV playback: closing the player window at ANY time stops gracefully
+					// and triggers the post-playback prompt rather than exiting Kaidy.
+					wg.Add(1)
+					go func() {
+						defer wg.Done()
+						checkPlayerClosed := func() bool {
+							if internal.MPVPlaylistIsSwitching() {
+								return false
+							}
+							if internal.IsMPVRunning(sockPath) {
+								return false
+							}
+							time.Sleep(400 * time.Millisecond)
+							if internal.MPVPlaylistIsSwitching() || internal.IsMPVRunning(sockPath) {
+								return false
+							}
+							pct := internal.PercentageWatched(anime.Ep.Player.PlaybackTime, anime.Ep.Duration)
+							completed := anime.Ep.Duration > 0 && int(pct) >= userKaidyConfig.PercentageToMarkComplete
+							internal.Log(fmt.Sprintf("Player window closed (ep=%d, watched=%ds/%ds, pct=%.1f%%, completed=%v)",
+								anime.Ep.Number, anime.Ep.Player.PlaybackTime, anime.Ep.Duration, pct, completed))
+							finishEpisode(episodeEndReason{
+								PlayerClosed: true,
+								Completed:    completed,
+								WatchedSec:   anime.Ep.Player.PlaybackTime,
+								DurationSec:  anime.Ep.Duration,
+							})
+							return true
 						}
 
-						animePosition, ok := timePos.(float64)
-						if !ok {
-							internal.Log("Error: timePos is not a float64")
-							continue
-						}
+						for {
+							select {
+							case <-skipLoopDone:
+								return
+							case <-time.After(1 * time.Second):
+							}
 
-						anime.Ep.Player.PlaybackTime = int(animePosition + 0.5) // Round to nearest integer
-						// Update Local Database
-						if updateErr := internal.LocalUpdateAnime(databaseFile, anime.AnilistId, anime.ProviderId, anime.Ep.Number, anime.Ep.Player.PlaybackTime, internal.ConvertSecondsToMinutes(anime.Ep.Duration), internal.GetAnimeName(anime), internal.GetProvider().Name()); updateErr != nil {
-							internal.Log("Error updating local database: " + updateErr.Error())
-						}
-					}
-
-					// Check if anything is playing; if not and episode was started, classify the loss.
-					hasPlayback, err := internal.HasActivePlayback(anime.Ep.Player.SocketPath)
-					if err != nil {
-						internal.Log("Error checking playback status: " + err.Error())
-					} else if !hasPlayback && anime.Ep.Started {
-						// Wait for a moment to allow playback to start / playlist switch to settle
-						time.Sleep(2 * time.Second)
-
-						hasPlayback, err = internal.HasActivePlayback(anime.Ep.Player.SocketPath)
-						if err != nil {
-							internal.Log("Error checking playback status: " + err.Error())
-						} else if !hasPlayback {
-							// Controller owns advancement while active; only
-							// notice a dead player (see time-pos branch).
-							if internal.MPVPlaylistActive() {
-								if !internal.IsMPVRunning(anime.Ep.Player.SocketPath) {
-									time.Sleep(2 * time.Second)
-									if !internal.IsMPVRunning(anime.Ep.Player.SocketPath) {
-										internal.Log("MPV exited while playlist controller active; exiting")
-										internal.ExitKaidy(nil)
+							timePos, tpErr := internal.MPVSendCommand(sockPath, []interface{}{"get_property", "time-pos"})
+							if tpErr != nil {
+								internal.Log("Error getting playback time: " + tpErr.Error())
+								if checkPlayerClosed() {
+									return
+								}
+								if !internal.MPVPlaylistActive() && anime.Ep.Started {
+									pct := internal.PercentageWatched(anime.Ep.Player.PlaybackTime, anime.Ep.Duration)
+									action := internal.ClassifyPlaybackLoss(
+										sockPath,
+										anime.Ep.Started,
+										pct,
+										userKaidyConfig.PercentageToMarkComplete,
+									)
+									switch action {
+									case internal.PlaybackLossWait:
+										continue
+									case internal.PlaybackLossComplete:
+										finishEpisode(episodeEndReason{
+											PlayerClosed: false,
+											Completed:    true,
+											WatchedSec:   anime.Ep.Player.PlaybackTime,
+											DurationSec:  anime.Ep.Duration,
+										})
+										return
+									case internal.PlaybackLossExit:
+										finishEpisode(episodeEndReason{
+											PlayerClosed: true,
+											Completed:    false,
+											WatchedSec:   anime.Ep.Player.PlaybackTime,
+											DurationSec:  anime.Ep.Duration,
+										})
 										return
 									}
 								}
 								continue
 							}
 
-							// For CLI mode with next episode prompt, let the continuous prompt handle everything
-							if userKaidyConfig.NextEpisodePrompt && !userKaidyConfig.RofiSelection {
-								continue
-							}
-
-							percentageWatched := internal.PercentageWatched(anime.Ep.Player.PlaybackTime, anime.Ep.Duration)
-							action := internal.ClassifyPlaybackLoss(
-								anime.Ep.Player.SocketPath,
-								anime.Ep.Started,
-								percentageWatched,
-								userKaidyConfig.PercentageToMarkComplete,
-							)
-							internal.Log(fmt.Sprintf("no active playback: pct=%.1f action=%d", percentageWatched, action))
-
-							switch action {
-							case internal.PlaybackLossWait:
-								continue
-							case internal.PlaybackLossExit:
-								internal.Log("Episode is not completed, exiting")
-								internal.ExitKaidy(nil)
-								return
-							case internal.PlaybackLossComplete:
-								// fall through
-							}
-
-							// Controller already advanced (or is advancing)
-							// past this end: completing here would
-							// double-advance.
-							if internal.MPVPlaylistActive() {
-								continue
-							}
-							anime.Ep.IsCompleted = true
-							if !userKaidyConfig.NextEpisodePrompt {
-								internal.StartNextEpisode(&anime, &userKaidyConfig, databaseFile, user.Token)
-							} else {
-								// For Rofi mode, show prompt immediately after completion
-								if userKaidyConfig.RofiSelection {
-									shouldContinue := internal.NextEpisodePromptRofi(&userKaidyConfig)
-									if shouldContinue {
-										internal.StartNextEpisode(&anime, &userKaidyConfig, databaseFile, user.Token)
-									} else {
-										// Episode was already marked as completed above
-										// Update local database with completed episode
-										err := internal.LocalUpdateAnime(databaseFile, anime.AnilistId, anime.ProviderId, anime.Ep.Number, anime.Ep.Player.PlaybackTime, internal.ConvertSecondsToMinutes(anime.Ep.Duration), internal.GetAnimeName(anime), internal.GetProvider().Name())
-										if err != nil {
-											internal.Log("Error updating local database on quit: " + err.Error())
-										}
-
-										// Update Anilist progress if not rewatching
-										if !anime.Rewatching {
-											if progressErr := internal.UpdateAnimeProgressOrdered(user.Token, anime.AnilistId, anime.Ep.Number, 20*time.Second); progressErr != nil {
-												internal.Log("Error updating Anilist progress on quit: " + progressErr.Error())
-											} else {
-												internal.KaidyOut(fmt.Sprintf("Episode completed! Progress updated: %d", anime.Ep.Number))
-											}
-										}
-
-										internal.ExitKaidy(nil)
+							if timePos != nil {
+								if !anime.Ep.Started {
+									anime.Ep.Started = true
+									if userKaidyConfig.SaveMpvSpeed {
+										_, _ = internal.MPVSendCommand(sockPath, []interface{}{"set_property", "speed", anime.Ep.Player.Speed})
 									}
-								} else {
-									// For CLI mode, update progress immediately since episode is 85%+ complete
-									// Update local database with completed episode
-									err := internal.LocalUpdateAnime(databaseFile, anime.AnilistId, anime.ProviderId, anime.Ep.Number, anime.Ep.Player.PlaybackTime, internal.ConvertSecondsToMinutes(anime.Ep.Duration), internal.GetAnimeName(anime), internal.GetProvider().Name())
-									if err != nil {
-										internal.Log("Error updating local database on completion: " + err.Error())
+									if skipErr := internal.SendSkipTimesToMPV(&anime); skipErr != nil {
+										internal.Log("Error sending skip times to MPV: " + skipErr.Error())
 									}
-
-									// Update Anilist progress if not rewatching
-									if !anime.Rewatching {
-										if progressErr := internal.UpdateAnimeProgressOrdered(user.Token, anime.AnilistId, anime.Ep.Number, 20*time.Second); progressErr != nil {
-											internal.Log("Error updating Anilist progress on completion: " + progressErr.Error())
-										} else {
-											internal.KaidyOut(fmt.Sprintf("Episode completed! Progress updated: %d", anime.Ep.Number))
-										}
-									}
-
-									internal.Log("Episode completed, updated progress, exiting monitoring to let CLI prompt handle next episode")
 								}
-								// Exit the skip loop - only close if not already closed
-								select {
-								case isClosed := <-skipLoopClosed:
-									if !isClosed {
-										close(skipLoopDone)
-										skipLoopClosed <- true // Mark as closed
-									}
-								default:
-									// Channel is busy, another goroutine is handling closure
+								if anime.Ep.Resume {
+									internal.SeekMPV(sockPath, anime.Ep.Player.PlaybackTime)
+									anime.Ep.Resume = false
 								}
-								return
+								if animePosition, ok := timePos.(float64); ok {
+									anime.Ep.Player.PlaybackTime = int(animePosition + 0.5)
+									if !internal.IsPrivateSession() && anime.AnilistId > 0 {
+										if updateErr := internal.LocalUpdateAnime(databaseFile, anime.AnilistId, anime.ProviderId, anime.Ep.Number, anime.Ep.Player.PlaybackTime, internal.ConvertSecondsToMinutes(anime.Ep.Duration), internal.GetAnimeName(anime), internal.GetProvider().Name()); updateErr != nil {
+											internal.Log("Error updating local database: " + updateErr.Error())
+										}
+									}
+								}
 							}
-							// Exit the skip loop - only close if not already closed
+
+							if npProg != nil && !npStopped.Load() {
+								isPaused, _ := internal.MPVSendCommand(sockPath, []interface{}{"get_property", "pause"})
+								pausedBool, _ := isPaused.(bool)
+								npProg.Send(tui.NowPlayingUpdateMsg{
+									Episode:       anime.Ep.Number,
+									TotalEpisodes: anime.TotalEpisodes,
+									PositionSec:   anime.Ep.Player.PlaybackTime,
+									DurationSec:   anime.Ep.Duration,
+									Paused:        pausedBool,
+									Speed:         anime.Ep.Player.Speed,
+									Started:       anime.Ep.Started,
+									OpStart:       anime.Ep.SkipTimes.Op.Start,
+									OpEnd:         anime.Ep.SkipTimes.Op.End,
+									EdStart:       anime.Ep.SkipTimes.Ed.Start,
+									EdEnd:         anime.Ep.SkipTimes.Ed.End,
+									DRPStatus:     drpStatus,
+								})
+							}
+
+							hasPlayback, hpErr := internal.HasActivePlayback(sockPath)
+							if hpErr != nil {
+								internal.Log("Error checking playback status: " + hpErr.Error())
+								if checkPlayerClosed() {
+									return
+								}
+								continue
+							}
+							if !hasPlayback && anime.Ep.Started {
+								time.Sleep(1500 * time.Millisecond)
+								hasPlayback, hpErr = internal.HasActivePlayback(sockPath)
+								if hpErr != nil || !hasPlayback {
+									if checkPlayerClosed() {
+										return
+									}
+									if internal.MPVPlaylistActive() {
+										continue
+									}
+									pct := internal.PercentageWatched(anime.Ep.Player.PlaybackTime, anime.Ep.Duration)
+									action := internal.ClassifyPlaybackLoss(
+										sockPath,
+										anime.Ep.Started,
+										pct,
+										userKaidyConfig.PercentageToMarkComplete,
+									)
+									switch action {
+									case internal.PlaybackLossWait:
+										continue
+									case internal.PlaybackLossComplete:
+										finishEpisode(episodeEndReason{
+											PlayerClosed: false,
+											Completed:    true,
+											WatchedSec:   anime.Ep.Player.PlaybackTime,
+											DurationSec:  anime.Ep.Duration,
+										})
+										return
+									case internal.PlaybackLossExit:
+										finishEpisode(episodeEndReason{
+											PlayerClosed: true,
+											Completed:    false,
+											WatchedSec:   anime.Ep.Player.PlaybackTime,
+											DurationSec:  anime.Ep.Duration,
+										})
+										return
+									}
+								}
+							}
+						}
+					}()
+
+					// Skip OP and ED and Save MPV Speed
+					wg.Add(1)
+					go func() {
+						defer wg.Done()
+						for {
 							select {
-							case isClosed := <-skipLoopClosed:
-								if !isClosed {
-									close(skipLoopDone)
-									skipLoopClosed <- true // Mark as closed
-								}
+							case <-skipLoopDone:
+								return
 							default:
-								// Channel is busy, another goroutine is handling closure
+								if userKaidyConfig.SkipOp {
+									if anime.Ep.Player.PlaybackTime > anime.Ep.SkipTimes.Op.Start && anime.Ep.Player.PlaybackTime < anime.Ep.SkipTimes.Op.Start+2 && anime.Ep.SkipTimes.Op.Start != anime.Ep.SkipTimes.Op.End {
+										internal.SeekMPV(sockPath, anime.Ep.SkipTimes.Op.End)
+									}
+								}
+								if userKaidyConfig.SkipEd {
+									if anime.Ep.Player.PlaybackTime > anime.Ep.SkipTimes.Ed.Start && anime.Ep.Player.PlaybackTime < anime.Ep.SkipTimes.Ed.Start+2 && anime.Ep.SkipTimes.Ed.Start != anime.Ep.SkipTimes.Ed.End {
+										internal.SeekMPV(sockPath, anime.Ep.SkipTimes.Ed.End)
+									}
+								}
+								if _, positionErr := internal.MPVSendCommand(sockPath, []interface{}{"get_property", "time-pos"}); positionErr == nil && anime.Ep.Started {
+									if speed, speedErr := internal.GetMPVPlaybackSpeed(sockPath); speedErr == nil {
+										anime.Ep.Player.Speed = speed
+									}
+								}
 							}
-							return
+							select {
+							case <-skipLoopDone:
+								return
+							case <-time.After(1 * time.Second):
+							}
+						}
+					}()
+
+					if npProg != nil {
+						finalModel, npErr := npProg.Run()
+						npStopped.Store(true)
+						internal.SetKaidyOutHook(nil)
+						if npErr != nil {
+							internal.Log("NowPlaying UI error: " + npErr.Error())
+						} else if npFinal, ok := finalModel.(tui.NowPlayingModel); ok {
+							act := npFinal.Result().Action
+							if act == tui.NowPlayingNext || act == tui.NowPlayingStop {
+								pct := internal.PercentageWatched(anime.Ep.Player.PlaybackTime, anime.Ep.Duration)
+								completed := anime.Ep.Duration > 0 && int(pct) >= userKaidyConfig.PercentageToMarkComplete
+								internal.ExitMPV(sockPath)
+								finishEpisode(episodeEndReason{
+									PlayerClosed: true,
+									Completed:    completed,
+									WatchedSec:   anime.Ep.Player.PlaybackTime,
+									DurationSec:  anime.Ep.Duration,
+								})
+								if act == tui.NowPlayingNext && !(anime.TotalEpisodes > 0 && anime.Ep.Number >= anime.TotalEpisodes) {
+									forceNextFromUI = true
+								}
+							}
 						}
 					}
 
+					wg.Wait()
+					internal.SetKaidyOutHook(nil)
 				}
 			}
-		}()
 
-		// Skip OP and ED and Save MPV Speed
-	skipLoop:
-		for {
-			select {
-			case <-skipLoopDone:
-				// Exit signal received, break out of the skipLoop
-				break skipLoop
-			default:
-				if userKaidyConfig.SkipOp {
-					if anime.Ep.Player.PlaybackTime > anime.Ep.SkipTimes.Op.Start && anime.Ep.Player.PlaybackTime < anime.Ep.SkipTimes.Op.Start+2 && anime.Ep.SkipTimes.Op.Start != anime.Ep.SkipTimes.Op.End {
-						internal.SeekMPV(anime.Ep.Player.SocketPath, anime.Ep.SkipTimes.Op.End)
+			// Clean up player, playlist ownership, and Discord RPC cleanly before post-play UI.
+			internal.ExitMPV(anime.Ep.Player.SocketPath)
+			internal.ResetMPVPlaylistState()
+			_ = internal.LogoutClient()
+
+			if !haveEndReason {
+				select {
+				case endReason = <-episodeEnded:
+					haveEndReason = true
+				default:
+					pct := internal.PercentageWatched(anime.Ep.Player.PlaybackTime, anime.Ep.Duration)
+					endReason = episodeEndReason{
+						PlayerClosed: true,
+						Completed:    anime.Ep.Duration > 0 && int(pct) >= userKaidyConfig.PercentageToMarkComplete,
+						WatchedSec:   anime.Ep.Player.PlaybackTime,
+						DurationSec:  anime.Ep.Duration,
 					}
 				}
-				if userKaidyConfig.SkipEd {
-					if anime.Ep.Player.PlaybackTime > anime.Ep.SkipTimes.Ed.Start && anime.Ep.Player.PlaybackTime < anime.Ep.SkipTimes.Ed.Start+2 && anime.Ep.SkipTimes.Ed.Start != anime.Ep.SkipTimes.Ed.End {
-						internal.SeekMPV(anime.Ep.Player.SocketPath, anime.Ep.SkipTimes.Ed.End)
-					}
+			}
+
+			isLastEpisode := anime.TotalEpisodes > 0 && anime.Ep.Number >= anime.TotalEpisodes
+			if endReason.Completed {
+				anime.Ep.IsCompleted = true
+				if !internal.IsPrivateSession() && anime.AnilistId > 0 {
+					_ = internal.LocalUpdateAnime(databaseFile, anime.AnilistId, anime.ProviderId, anime.Ep.Number, 0, internal.ConvertSecondsToMinutes(endReason.DurationSec), internal.GetAnimeName(anime), internal.CurrentAnimeProviderName(&anime))
 				}
-				if _, positionErr := internal.MPVSendCommand(anime.Ep.Player.SocketPath, []interface{}{"get_property", "time-pos"}); positionErr == nil && anime.Ep.Started {
-					speed, speedErr := internal.GetMPVPlaybackSpeed(anime.Ep.Player.SocketPath)
-					if speedErr != nil {
-						internal.Log("Failed to get mpv speed " + speedErr.Error())
+				if !anime.Rewatching && !anime.SkipRemoteSync && anime.AnilistId > 0 {
+					if isLastEpisode {
+						_ = internal.UpdateAnimeProgressOrdered(user.Token, anime.AnilistId, anime.Ep.Number, 20*time.Second)
 					} else {
-						anime.Ep.Player.Speed = speed
+						internal.QueueAnimeProgress(user.Token, anime.AnilistId, anime.Ep.Number, nil)
 					}
 				}
-			}
-
-			time.Sleep(1 * time.Second) // Wait before checking again
-		}
-
-		// Wait for all goroutines to finish before starting the next iteration
-		wg.Wait()
-
-		// Reset the WaitGroup for the next loop
-		wg = sync.WaitGroup{}
-
-		// Exit the program if we're starting an episode beyond the total episodes
-		if anime.Ep.Number > anime.TotalEpisodes && anime.TotalEpisodes > 0 {
-			internal.KaidyOut("Reached end of series")
-			internal.ExitKaidy(nil)
-		}
-
-		if anime.Ep.IsCompleted && !anime.Rewatching {
-			// Update progress for both regular episodes and skipped fillers
-			if anime.TotalEpisodes > 0 && anime.Ep.Number-1 != anime.TotalEpisodes {
-				progressEpisode := anime.Ep.Number - 1
-				internal.QueueAnimeProgress(user.Token, anime.AnilistId, progressEpisode, nil)
-			} else {
-				// Update progress for last episode
-
-				// Exit MPV
-				internal.ExitMPV(anime.Ep.Player.SocketPath)
-
-				if progressErr := internal.UpdateAnimeProgressOrdered(user.Token, anime.AnilistId, anime.Ep.Number-1, 20*time.Second); progressErr != nil {
-					internal.Log("Error updating Anilist progress: " + progressErr.Error())
-				}
-			}
-
-			anime.Ep.IsCompleted = false
-			// Only mark as complete and prompt for rating if we've reached the total episodes
-			// AND the anime is not currently airing (total episodes > 0)
-			if anime.Ep.Number-1 == anime.TotalEpisodes && userKaidyConfig.ScoreOnCompletion && anime.TotalEpisodes > 0 {
-
-				// Get updated anime data to check if it's still airing
-				updatedAnime, err := internal.GetAnimeDataByID(anime.AnilistId, user.Token)
-				if err != nil {
-					internal.Log("Error getting updated anime data: " + err.Error())
-				} else if !updatedAnime.IsAiring {
-					anime.Ep.Number = anime.Ep.Number - 1
-					internal.KaidyOut("Completed anime.")
-					if rateErr := internal.RateAnime(user.Token, anime.AnilistId); rateErr != nil {
-						internal.Log("Error rating anime: " + rateErr.Error())
-						internal.KaidyOut("Error rating anime: " + rateErr.Error())
+				if isLastEpisode {
+					if !anime.Rewatching && userKaidyConfig.ScoreOnCompletion {
+						if updatedAnime, fetchErr := internal.GetAnimeDataByID(anime.AnilistId, user.Token); fetchErr == nil {
+							anime.IsAiring = updatedAnime.IsAiring
+						}
+						if !anime.IsAiring {
+							internal.HandleLastEpisodeCompletion(&userKaidyConfig, &anime, user.Token)
+						}
 					}
-					internal.LocalDeleteAnime(databaseFile, anime.AnilistId, anime.ProviderId)
-					internal.ExitKaidy(nil)
+					if !internal.IsPrivateSession() && anime.AnilistId > 0 {
+						internal.LocalDeleteAnime(databaseFile, anime.AnilistId, anime.ProviderId)
+					}
 				}
+			} else if !internal.IsPrivateSession() && anime.AnilistId > 0 && endReason.WatchedSec > 0 {
+				_ = internal.LocalUpdateAnime(databaseFile, anime.AnilistId, anime.ProviderId, anime.Ep.Number, endReason.WatchedSec, internal.ConvertSecondsToMinutes(endReason.DurationSec), internal.GetAnimeName(anime), internal.CurrentAnimeProviderName(&anime))
 			}
-		}
-		if anime.Rewatching && anime.Ep.IsCompleted && anime.Ep.Number-1 == anime.TotalEpisodes {
-			anime.Ep.Number = anime.Ep.Number - 1
-			internal.KaidyOut("Completed anime. (Rewatching so no scoring)")
-			internal.LocalDeleteAnime(databaseFile, anime.AnilistId, anime.ProviderId)
-			internal.ExitKaidy(nil)
-		}
 
-		// Handle next episode logic based on config
-		if anime.Ep.IsCompleted {
-			if userKaidyConfig.NextEpisodePrompt {
-				if !userKaidyConfig.RofiSelection {
-					// For CLI mode, the continuous prompt handles everything
-					internal.KaidyOut("CLI mode: continuous prompt handling next episode logic")
-				}
-				// For both modes, if we reach here, it means the monitoring thread exited
-				// and the episode should transition. Let the normal flow continue.
+			var (
+				postRes   tui.PostPlayResult
+				promptErr error
+			)
+			if forceNextFromUI {
+				postRes = tui.PostPlayResult{Action: tui.PostPlayNext}
 			} else {
-				// When NextEpisodePrompt is off, continue automatically
-				internal.StartNextEpisode(&anime, &userKaidyConfig, databaseFile, user.Token)
-				continue
+				postRes, promptErr = internal.RunPostPlaybackPrompt(
+					&userKaidyConfig,
+					configFilePath,
+					&user,
+					anime,
+					endReason.WatchedSec,
+					endReason.DurationSec,
+					endReason.Completed,
+				)
+				if promptErr != nil {
+					internal.Log("Post-playback prompt error (returning to homepage): " + promptErr.Error())
+					postRes = tui.PostPlayResult{Action: tui.PostPlayHome}
+				}
 			}
-		}
 
-		// Wait for up to 5 seconds for prefetched links to become available
-		for i := 0; i < 5; i++ {
-			if anime.Ep.NextEpisode.Number == anime.Ep.Number && len(anime.Ep.NextEpisode.Links) > 0 {
-				internal.Log("Using prefetched next episode link")
-				anime.Ep.Links = anime.Ep.NextEpisode.Links
-				break
-			}
-			time.Sleep(1 * time.Second)
-		}
+			switch postRes.Action {
+			case tui.PostPlayNext:
+				anime.Ep.Number++
+				anime.Ep.Started = false
+				anime.Ep.IsCompleted = false
+				anime.Ep.Resume = false
+				anime.Ep.Duration = 0
+				anime.Ep.Player.PlaybackTime = 0
+				anime.Ep.Player.SocketPath = ""
 
-		// If we still don't have links, get them now
-		if len(anime.Ep.Links) == 0 {
-			links, _, err := internal.GetEpisodeURLForPlayback(userKaidyConfig, anime.ProviderId, anime.Ep.Number)
-			if err != nil {
-				internal.Log("Failed to get episode links: " + err.Error())
-				internal.KaidyOut("Failed to get episode links. Try again later.")
-				internal.ExitKaidy(fmt.Errorf("failed to get episode links: %v", err))
+				anime.Ep.Links = nil
+				if !internal.ConsumePrefetchedNextEpisode(&anime) {
+					links, _, lErr := internal.GetEpisodeURLForPlayback(userKaidyConfig, anime.ProviderId, anime.Ep.Number)
+					if lErr != nil || len(links) == 0 {
+						internal.Log(fmt.Sprintf("Failed to load next episode %d links: %v", anime.Ep.Number, lErr))
+						internal.KaidyOut(fmt.Sprintf("Could not load Episode %d links; returning to homepage.", anime.Ep.Number))
+						if !internal.IsPrivateSession() {
+							databaseAnimes = internal.LocalGetAllAnime(databaseFile)
+						}
+						break episodeLoop
+					}
+					anime.Ep.Links = links
+				}
+				if !internal.IsPrivateSession() && anime.AnilistId > 0 {
+					_ = internal.LocalUpdateAnime(databaseFile, anime.AnilistId, anime.ProviderId, anime.Ep.Number, 0, 0, internal.GetAnimeName(anime), internal.CurrentAnimeProviderName(&anime))
+				}
+				continue episodeLoop
+
+			case tui.PostPlayReplay:
+				if !endReason.Completed && endReason.WatchedSec > 5 {
+					anime.Ep.Player.PlaybackTime = endReason.WatchedSec
+					anime.Ep.Resume = true
+				} else {
+					anime.Ep.Player.PlaybackTime = 0
+					anime.Ep.Resume = false
+				}
+				anime.Ep.Started = false
+				anime.Ep.IsCompleted = false
+				anime.Ep.Duration = 0
+				anime.Ep.Player.SocketPath = ""
+				anime.Ep.Links = nil
+				links, _, lErr := internal.GetEpisodeURLForPlayback(userKaidyConfig, anime.ProviderId, anime.Ep.Number)
+				if lErr != nil || len(links) == 0 {
+					internal.Log(fmt.Sprintf("Failed to load replay episode %d links: %v", anime.Ep.Number, lErr))
+					internal.KaidyOut(fmt.Sprintf("Could not reload Episode %d links; returning to homepage.", anime.Ep.Number))
+					if !internal.IsPrivateSession() {
+						databaseAnimes = internal.LocalGetAllAnime(databaseFile)
+					}
+					break episodeLoop
+				}
+				anime.Ep.Links = links
+				continue episodeLoop
+
+			case tui.PostPlayRelated:
+				if postRes.Related != nil {
+					pendingRelated = postRes.Related
+				}
+				if !internal.IsPrivateSession() {
+					databaseAnimes = internal.LocalGetAllAnime(databaseFile)
+				}
+				break episodeLoop
+
+			case tui.PostPlayHome:
+				if !internal.IsPrivateSession() {
+					databaseAnimes = internal.LocalGetAllAnime(databaseFile)
+				}
+				break episodeLoop
+
+			case tui.PostPlayQuit:
+				internal.ExitKaidy(nil)
 				return
 			}
-			anime.Ep.Links = links
 		}
-
-		// Verify that we have links before starting
-		if len(anime.Ep.Links) == 0 {
-			internal.KaidyOut("No episode links found. Try again later.")
-			internal.ExitKaidy(fmt.Errorf("no episode links found"))
-			return
-		}
-
 	}
 }

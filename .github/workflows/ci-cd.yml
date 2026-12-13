@@ -32,7 +32,7 @@ jobs:
       - name: Install Packaging Tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y llvm rpm dosfstools mtools zip
+          sudo apt-get install -y llvm desktop-file-utils
 
       - name: Build Linux binaries
         run: |
@@ -48,9 +48,8 @@ jobs:
           ./Build/buildmac-arm64
           LIPO_CMD=$(find /usr/bin -name "llvm-lipo*" | head -n 1)
           "${LIPO_CMD}" -create "kaidy-macos-x86_64" "kaidy-macos-arm64" -output "kaidy-macos-universal"
+          rm -f kaidy-macos-x86_64 kaidy-macos-arm64
           mkdir -p release/macos
-          mv kaidy-macos-x86_64 release/macos/
-          mv kaidy-macos-arm64 release/macos/
           mv kaidy-macos-universal release/macos/
 
       - name: Build Windows binary
@@ -59,113 +58,57 @@ jobs:
           mkdir -p release/windows
           mv kaidy-windows-x86_64.exe release/windows/kaidy-windows-x86_64.exe
 
-      - name: Package Archives (.tar.gz & .zip)
-        run: |
-          # Linux x86_64 tar.gz
-          mkdir -p pkg_tmp/lx64
-          cp release/linux/kaidy-linux-x86_64 pkg_tmp/lx64/kaidy
-          cp README.md LICENSE pkg_tmp/lx64/
-          tar -czf release/linux/kaidy-linux-x86_64.tar.gz -C pkg_tmp/lx64 .
-
-          # Linux arm64 tar.gz
-          mkdir -p pkg_tmp/la64
-          cp release/linux/kaidy-linux-arm64 pkg_tmp/la64/kaidy
-          cp README.md LICENSE pkg_tmp/la64/
-          tar -czf release/linux/kaidy-linux-arm64.tar.gz -C pkg_tmp/la64 .
-
-          # macOS universal tar.gz & zip
-          mkdir -p pkg_tmp/mac
-          cp release/macos/kaidy-macos-universal pkg_tmp/mac/kaidy
-          cp README.md LICENSE pkg_tmp/mac/
-          tar -czf release/macos/kaidy-macos-universal.tar.gz -C pkg_tmp/mac .
-          (cd pkg_tmp/mac && zip -q ../../release/macos/kaidy-macos-universal.zip kaidy README.md LICENSE)
-
-          # Windows x86_64 zip
-          mkdir -p pkg_tmp/win
-          cp release/windows/kaidy-windows-x86_64.exe pkg_tmp/win/kaidy.exe
-          cp README.md LICENSE pkg_tmp/win/
-          (cd pkg_tmp/win && zip -q ../../release/windows/kaidy-windows-x86_64.zip kaidy.exe README.md LICENSE)
-
-          rm -rf pkg_tmp
-
-      - name: Package Linux .deb (amd64 & arm64)
+      - name: Package Linux .deb (amd64)
         run: |
           VERSION=$(tr -d '[:space:]' < VERSION.txt)
-          build_deb() {
-            local deb_arch="$1"
-            local src_bin="$2"
-            local out_deb="$3"
-            local root="deb_${deb_arch}"
-            mkdir -p "${root}/DEBIAN" "${root}/usr/bin" "${root}/usr/share/icons/hicolor/256x256/apps"
-            install -m 755 "$src_bin" "${root}/usr/bin/kaidy"
-            install -m 644 assets/kaidy.png "${root}/usr/share/icons/hicolor/256x256/apps/kaidy.png"
-            cat > "${root}/DEBIAN/control" <<EOF
+          root="deb_amd64"
+          mkdir -p "${root}/DEBIAN" "${root}/usr/bin" "${root}/usr/share/icons/hicolor/256x256/apps"
+          install -m 755 release/linux/kaidy-linux-x86_64 "${root}/usr/bin/kaidy"
+          install -m 644 assets/kaidy.png "${root}/usr/share/icons/hicolor/256x256/apps/kaidy.png"
+          cat > "${root}/DEBIAN/control" <<EOF
           Package: kaidy
           Version: ${VERSION}
           Section: video
           Priority: optional
-          Architecture: ${deb_arch}
+          Architecture: amd64
           Depends: mpv
           Recommends: ffmpeg
           Maintainer: v4vytsc-bit
-          Description: Watch, download, and track anime from the terminal
+          Description: Watch anime, download episodes, and track from the terminal
           EOF
-            dpkg-deb --build --root-owner-group "$root" "$out_deb"
-            rm -rf "$root"
-          }
-          build_deb amd64 release/linux/kaidy-linux-x86_64 release/linux/kaidy-linux-x86_64.deb
-          build_deb arm64 release/linux/kaidy-linux-arm64 release/linux/kaidy-linux-arm64.deb
+          dpkg-deb --build --root-owner-group "$root" release/linux/kaidy-linux-x86_64.deb
+          rm -rf "$root"
 
-      - name: Package Linux .rpm (x86_64 & aarch64)
+      - name: Package Linux .rpm (x86_64)
         run: |
           VERSION=$(tr -d '[:space:]' < VERSION.txt)
-          mkdir -p rpmbuild/SPECS rpmbuild/RPMS rpmbuild/BUILD rpmbuild/SRPMS
-          cat > rpmbuild/SPECS/kaidy.spec <<'EOF'
-          Name:           kaidy
-          Version:        %{pkg_version}
-          Release:        1
-          Summary:        Watch, download, and track anime from the terminal
-          License:        GPL-3.0
-          Requires:       mpv
-          BuildArch:      %{pkg_arch}
-
-          %define __strip /bin/true
-          %define _build_id_links none
-          %define debug_package %{nil}
-
-          %description
-          Kaidy is a cross-platform CLI and multi-pane TUI anime streaming, downloading, and tracking client.
-
-          %install
-          mkdir -p %{buildroot}/usr/bin
-          mkdir -p %{buildroot}/usr/share/icons/hicolor/256x256/apps
-          install -m 755 %{src_bin} %{buildroot}/usr/bin/kaidy
-          install -m 644 %{src_icon} %{buildroot}/usr/share/icons/hicolor/256x256/apps/kaidy.png
-
-          %files
-          /usr/bin/kaidy
-          /usr/share/icons/hicolor/256x256/apps/kaidy.png
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.41.3
+          NFPM="$(go env GOPATH)/bin/nfpm"
+          cat > nfpm-x86_64.yaml <<EOF
+          name: kaidy
+          arch: amd64
+          platform: linux
+          version: "${VERSION}"
+          release: "1"
+          section: video
+          priority: optional
+          maintainer: v4vytsc-bit
+          description: Watch anime, download episodes, and track from the terminal
+          license: GPL-3.0
+          depends:
+            - mpv
+          contents:
+            - src: release/linux/kaidy-linux-x86_64
+              dst: /usr/bin/kaidy
+              file_info:
+                mode: 0755
+            - src: assets/kaidy.png
+              dst: /usr/share/icons/hicolor/256x256/apps/kaidy.png
+              file_info:
+                mode: 0644
           EOF
-
-          rpmbuild -bb rpmbuild/SPECS/kaidy.spec \
-            --target x86_64 \
-            --define "_topdir $PWD/rpmbuild" \
-            --define "pkg_version ${VERSION}" \
-            --define "pkg_arch x86_64" \
-            --define "src_bin $PWD/release/linux/kaidy-linux-x86_64" \
-            --define "src_icon $PWD/assets/kaidy.png"
-          cp rpmbuild/RPMS/x86_64/*.rpm release/linux/kaidy-linux-x86_64.rpm
-
-          rpmbuild -bb rpmbuild/SPECS/kaidy.spec \
-            --target aarch64 \
-            --define "_topdir $PWD/rpmbuild" \
-            --define "pkg_version ${VERSION}" \
-            --define "pkg_arch aarch64" \
-            --define "src_bin $PWD/release/linux/kaidy-linux-arm64" \
-            --define "src_icon $PWD/assets/kaidy.png"
-          cp rpmbuild/RPMS/aarch64/*.rpm release/linux/kaidy-linux-arm64.rpm
-
-          rm -rf rpmbuild
+          "$NFPM" package --packager rpm --config nfpm-x86_64.yaml --target release/linux/kaidy-linux-x86_64.rpm
+          rm -f nfpm-x86_64.yaml
 
       - name: Package Linux .AppImage (x86_64)
         run: |
@@ -183,22 +126,17 @@ jobs:
           [Desktop Entry]
           Type=Application
           Name=Kaidy
+          GenericName=Anime Client
+          Comment=Watch anime, download episodes, and sync trackers from the terminal
           Exec=kaidy
           Icon=kaidy
           Terminal=true
-          Categories=AudioVideo;Video;
+          Categories=AudioVideo;Video;Player;
           EOF
           curl -fsSL https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage -o appimagetool
           chmod +x appimagetool
-          ARCH=x86_64 ./appimagetool --appimage-extract-and-run AppDir release/linux/kaidy-linux-x86_64.AppImage
+          APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 ./appimagetool -n AppDir release/linux/kaidy-linux-x86_64.AppImage
           rm -rf AppDir appimagetool
-
-      - name: Package Portable .img (x86_64)
-        run: |
-          truncate -s 24M release/linux/kaidy-linux-x86_64.img
-          mkfs.vfat -n KAIDY release/linux/kaidy-linux-x86_64.img
-          mcopy -i release/linux/kaidy-linux-x86_64.img release/linux/kaidy-linux-x86_64 ::kaidy
-          mcopy -i release/linux/kaidy-linux-x86_64.img install.sh README.md LICENSE assets/kaidy.png ::/
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
@@ -229,21 +167,10 @@ jobs:
           name: kaidy-binaries
           path: Build
 
-      - name: Build macOS .pkg and .dmg
+      - name: Build macOS .dmg
         run: |
           VERSION=$(tr -d '[:space:]' < VERSION.txt)
           mkdir -p release-macos
-
-          # .pkg installer (/usr/local/bin/kaidy)
-          mkdir -p pkgroot/usr/local/bin
-          install -m 755 Build/macos/kaidy-macos-universal pkgroot/usr/local/bin/kaidy
-          pkgbuild \
-            --root pkgroot \
-            --identifier io.github.v4vytscbit.kaidy \
-            --version "${VERSION}" \
-            --install-location / \
-            release-macos/kaidy-macos-universal.pkg
-          rm -rf pkgroot
 
           # .dmg disk image
           mkdir -p dmgroot/Kaidy.app/Contents/MacOS dmgroot/Kaidy.app/Contents/Resources

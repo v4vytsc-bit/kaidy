@@ -90,6 +90,13 @@ func clearPlaylistControllerActive(c *MPVPlaylistController) {
 	activePlaylistController.CompareAndSwap(c, nil)
 }
 
+// ResetMPVPlaylistState clears active playlist controller ownership and switch
+// state after a playback session ends so returning to the homepage starts clean.
+func ResetMPVPlaylistState() {
+	activePlaylistController.Store(nil)
+	mpvPlaylistSwitching.Store(false)
+}
+
 // yieldPlaylistToTUI permanently hands episode advancement back to the TUI
 // prompt and monitor flows: series end, unresolvable stream, or an unreadable
 // queue. The watcher loop exits on its next tick via yielded; run's deferred
@@ -1116,7 +1123,7 @@ func localHistoryPath(storagePath string) string {
 }
 
 func writeLastPlayedAnimeID(storagePath string, anilistID int) {
-	if anilistID <= 0 {
+	if IsPrivateSession() || anilistID <= 0 {
 		return
 	}
 	storagePath = strings.TrimSpace(os.ExpandEnv(storagePath))
@@ -1171,6 +1178,11 @@ func consumePrefetchedNextEpisode(anime *Anime, clear bool) bool {
 		anime.Ep.NextEpisode = NextEpisode{}
 	}
 	return true
+}
+
+// ConsumePrefetchedNextEpisode atomically adopts prefetched links if available for anime.Ep.Number.
+func ConsumePrefetchedNextEpisode(anime *Anime) bool {
+	return consumePrefetchedNextEpisode(anime, true)
 }
 
 func (c *MPVPlaylistController) prefetchAfterPlaylistSwitch(currentEp int) {

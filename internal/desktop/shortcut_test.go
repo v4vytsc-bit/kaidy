@@ -31,7 +31,7 @@ func TestLinuxInstallAndRemoveWithEmbeddedAndCustomIcon(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := string(desktopData)
-	if !strings.Contains(s, "Name=Kaidy") || !strings.Contains(s, "Terminal=true") || !strings.Contains(s, "Exec=/usr/local/bin/kaidy") {
+	if !strings.Contains(s, "Name=Kaidy") || !strings.Contains(s, "GenericName=Anime Client") || strings.Contains(s, "Anime Streamer") || !strings.Contains(s, "Terminal=true") || !strings.Contains(s, "Exec=/usr/local/bin/kaidy") {
 		t.Fatalf("unexpected .desktop contents:\n%s", s)
 	}
 

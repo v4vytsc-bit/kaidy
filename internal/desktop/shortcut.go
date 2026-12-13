@@ -173,8 +173,8 @@ func installLinux(home, execPath, customIconDir string) (string, error) {
 	content := fmt.Sprintf(`[Desktop Entry]
 Type=Application
 Name=Kaidy
-GenericName=Anime Streamer
-Comment=Watch, download, and track anime from the terminal
+GenericName=Anime Client
+Comment=Watch anime, download episodes, and sync trackers from the terminal
 Exec=%s
 Icon=%s
 Terminal=true
@@ -187,9 +187,21 @@ StartupNotify=false
 		return "", fmt.Errorf("write desktop entry: %w", err)
 	}
 
-	// Best-effort refresh of desktop entry caches.
-	if updater, err := exec.LookPath("update-desktop-database"); err == nil {
-		_ = exec.Command(updater, appDir).Run()
+	// Best-effort refresh of icon & desktop entry caches (skip during temp-dir unit tests).
+	if !strings.HasPrefix(filepath.Clean(home), filepath.Clean(os.TempDir())) {
+		if gtkCache, err := exec.LookPath("gtk-update-icon-cache"); err == nil {
+			_ = exec.Command(gtkCache, "-f", "-t", filepath.Join(home, ".local", "share", "icons", "hicolor")).Run()
+		}
+		if updater, err := exec.LookPath("update-desktop-database"); err == nil {
+			_ = exec.Command(updater, appDir).Run()
+		}
+		for _, bin := range []string{"kbuildsycoca6", "kbuildsycoca5"} {
+			if sycoca, err := exec.LookPath(bin); err == nil {
+				if err := exec.Command(sycoca).Run(); err == nil {
+					break
+				}
+			}
+		}
 	}
 	return desktopPath, nil
 }
@@ -225,7 +237,7 @@ osascript -e 'tell application "Terminal" to do script "\"%s\""' -e 'tell applic
   <key>CFBundleName</key><string>Kaidy</string>
   <key>CFBundleDisplayName</key><string>Kaidy</string>
   <key>CFBundleIdentifier</key><string>io.github.v4vytscbit.kaidy</string>
-  <key>CFBundleVersion</key><string>1.0.2</string>
+  <key>CFBundleVersion</key><string>1.1.12</string>
   <key>CFBundleExecutable</key><string>Kaidy</string>
   <key>CFBundleIconFile</key><string>kaidy.png</string>
   <key>CFBundlePackageType</key><string>APPL</string>

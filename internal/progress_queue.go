@@ -192,6 +192,9 @@ func FlushProgressQueue(timeout time.Duration) bool {
 // one and leave the tracker behind. Waits at most timeout for its result;
 // on timeout the write stays queued and still lands, in order.
 func UpdateAnimeProgressOrdered(token string, mediaID, progress int, timeout time.Duration) error {
+	if IsPrivateSession() {
+		return nil
+	}
 	result := make(chan error, 1)
 	QueueAnimeProgress(token, mediaID, progress, func(err error) { result <- err })
 	select {

@@ -21,13 +21,13 @@ import (
 type Tab int
 
 const (
-	TabLibrary Tab = iota
-	TabBrowse
+	TabBrowse Tab = iota
+	TabLibrary
 	TabDownloads
 	TabSettings
 )
 
-var tabNames = []string{"Library", "Browse", "Downloads", "Settings"}
+var tabNames = []string{"Watch", "Watchlist", "Downloads", "Settings"}
 
 var libraryCategories = []string{"Watching", "Planning", "Completed", "Paused", "Dropped", "Rewatching"}
 
@@ -87,16 +87,18 @@ type Model struct {
 	styles   theme.Styles
 	settings SettingsState
 	proto    cover.Protocol
+	ueberzug *cover.UeberzugLayer
 
 	width  int
 	height int
 
 	activeTab    Tab
 	showHelp     bool
-	actionModal  *actionModal
-	editModal    *editModal
-	relatedModal *relatedModal
-	statusMsg    string
+	actionModal   *actionModal
+	editModal     *editModal
+	relatedModal  *relatedModal
+	discordEditor *discordEditorModal
+	statusMsg     string
 	statusErr   bool
 
 	spinner spinner.Model
@@ -144,7 +146,9 @@ type Model struct {
 // NewModel builds the dashboard model backed by b.
 func NewModel(b Backend) Model {
 	settings := b.LoadSettings()
-	styles := theme.Load(b.ThemeConfigDir(), settings.Theme)
+	settings.AnimeNameLanguage = normalizeSettingsAnimeNameLanguage(settings.AnimeNameLanguage)
+	settings.UIScale = normalizeSettingsUIScale(settings.UIScale)
+	styles := theme.LoadScaled(b.ThemeConfigDir(), settings.Theme, settings.UIScale)
 	proto := cover.DetectProtocol(settings.ImageProtocol, nil)
 
 	sp := spinner.New()
@@ -165,32 +169,44 @@ func NewModel(b Backend) Model {
 	prog.Width = 40
 
 	lib := b.LoadLibrary()
-	// Start on Browse if Library Watching is empty and user has no tracked entries.
-	startTab := TabLibrary
-	if len(lib.Watching) == 0 && len(lib.Planning) == 0 && len(lib.Completed) == 0 && len(lib.Rewatching) == 0 {
-		startTab = TabBrowse
-		searchIn.Focus()
+	// Always open on Watch/Browse by default so personal library entries are never exposed on launch.
+	startTab := TabBrowse
+	searchIn.Focus()
+	if strings.EqualFold(strings.TrimSpace(b.StartTab()), "library") {
+		startTab = TabLibrary
+		searchIn.Blur()
 	}
+
+	libInfo := NewInfoBox(styles)
+	libInfo.SetNameLanguage(settings.AnimeNameLanguage)
+	libInfo.SetScale(settings.UIScale)
+	libInfo.SetHideRestrictedCovers(settings.HideRestrictedCovers)
+	browseInfo := NewInfoBox(styles)
+	browseInfo.SetNameLanguage(settings.AnimeNameLanguage)
+	browseInfo.SetScale(settings.UIScale)
+	browseInfo.SetHideRestrictedCovers(settings.HideRestrictedCovers)
 
 	m := Model{
 		backend:     b,
 		styles:      styles,
 		settings:    settings,
 		proto:       proto,
+		ueberzug:    cover.NewUeberzugLayer(cover.UeberzugOutputMode(nil)),
 		width:       120,
 		height:      36,
 		activeTab:   startTab,
 		spinner:     sp,
 		library:     lib,
 		libFilter:   libFilter,
-		libInfo:     NewInfoBox(styles),
+		libInfo:     libInfo,
 		browseFocus: FocusSearch,
 		searchInput: searchIn,
-		browseInfo:  NewInfoBox(styles),
+		browseInfo:  browseInfo,
 		dlProgress:  prog,
 		result:      ActionResult{Kind: ActionQuit},
 	}
 
+	m.ensureActiveTabVisible()
 	m.syncLibrarySelection()
 	return m
 }
@@ -203,6 +219,11 @@ func (m Model) Result() ActionResult {
 // Run launches the interactive Bubble Tea dashboard and returns the chosen action.
 func Run(b Backend) (ActionResult, error) {
 	m := NewModel(b)
+	defer func() {
+		if m.ueberzug != nil {
+			m.ueberzug.Close()
+		}
+	}()
 	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	finalModel, err := p.Run()
 	if err != nil {
@@ -224,6 +245,8 @@ func (m Model) Init() tea.Cmd {
 		if cmd := m.loadLibrarySelectionCmd(); cmd != nil {
 			cmds = append(cmds, cmd)
 		}
+	} else if m.activeTab == TabBrowse && m.searchInput.Focused() {
+		cmds = append(cmds, textinput.Blink)
 	}
 	if dm := m.backend.DownloadManager(); dm != nil && len(dm.Snapshots()) > 0 {
 		cmds = append(cmds, downloadTickCmd())
@@ -452,6 +475,34 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	}
 
+	// Discord RPC editor modal intercepts keys when active.
+	if m.discordEditor != nil {
+		closed, res, cmd := m.discordEditor.handleKey(msg)
+		if closed {
+			m.discordEditor = nil
+			if res.Saved {
+				m.settings.DiscordPresence = res.Enabled
+				m.settings.DiscordDisableAdult = res.DisableAdult
+				m.settings.DiscordClientId = res.ClientID
+				m.settings.DiscordPreset = res.RPC.Preset
+				if m.backend.PrivateMode() {
+					m.setStatus("DRP settings applied in memory (private mode)", false)
+				} else {
+					if err := SaveDiscordRPCConfig(m.backend.ThemeConfigDir(), res.RPC); err != nil {
+						m.setStatus("Failed to save DRP config: "+err.Error(), true)
+						return m, cmd
+					}
+					if err := m.backend.SaveSettings(m.settings); err != nil {
+						m.setStatus("Failed to save DRP settings: "+err.Error(), true)
+						return m, cmd
+					}
+					m.setStatus("Saved Discord Rich Presence ("+discordPresetDisplayName(res.RPC.Preset)+")", false)
+				}
+			}
+		}
+		return m, cmd
+	}
+
 	// Entry editor modal intercepts keys when active.
 	if m.editModal != nil {
 		return m.handleEditModalKey(msg)
@@ -489,10 +540,10 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.result = ActionResult{Kind: ActionQuit}
 		return m, tea.Quit
 	case "tab":
-		m.activeTab = Tab((int(m.activeTab) + 1) % len(tabNames))
+		m.stepTab(1)
 		return m, m.onTabEntered()
 	case "shift+tab":
-		m.activeTab = Tab((int(m.activeTab) + len(tabNames) - 1) % len(tabNames))
+		m.stepTab(-1)
 		return m, m.onTabEntered()
 	case "ctrl+d":
 		m.activeTab = TabDownloads
@@ -517,11 +568,11 @@ func (m Model) handleTypingKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
 	// Tab / Shift+Tab always switch dashboard tabs cleanly even from search/filter inputs.
 	if key == "tab" {
-		m.activeTab = Tab((int(m.activeTab) + 1) % len(tabNames))
+		m.stepTab(1)
 		return m, m.onTabEntered()
 	}
 	if key == "shift+tab" {
-		m.activeTab = Tab((int(m.activeTab) + len(tabNames) - 1) % len(tabNames))
+		m.stepTab(-1)
 		return m, m.onTabEntered()
 	}
 
@@ -634,7 +685,12 @@ func (m Model) handleLibraryKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if !ok {
 			return m, nil
 		}
-		m.actionModal = newActionModal(item, m.settings.SubOrDub)
+		m.actionModal = newActionModal(item, m.settings.SubOrDub).withCoverToggle(m.libInfo.IsCoverRestricted(), m.libInfo.IsCoverHidden())
+		return m, nil
+	case "v":
+		if cmd := m.toggleActiveCoverReveal(); cmd != nil {
+			return m, cmd
+		}
 		return m, nil
 	case "w":
 		item, ok := m.currentLibraryItem()
@@ -723,7 +779,7 @@ func (m Model) handleLibraryKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.setStatus("No related anime found for this title", false)
 			return m, nil
 		}
-		m.relatedModal = newRelatedModal(item)
+		m.relatedModal = newRelatedModal(item, m.settings.AnimeNameLanguage)
 		return m, nil
 	}
 	return m, nil
@@ -769,7 +825,12 @@ func (m Model) handleBrowseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "m":
 		if m.selectedAnime != nil {
-			m.actionModal = newActionModal(*m.selectedAnime, m.settings.SubOrDub)
+			m.actionModal = newActionModal(*m.selectedAnime, m.settings.SubOrDub).withCoverToggle(m.browseInfo.IsCoverRestricted(), m.browseInfo.IsCoverHidden())
+		}
+		return m, nil
+	case "v":
+		if cmd := m.toggleActiveCoverReveal(); cmd != nil {
+			return m, cmd
 		}
 		return m, nil
 	case "R":
@@ -778,7 +839,7 @@ func (m Model) handleBrowseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.setStatus("No related anime found for this title", false)
 				return m, nil
 			}
-			m.relatedModal = newRelatedModal(*m.selectedAnime)
+			m.relatedModal = newRelatedModal(*m.selectedAnime, m.settings.AnimeNameLanguage)
 		}
 		return m, nil
 	}
@@ -931,6 +992,13 @@ func (m Model) handleDownloadsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func normalizeSettingsAnimeNameLanguage(raw string) string {
+	if strings.EqualFold(strings.TrimSpace(raw), "romaji") {
+		return "romaji"
+	}
+	return "english"
+}
+
 type settingRow struct {
 	label string
 	value func(SettingsState) string
@@ -954,10 +1022,25 @@ var settingsRows = []settingRow{
 		},
 	},
 	{
+		label: "UI Scale (Text Density)",
+		value: func(s SettingsState) string { return normalizeSettingsUIScale(s.UIScale) },
+		apply: func(s *SettingsState) {
+			order := []string{"compact", "normal", "large"}
+			cur := normalizeSettingsUIScale(s.UIScale)
+			for i, v := range order {
+				if v == cur {
+					s.UIScale = order[(i+1)%len(order)]
+					return
+				}
+			}
+			s.UIScale = "normal"
+		},
+	},
+	{
 		label: "Cover Image Protocol",
 		value: func(s SettingsState) string { return string(cover.NormalizeProtocol(s.ImageProtocol)) },
 		apply: func(s *SettingsState) {
-			order := []string{"auto", "kitty", "sixel", "halfblock", "ascii", "off"}
+			order := []string{"auto", "ueberzug", "kitty", "sixel", "halfblock", "ascii", "off"}
 			cur := string(cover.NormalizeProtocol(s.ImageProtocol))
 			for i, v := range order {
 				if v == cur {
@@ -1004,6 +1087,27 @@ var settingsRows = []settingRow{
 		},
 	},
 	{
+		label: "Video Player",
+		value: func(s SettingsState) string {
+			p := strings.ToLower(strings.TrimSpace(s.Player))
+			if p == "" {
+				return "mpv"
+			}
+			return p
+		},
+		apply: func(s *SettingsState) {
+			order := []string{"mpv", "vlc", "iina"}
+			cur := strings.ToLower(strings.TrimSpace(s.Player))
+			for i, v := range order {
+				if v == cur {
+					s.Player = order[(i+1)%len(order)]
+					return
+				}
+			}
+			s.Player = "vlc"
+		},
+	},
+	{
 		label: "Preferred Audio (Sub/Dub)",
 		value: func(s SettingsState) string { return s.SubOrDub },
 		apply: func(s *SettingsState) {
@@ -1025,6 +1129,17 @@ var settingsRows = []settingRow{
 				s.SubStyle = "ask"
 			default:
 				s.SubStyle = "soft"
+			}
+		},
+	},
+	{
+		label: "Anime Title Language",
+		value: func(s SettingsState) string { return normalizeSettingsAnimeNameLanguage(s.AnimeNameLanguage) },
+		apply: func(s *SettingsState) {
+			if normalizeSettingsAnimeNameLanguage(s.AnimeNameLanguage) == "romaji" {
+				s.AnimeNameLanguage = "english"
+			} else {
+				s.AnimeNameLanguage = "romaji"
 			}
 		},
 	},
@@ -1054,9 +1169,19 @@ var settingsRows = []settingRow{
 		apply: func(s *SettingsState) { s.MpvEpisodePlaylist = !s.MpvEpisodePlaylist },
 	},
 	{
-		label: "Discord Rich Presence",
+		label: "Discord Rich Presence (DRP)",
 		value: func(s SettingsState) string { return boolBadge(s.DiscordPresence) },
 		apply: func(s *SettingsState) { s.DiscordPresence = !s.DiscordPresence },
+	},
+	{
+		label: "Disable DRP for 18+ Anime",
+		value: func(s SettingsState) string { return boolBadge(s.DiscordDisableAdult) },
+		apply: func(s *SettingsState) { s.DiscordDisableAdult = !s.DiscordDisableAdult },
+	},
+	{
+		label: "Edit Discord Presence (DRP)...",
+		value: func(s SettingsState) string { return fmt.Sprintf("[%s] →", discordPresetDisplayName(s.DiscordPreset)) },
+		apply: func(_ *SettingsState) {},
 	},
 	{
 		label: "Download to Working Dir",
@@ -1072,6 +1197,16 @@ var settingsRows = []settingRow{
 		label: "Vim Keys (Classic Menus)",
 		value: func(s SettingsState) string { return boolBadge(s.VimKeys) },
 		apply: func(s *SettingsState) { s.VimKeys = !s.VimKeys },
+	},
+	{
+		label: "Hide Mature Content",
+		value: func(s SettingsState) string { return boolBadge(s.HideMatureContent) },
+		apply: func(s *SettingsState) { s.HideMatureContent = !s.HideMatureContent },
+	},
+	{
+		label: "Hide R-17+/18+ Covers",
+		value: func(s SettingsState) string { return boolBadge(s.HideRestrictedCovers) },
+		apply: func(s *SettingsState) { s.HideRestrictedCovers = !s.HideRestrictedCovers },
 	},
 }
 
@@ -1094,24 +1229,82 @@ func (m Model) handleSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "enter", " ":
 		if m.settingsCursor < len(settingsRows) {
+			if settingsRows[m.settingsCursor].label == "Edit Discord Presence (DRP)..." {
+				m.discordEditor = newDiscordEditorModal(m.settings, LoadDiscordRPCConfig(m.backend.ThemeConfigDir()))
+				return m, nil
+			}
 			prevMeta := normalizeSettingsMetadataSource(m.settings.MetadataSource)
+			prevLang := normalizeSettingsAnimeNameLanguage(m.settings.AnimeNameLanguage)
+			prevScale := normalizeSettingsUIScale(m.settings.UIScale)
+			prevHideCovers := m.settings.HideRestrictedCovers
+			prevProto := m.proto
 			settingsRows[m.settingsCursor].apply(&m.settings)
-			m.styles = theme.Load(m.backend.ThemeConfigDir(), m.settings.Theme)
+			nextScale := normalizeSettingsUIScale(m.settings.UIScale)
+			m.settings.UIScale = nextScale
+			m.styles = theme.LoadScaled(m.backend.ThemeConfigDir(), m.settings.Theme, nextScale)
 			m.proto = cover.DetectProtocol(m.settings.ImageProtocol, nil)
 			m.libInfo.SetStyles(m.styles)
 			m.browseInfo.SetStyles(m.styles)
+			m.libInfo.SetScale(nextScale)
+			m.browseInfo.SetScale(nextScale)
+			m.libInfo.SetHideRestrictedCovers(m.settings.HideRestrictedCovers)
+			m.browseInfo.SetHideRestrictedCovers(m.settings.HideRestrictedCovers)
 			m.spinner.Style = m.styles.Spinner
+			m.resizeComponents()
+			m.ensureActiveTabVisible()
+			var cmds []tea.Cmd
+			hideCoversChanged := m.settings.HideRestrictedCovers != prevHideCovers
+			if hideCoversChanged && m.settings.HideRestrictedCovers {
+				m.libInfo.SetCoverRevealed(false)
+				m.browseInfo.SetCoverRevealed(false)
+				if m.ueberzug != nil {
+					m.ueberzug.Clear()
+				}
+			}
+			if m.proto != prevProto || nextScale != prevScale || (hideCoversChanged && !m.settings.HideRestrictedCovers) {
+				if m.ueberzug != nil {
+					if prevProto == cover.ProtocolUeberzug {
+						m.ueberzug.Clear()
+					}
+					m.ueberzug.SetOutputMode(cover.UeberzugOutputMode(nil))
+				}
+				m.libInfo.ClearCover()
+				m.browseInfo.ClearCover()
+				if item, ok := m.currentLibraryItem(); ok && item.CoverURL != "" {
+					if cmd := m.fetchCoverCmd(item.CoverURL, &m.libInfo); cmd != nil {
+						cmds = append(cmds, cmd)
+					}
+				}
+				if m.selectedAnime != nil && m.selectedAnime.CoverURL != "" {
+					if cmd := m.fetchCoverCmd(m.selectedAnime.CoverURL, &m.browseInfo); cmd != nil {
+						cmds = append(cmds, cmd)
+					}
+				}
+			}
 			if normalizeSettingsMetadataSource(m.settings.MetadataSource) != prevMeta {
 				m.resetCachedMetadata()
 			}
+			if nextLang := normalizeSettingsAnimeNameLanguage(m.settings.AnimeNameLanguage); nextLang != prevLang {
+				m.applyAnimeNameLanguage(nextLang)
+			}
+			m.syncLibrarySelection()
 			if err := m.backend.SaveSettings(m.settings); err != nil {
 				m.setStatus("Failed to save setting: "+err.Error(), true)
 			} else {
 				m.setStatus("Saved setting: "+settingsRows[m.settingsCursor].label, false)
 			}
+			if len(cmds) > 0 {
+				return m, tea.Batch(cmds...)
+			}
 		}
+	case "D":
+		m.discordEditor = newDiscordEditorModal(m.settings, LoadDiscordRPCConfig(m.backend.ThemeConfigDir()))
+		return m, nil
 	case "T":
 		m.result = ActionResult{Kind: ActionChangeTracker}
+		return m, tea.Quit
+	case "S":
+		m.result = ActionResult{Kind: ActionRunSetup}
 		return m, tea.Quit
 	case "C":
 		m.result = ActionResult{Kind: ActionSwitchClassic}
@@ -1204,6 +1397,27 @@ func (m *Model) selectBrowseRowCmd() tea.Cmd {
 	m.subEpisodes = nil
 	m.dubEpisodes = nil
 	m.subCursor, m.dubCursor = 0, 0
+
+	detailCmd := func() tea.Msg {
+		if cp.DetailsLoaded && cp.Description != "" && cp.MetaSource != "" {
+			return nil
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		item, err := m.backend.FetchDetails(ctx, cp)
+		return detailsLoadedMsg{item: item, err: err}
+	}
+	coverCmd := m.fetchCoverCmd(cp.CoverURL, &m.browseInfo)
+
+	if IsUnreleasedStatus(cp.Status) {
+		m.loading = false
+		m.loadMsg = ""
+		m.browseFocus = FocusInfoBox
+		m.browseInfo.Focus()
+		m.setStatus("Upcoming (not yet released) — press m to add to Planning", false)
+		return tea.Batch(detailCmd, coverCmd)
+	}
+
 	m.loading = true
 	m.loadMsg = fmt.Sprintf("Loading episodes for %s...", cp.DisplayTitle())
 
@@ -1220,16 +1434,7 @@ func (m *Model) selectBrowseRowCmd() tea.Cmd {
 			err:          err,
 		}
 	}
-	detailCmd := func() tea.Msg {
-		if cp.DetailsLoaded && cp.Description != "" && cp.MetaSource != "" {
-			return nil
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		item, err := m.backend.FetchDetails(ctx, cp)
-		return detailsLoadedMsg{item: item, err: err}
-	}
-	return tea.Batch(m.spinner.Tick, epCmd, detailCmd, m.fetchCoverCmd(cp.CoverURL, &m.browseInfo))
+	return tea.Batch(m.spinner.Tick, epCmd, detailCmd, coverCmd)
 }
 
 func (m *Model) fetchDetailsCmd(item AnimeItem) tea.Cmd {
@@ -1266,6 +1471,9 @@ func (m *Model) fetchCoverCmd(imgURL string, box *InfoBox) tea.Cmd {
 	if imgURL == "" || m.proto == cover.ProtocolOff || m.proto == cover.ProtocolASCII {
 		return nil
 	}
+	if box != nil && box.IsCoverHidden() {
+		return nil
+	}
 	renderer := m.backend.CoverRenderer()
 	if renderer == nil {
 		return nil
@@ -1280,9 +1488,100 @@ func (m *Model) fetchCoverCmd(imgURL string, box *InfoBox) tea.Cmd {
 	}
 }
 
-func (m *Model) filteredLibraryItems() []AnimeItem {
-	cat := libraryCategories[m.libCatIdx]
+func isMatureAnimeItem(it AnimeItem) bool {
+	if it.IsAdult {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(it.Rating)) {
+	case "18+", "rx", "r+", "hentai", "erotica", "pornographic", "adult", "mature", "nsfw", "explicit":
+		return true
+	}
+	for _, g := range it.Genres {
+		switch strings.ToLower(strings.TrimSpace(g)) {
+		case "hentai", "erotica", "adult", "smut", "pornographic", "nsfw", "mature":
+			return true
+		}
+	}
+	return false
+}
+
+func isRestrictedCoverItem(it AnimeItem) bool {
+	if isMatureAnimeItem(it) {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(it.Rating)) {
+	case "r-17+", "r", "17+", "suggestive":
+		return true
+	}
+	for _, g := range it.Genres {
+		if strings.EqualFold(strings.TrimSpace(g), "ecchi") {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Model) activeInfoBoxPtr() *InfoBox {
+	switch m.activeTab {
+	case TabLibrary:
+		return &m.libInfo
+	case TabBrowse:
+		return &m.browseInfo
+	default:
+		return nil
+	}
+}
+
+func (m Model) activeTabCoverHidden() bool {
+	switch m.activeTab {
+	case TabLibrary:
+		return m.libInfo.IsCoverHidden()
+	case TabBrowse:
+		return m.browseInfo.IsCoverHidden()
+	default:
+		return false
+	}
+}
+
+func (m *Model) toggleActiveCoverReveal() tea.Cmd {
+	box := m.activeInfoBoxPtr()
+	if box == nil || box.item == nil {
+		return nil
+	}
+	if !m.settings.HideRestrictedCovers || !box.IsCoverRestricted() {
+		m.setStatus("Cover is already visible", false)
+		return nil
+	}
+	if box.IsCoverHidden() {
+		box.SetCoverRevealed(true)
+		m.setStatus("Restricted cover revealed — press v to hide again", false)
+		return m.fetchCoverCmd(box.item.CoverURL, box)
+	}
+	box.SetCoverRevealed(false)
+	if m.ueberzug != nil {
+		m.ueberzug.Clear()
+	}
+	m.setStatus("Restricted cover hidden — press v to view", false)
+	return nil
+}
+
+func (m *Model) visibleCategoryItems(cat string) []AnimeItem {
 	raw := m.library.CategoryList(cat)
+	if !m.settings.HideMatureContent {
+		return raw
+	}
+	visible := make([]AnimeItem, 0, len(raw))
+	for _, it := range raw {
+		if isMatureAnimeItem(it) {
+			continue
+		}
+		visible = append(visible, it)
+	}
+	return visible
+}
+
+func (m *Model) filteredLibraryItems() []AnimeItem {
+	raw := m.visibleCategoryItems(libraryCategories[m.libCatIdx])
 	q := strings.ToLower(strings.TrimSpace(m.libFilter.Value()))
 	if q == "" {
 		return raw
@@ -1354,10 +1653,15 @@ func (m *Model) resizeComponents() {
 
 // View renders the active dashboard tab, status bar, and any active modal.
 func (m Model) View() string {
+	m.syncUeberzugOverlay()
 	var prefix string
-	modalOpen := m.showHelp || m.actionModal != nil || m.editModal != nil || m.relatedModal != nil
-	if m.proto == cover.ProtocolKitty && (modalOpen || m.activeTab == TabDownloads || m.activeTab == TabSettings) {
+	modalOpen := m.showHelp || m.actionModal != nil || m.editModal != nil || m.relatedModal != nil || m.discordEditor != nil
+	if m.proto == cover.ProtocolKitty && (modalOpen || m.activeTab == TabDownloads || m.activeTab == TabSettings || m.activeTabCoverHidden()) {
 		prefix = cover.ClearKitty(cover.DefaultKittyImageID)
+	}
+
+	if m.discordEditor != nil {
+		return prefix + m.discordEditor.render(m.styles, m.width, m.height)
 	}
 
 	if m.editModal != nil {
@@ -1390,24 +1694,132 @@ func (m Model) View() string {
 	return prefix + lipgloss.JoinVertical(lipgloss.Left, header, body, footer)
 }
 
+func (m Model) syncUeberzugOverlay() {
+	if m.ueberzug == nil {
+		return
+	}
+	modalOpen := m.showHelp || m.actionModal != nil || m.editModal != nil || m.relatedModal != nil || m.discordEditor != nil
+	if m.proto != cover.ProtocolUeberzug || modalOpen || m.activeTab == TabDownloads || m.activeTab == TabSettings {
+		m.ueberzug.Clear()
+		return
+	}
+	var box *InfoBox
+	var x, y int
+	switch m.activeTab {
+	case TabLibrary:
+		if m.width < 95 {
+			m.ueberzug.Clear()
+			return
+		}
+		leftW := m.width / 2
+		box = &m.libInfo
+		x = leftW + 2
+		y = 4
+	case TabBrowse:
+		if m.width < 80 {
+			m.ueberzug.Clear()
+			return
+		}
+		bodyH := maxInt(12, m.height-5)
+		tableH := maxInt(6, (bodyH-4)/2)
+		epW := 22
+		if m.width < 110 {
+			epW = 18
+		}
+		box = &m.browseInfo
+		x = epW*2 + 2
+		y = 5 + tableH + 1
+	default:
+		m.ueberzug.Clear()
+		return
+	}
+	if box == nil || box.IsCoverHidden() || box.cover == nil || box.cover.Protocol != cover.ProtocolUeberzug || box.cover.FilePath == "" {
+		m.ueberzug.Clear()
+		return
+	}
+	cols, rows := box.CoverDimensions()
+	m.ueberzug.Show(box.cover.FilePath, x, y, cols, rows)
+}
+
+func (m Model) visibleTabs() []Tab {
+	return []Tab{TabBrowse, TabLibrary, TabDownloads, TabSettings}
+}
+
+func (m Model) tabDisplayName(t Tab) string {
+	switch t {
+	case TabBrowse:
+		return "Watch"
+	case TabLibrary:
+		return "Watchlist"
+	case TabDownloads:
+		return "Downloads"
+	case TabSettings:
+		return "Settings"
+	default:
+		return "Watch"
+	}
+}
+
+func (m *Model) stepTab(delta int) {
+	vis := m.visibleTabs()
+	if len(vis) == 0 {
+		return
+	}
+	cur := 0
+	for i, t := range vis {
+		if t == m.activeTab {
+			cur = i
+			break
+		}
+	}
+	next := (cur + delta + len(vis)) % len(vis)
+	m.activeTab = vis[next]
+}
+
+func (m *Model) ensureActiveTabVisible() {
+	vis := m.visibleTabs()
+	for _, t := range vis {
+		if t == m.activeTab {
+			return
+		}
+	}
+	if len(vis) > 0 {
+		m.activeTab = vis[0]
+		if m.activeTab != TabBrowse {
+			m.searchInput.Blur()
+		}
+	}
+}
+
+func (m Model) listRowStride() int {
+	if normalizeSettingsUIScale(m.settings.UIScale) == "large" {
+		return 2
+	}
+	return 1
+}
+
 func (m Model) renderHeader() string {
-	tabs := make([]string, 0, len(tabNames))
-	for i, name := range tabNames {
-		label := name
-		if Tab(i) == TabDownloads {
+	vis := m.visibleTabs()
+	tabs := make([]string, 0, len(vis))
+	for _, t := range vis {
+		label := m.tabDisplayName(t)
+		if t == TabDownloads {
 			if dm := m.backend.DownloadManager(); dm != nil {
 				if n := len(dm.Snapshots()); n > 0 {
-					label = fmt.Sprintf("%s (%d)", name, n)
+					label = fmt.Sprintf("%s (%d)", label, n)
 				}
 			}
 		}
-		if Tab(i) == m.activeTab {
+		if t == m.activeTab {
 			tabs = append(tabs, m.styles.TabActive.Render(label))
 		} else {
 			tabs = append(tabs, m.styles.TabInactive.Render(label))
 		}
 	}
 	brand := m.styles.TitleBanner.Render("KAIDY")
+	if m.backend.PrivateMode() {
+		brand = lipgloss.JoinHorizontal(lipgloss.Center, brand, " ", m.styles.Warning.Render("[PRIVATE · -nh]"))
+	}
 	qual := m.settings.StreamQuality
 	if qual == "" {
 		qual = "best"
@@ -1433,7 +1845,7 @@ func (m Model) renderStatusBar() string {
 	case TabDownloads:
 		left = "j/k: select  •  p: pause/resume  •  x: cancel  •  c: clear finished  •  ?: help"
 	case TabSettings:
-		left = "j/k: navigate  •  Enter/Space: toggle  •  T: tracker  •  C: classic TUI  •  ?: help"
+		left = "j/k: navigate  •  Enter/Space: toggle  •  D: DRP editor  •  T: tracker  •  S: setup  •  C: classic TUI"
 	}
 
 	status := m.statusMsg
@@ -1462,7 +1874,7 @@ func (m Model) renderLibraryTab() string {
 	// Category pills row
 	pills := make([]string, 0, len(libraryCategories))
 	for i, cat := range libraryCategories {
-		cnt := len(m.library.CategoryList(cat))
+		cnt := len(m.visibleCategoryItems(cat))
 		lbl := fmt.Sprintf("%s (%d)", cat, cnt)
 		if i == m.libCatIdx {
 			pills = append(pills, m.styles.PillActive.Render(lbl))
@@ -1484,7 +1896,8 @@ func (m Model) renderLibraryTab() string {
 	}
 	rightW := m.width - leftW
 
-	rowsVisible := maxInt(3, listPaneH-4)
+	stride := m.listRowStride()
+	rowsVisible := maxInt(2, (listPaneH-4)/stride)
 	start := scrollWindow(m.libCursor, rowsVisible, len(items))
 	end := minInt(len(items), start+rowsVisible)
 
@@ -1496,7 +1909,7 @@ func (m Model) renderLibraryTab() string {
 	var lines []string
 	lines = append(lines, headerLine)
 	if len(items) == 0 {
-		lines = append(lines, "", m.styles.Muted.Render("  No entries in "+libraryCategories[m.libCatIdx]+". Press Tab to Browse & search!"))
+		lines = append(lines, "", m.styles.Muted.Render("  No entries in "+libraryCategories[m.libCatIdx]+". Press Shift+Tab to search Watch!"))
 	} else {
 		for idx := start; idx < end; idx++ {
 			it := items[idx]
@@ -1518,6 +1931,9 @@ func (m Model) renderLibraryTab() string {
 				lines = append(lines, m.styles.TableSelected.Width(leftW-4).Render(rowStr))
 			} else {
 				lines = append(lines, m.styles.Foreground.Render(rowStr))
+			}
+			if stride > 1 && idx+1 < end {
+				lines = append(lines, "")
 			}
 		}
 	}
@@ -1553,14 +1969,24 @@ func (m Model) renderBrowseTab() string {
 
 	// Pane 2: Results Table
 	tableH := maxInt(6, (bodyH-4)/2)
-	tableRowsVisible := maxInt(2, tableH-4)
+	stride := m.listRowStride()
+	tableRowsVisible := maxInt(2, (tableH-4)/stride)
 	tStart := scrollWindow(m.tableCursor, tableRowsVisible, len(m.searchResults))
 	tEnd := minInt(len(m.searchResults), tStart+tableRowsVisible)
 
-	titleW := maxInt(18, m.width-44)
-	tHeader := m.styles.TableHeader.Width(m.width - 4).Render(
-		fmt.Sprintf("%-3s %-*s %6s %6s %-8s %-10s", "#", titleW, "2 Anime Title", "Eps", "Score", "Type", "Status"),
-	)
+	showRating := m.width >= 100
+	extraW := 44
+	if showRating {
+		extraW = 51
+	}
+	titleW := maxInt(18, m.width-extraW)
+	var headerRow string
+	if showRating {
+		headerRow = fmt.Sprintf("%-3s %-*s %6s %6s %-6s %-8s %-10s", "#", titleW, "2 Anime Title", "Eps", "Score", "Rating", "Type", "Status")
+	} else {
+		headerRow = fmt.Sprintf("%-3s %-*s %6s %6s %-8s %-10s", "#", titleW, "2 Anime Title", "Eps", "Score", "Type", "Status")
+	}
+	tHeader := m.styles.TableHeader.Width(m.width - 4).Render(headerRow)
 	var tLines []string
 	tLines = append(tLines, tHeader)
 	if len(m.searchResults) == 0 {
@@ -1580,13 +2006,27 @@ func (m Model) renderBrowseTab() string {
 			if rating > 0 {
 				sc = fmt.Sprintf("%.1f", rating)
 			}
-			row := fmt.Sprintf("%-3d %-*s %6s %6s %-8s %-10s",
-				idx+1, titleW, truncateRunes(it.DisplayTitle(), titleW),
-				eps, sc, truncateRunes(it.Format, 8), truncateRunes(it.Status, 10))
+			age := it.Rating
+			if age == "" {
+				age = "-"
+			}
+			var row string
+			if showRating {
+				row = fmt.Sprintf("%-3d %-*s %6s %6s %-6s %-8s %-10s",
+					idx+1, titleW, truncateRunes(it.DisplayTitle(), titleW),
+					eps, sc, truncateRunes(age, 6), truncateRunes(it.Format, 8), truncateRunes(it.Status, 10))
+			} else {
+				row = fmt.Sprintf("%-3d %-*s %6s %6s %-8s %-10s",
+					idx+1, titleW, truncateRunes(it.DisplayTitle(), titleW),
+					eps, sc, truncateRunes(it.Format, 8), truncateRunes(it.Status, 10))
+			}
 			if idx == m.tableCursor {
 				tLines = append(tLines, m.styles.TableSelected.Width(m.width-4).Render(row))
 			} else {
 				tLines = append(tLines, m.styles.Foreground.Render(row))
+			}
+			if stride > 1 && idx+1 < tEnd {
+				tLines = append(tLines, "")
 			}
 		}
 	}
@@ -1743,7 +2183,12 @@ func (m Model) renderSettingsTab() string {
 	rightW := m.width - leftW
 
 	lines := []string{m.styles.PaneTitle.Render("Settings (Enter/Space to toggle, saved to kaidy.conf)"), ""}
-	for i, row := range settingsRows {
+	stride := m.listRowStride()
+	rowsVisible := maxInt(3, (bodyH-6)/stride)
+	start := scrollWindow(m.settingsCursor, rowsVisible, len(settingsRows))
+	end := minInt(len(settingsRows), start+rowsVisible)
+	for i := start; i < end; i++ {
+		row := settingsRows[i]
 		val := row.value(m.settings)
 		line := fmt.Sprintf("  %-32s  %s", row.label, val)
 		if i == m.settingsCursor {
@@ -1751,29 +2196,50 @@ func (m Model) renderSettingsTab() string {
 		} else {
 			lines = append(lines, m.styles.Foreground.Render(line))
 		}
+		if stride > 1 && i+1 < end {
+			lines = append(lines, "")
+		}
 	}
-	lines = append(lines, "", m.styles.Muted.Render("  Shift+T: Configure Tracker   •   Shift+C: Switch to Classic List TUI"))
+	lines = append(lines, "", m.styles.Muted.Render("  Shift+T: Tracker  •  Shift+D: Edit DRP  •  Shift+S: Setup Wizard  •  Shift+C: Classic TUI"))
 	leftPane := m.styles.PaneActive.Width(leftW - 2).Height(bodyH - 2).Render(strings.Join(lines, "\n"))
 
 	if m.width < 90 {
 		return leftPane
 	}
 
-	aboutLines := []string{
+	themePath := theme.ThemeFilePath(m.backend.ThemeConfigDir())
+	metaBlock := lipgloss.JoinVertical(lipgloss.Left,
+		m.styles.Muted.Render(truncateRunes("UI Scale:         "+normalizeSettingsUIScale(m.settings.UIScale), rightW-6)),
+		m.styles.Muted.Render(truncateRunes("Font Zoom:        Ctrl+= / Ctrl+- / Ctrl+0 (terminal)", rightW-6)),
+		m.styles.Muted.Render(truncateRunes("Active Tracker:   "+m.settings.TrackingRemote, rightW-6)),
+		m.styles.Muted.Render(truncateRunes("Provider Stack:   "+m.settings.Provider, rightW-6)),
+		m.styles.Muted.Render(truncateRunes("Detected Images:  "+string(m.proto), rightW-6)),
+		m.styles.Muted.Render(truncateRunes("Theme File:       "+themePath, rightW-6)),
+	)
+	aboutParts := []string{
 		m.styles.AsciiArt.Render(cover.KaidyJapaneseASCII()),
 		"",
 		m.styles.Accent.Render("Kaidy v" + m.backend.Version()),
-		m.styles.Foreground.Render("Curd's 10-provider engine + Kaizen's multi-pane TUI"),
+		m.styles.Foreground.Render(truncateRunes("Fast terminal anime & tracker dashboard", rightW-6)),
 		"",
-		m.styles.Muted.Render("Active Tracker:   " + m.settings.TrackingRemote),
-		m.styles.Muted.Render("Provider Stack:   " + m.settings.Provider),
-		m.styles.Muted.Render("Detected Images:  " + string(m.proto)),
-		m.styles.Muted.Render("Theme File:       " + theme.ThemeFilePath(m.backend.ThemeConfigDir())),
+		metaBlock,
 	}
+	if m.proto == cover.ProtocolHalfBlock {
+		aboutParts = append(aboutParts,
+			"",
+			m.styles.Muted.Render(truncateRunes("Cover Tip: Current terminal lacks Kitty/Sixel graphics.", rightW-6)),
+			m.styles.Muted.Render(truncateRunes("For HD covers, try Konsole, Kitty, Ghostty, WezTerm, or Foot.", rightW-6)),
+		)
+	}
+	aboutContent := lipgloss.JoinVertical(lipgloss.Center, aboutParts...)
 	rightPane := m.styles.PaneInactive.Width(rightW - 2).Height(bodyH - 2).Render(
-		lipgloss.Place(rightW-4, bodyH-4, lipgloss.Center, lipgloss.Center, strings.Join(aboutLines, "\n")),
+		lipgloss.Place(rightW-4, bodyH-4, lipgloss.Center, lipgloss.Center, aboutContent),
 	)
 	return lipgloss.JoinHorizontal(lipgloss.Top, leftPane, rightPane)
+}
+
+func normalizeSettingsUIScale(v string) string {
+	return theme.NormalizeScale(v)
 }
 
 func normalizeSettingsMetadataSource(v string) string {
@@ -1819,11 +2285,48 @@ func (m *Model) cacheDetailsInLibrary(enriched AnimeItem) {
 	}
 }
 
+func (m *Model) applyAnimeNameLanguage(lang string) {
+	norm := normalizeSettingsAnimeNameLanguage(lang)
+	m.libInfo.SetNameLanguage(norm)
+	m.browseInfo.SetNameLanguage(norm)
+
+	updateItem := func(it *AnimeItem) {
+		it.Title = it.DisplayTitleFor(norm)
+		for i := range it.Related {
+			it.Related[i].Title = it.Related[i].DisplayTitle(norm)
+		}
+	}
+
+	lists := []*[]AnimeItem{
+		&m.library.Watching,
+		&m.library.Planning,
+		&m.library.Completed,
+		&m.library.Paused,
+		&m.library.Dropped,
+		&m.library.Rewatching,
+	}
+	for _, listPtr := range lists {
+		list := *listPtr
+		for i := range list {
+			updateItem(&list[i])
+		}
+	}
+	for i := range m.searchResults {
+		updateItem(&m.searchResults[i])
+	}
+	if m.selectedAnime != nil {
+		updateItem(m.selectedAnime)
+		m.browseInfo.SetAnime(m.selectedAnime)
+	}
+	m.syncLibrarySelection()
+}
+
 func (m *Model) resetCachedMetadata() {
 	clear := func(it *AnimeItem) {
 		it.Description = ""
 		it.CommunityScore = 0
 		it.MetaSource = ""
+		it.Rating = ""
 		it.Studios = nil
 		it.Related = nil
 		it.Rank = 0
@@ -1877,6 +2380,9 @@ func mergeAnimeDetails(base, extra AnimeItem) AnimeItem {
 	}
 	if extra.MetaSource != "" {
 		out.MetaSource = extra.MetaSource
+	}
+	if extra.Rating != "" {
+		out.Rating = extra.Rating
 	}
 	if extra.Season != "" {
 		out.Season = extra.Season

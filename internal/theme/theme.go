@@ -250,6 +250,23 @@ func ThemeFilePath(configDir string) string {
 // Load reads <configDir>/theme.yaml if present and applies it over presetName.
 // Missing or malformed theme files degrade gracefully to the built-in preset.
 func Load(configDir, presetName string) Styles {
+	return LoadScaled(configDir, presetName, "normal")
+}
+
+// NormalizeScale canonicalizes UI scale into "compact", "normal", or "large".
+func NormalizeScale(scale string) string {
+	switch strings.ToLower(strings.TrimSpace(scale)) {
+	case "compact", "small":
+		return "compact"
+	case "large", "big":
+		return "large"
+	default:
+		return "normal"
+	}
+}
+
+// LoadScaled reads <configDir>/theme.yaml and constructs Styles tuned for scale ("compact", "normal", "large").
+func LoadScaled(configDir, presetName, scale string) Styles {
 	baseName := NormalizePreset(presetName)
 	base := Preset(baseName)
 
@@ -266,7 +283,7 @@ func Load(configDir, presetName string) Styles {
 		}
 	}
 
-	return BuildStyles(base)
+	return BuildStylesScaled(base, scale)
 }
 
 // EnsureDefaultFile writes a commented starter theme.yaml when absent.
@@ -296,9 +313,28 @@ preset: kaizen
 	return os.WriteFile(path, []byte(sample), 0o644)
 }
 
-// BuildStyles constructs all Lipgloss styles for a Palette.
+// BuildStyles constructs all Lipgloss styles for a Palette at normal scale.
 func BuildStyles(p Palette) Styles {
+	return BuildStylesScaled(p, "normal")
+}
+
+// BuildStylesScaled constructs all Lipgloss styles for a Palette tuned for UI scale ("compact", "normal", "large").
+func BuildStylesScaled(p Palette, scale string) Styles {
 	c := func(hex string) lipgloss.Color { return lipgloss.Color(hex) }
+
+	tabPadX := 2
+	pillPadX := 1
+	modalPadY, modalPadX := 1, 2
+	switch NormalizeScale(scale) {
+	case "compact":
+		tabPadX = 1
+		pillPadX = 1
+		modalPadY, modalPadX = 0, 1
+	case "large":
+		tabPadX = 3
+		pillPadX = 2
+		modalPadY, modalPadX = 1, 3
+	}
 
 	return Styles{
 		Palette: p,
@@ -307,10 +343,10 @@ func BuildStyles(p Palette) Styles {
 			Bold(true).
 			Foreground(c(p.TableSelectedFg)).
 			Background(c(p.BorderActive)).
-			Padding(0, 2),
+			Padding(0, tabPadX),
 		TabInactive: lipgloss.NewStyle().
 			Foreground(c(p.Muted)).
-			Padding(0, 2),
+			Padding(0, tabPadX),
 		TabBar: lipgloss.NewStyle().
 			BorderStyle(lipgloss.NormalBorder()).
 			BorderBottom(true).
@@ -350,10 +386,10 @@ func BuildStyles(p Palette) Styles {
 			Bold(true).
 			Foreground(c(p.TableSelectedFg)).
 			Background(c(p.AccentSecondary)).
-			Padding(0, 1),
+			Padding(0, pillPadX),
 		PillInactive: lipgloss.NewStyle().
 			Foreground(c(p.Muted)).
-			Padding(0, 1),
+			Padding(0, pillPadX),
 
 		BadgeNew: lipgloss.NewStyle().Bold(true).Foreground(c(p.BadgeNew)),
 		BadgeSub: lipgloss.NewStyle().Bold(true).Foreground(c(p.BadgeSub)),
@@ -376,9 +412,9 @@ func BuildStyles(p Palette) Styles {
 		Footer: lipgloss.NewStyle().
 			Foreground(c(p.Muted)),
 		ModalBox: lipgloss.NewStyle().
-			BorderStyle(lipgloss.DoubleBorder()).
-			BorderForeground(c(p.Accent)).
-			Padding(1, 2),
+			BorderStyle(lipgloss.RoundedBorder()).
+			BorderForeground(c(p.BorderActive)).
+			Padding(modalPadY, modalPadX),
 		NowPlayingBg: lipgloss.NewStyle().
 			BorderStyle(lipgloss.RoundedBorder()).
 			BorderForeground(c(p.Success)).

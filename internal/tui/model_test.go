@@ -6,19 +6,22 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"github.com/v4vytsc-bit/kaidy/internal/downloader"
 	"github.com/v4vytsc-bit/kaidy/internal/tui/cover"
 )
 
 type mockBackend struct {
-	lib       LibrarySnapshot
-	settings  SettingsState
-	saved     []SettingsState
-	savedEnts []TrackerEntryUpdate
-	openedURL []AnimeItem
-	dlMgr     *downloader.Manager
-	themeDir  string
+	lib          LibrarySnapshot
+	settings     SettingsState
+	saved        []SettingsState
+	savedEnts    []TrackerEntryUpdate
+	openedURL    []AnimeItem
+	fetchEpCalls int
+	privateMode  bool
+	dlMgr        *downloader.Manager
+	themeDir     string
 }
 
 func (b *mockBackend) LoadLibrary() LibrarySnapshot             { return b.lib }
@@ -28,7 +31,9 @@ func (b *mockBackend) SaveSettings(s SettingsState) error       { b.settings = s
 func (b *mockBackend) DownloadManager() *downloader.Manager     { return b.dlMgr }
 func (b *mockBackend) CoverRenderer() *cover.Renderer           { return nil }
 func (b *mockBackend) ThemeConfigDir() string                   { return b.themeDir }
-func (b *mockBackend) Version() string                          { return "1.0.0-test" }
+func (b *mockBackend) Version() string                          { return "1.1.0-test" }
+func (b *mockBackend) PrivateMode() bool                        { return b.privateMode }
+func (b *mockBackend) StartTab() string                         { return "" }
 func (b *mockBackend) ContinueLast() (*AnimeItem, int, bool)    { return nil, 0, false }
 func (b *mockBackend) UpdateProgress(context.Context, AnimeItem, int) error {
 	return nil
@@ -46,6 +51,7 @@ func (b *mockBackend) FetchDetails(_ context.Context, item AnimeItem) (AnimeItem
 	item.Genres = []string{"Adventure", "Fantasy"}
 	item.CommunityScore = 8.9
 	item.MetaSource = "AniList"
+	item.Rating = "PG-13"
 	item.Studios = []string{"Madhouse"}
 	item.Season = "FALL"
 	item.Year = 2023
@@ -56,6 +62,8 @@ func (b *mockBackend) FetchDetails(_ context.Context, item AnimeItem) (AnimeItem
 			AnilistID:     182255,
 			MalID:         59978,
 			Title:         "Frieren Season 2",
+			EnglishTitle:  "Frieren Season 2",
+			RomajiTitle:   "Sousou no Frieren 2",
 			Format:        "TV",
 			TotalEpisodes: 24,
 			Year:          2026,
@@ -65,6 +73,8 @@ func (b *mockBackend) FetchDetails(_ context.Context, item AnimeItem) (AnimeItem
 			RelationType:  "SIDE STORY",
 			AnilistID:     999001,
 			Title:         "Frieren Special",
+			EnglishTitle:  "Frieren Special",
+			RomajiTitle:   "Sousou no Frieren Special",
 			Format:        "SPECIAL",
 			TotalEpisodes: 1,
 			Year:          2024,
@@ -92,6 +102,7 @@ func (b *mockBackend) SearchProviders(_ context.Context, query, mode string) ([]
 	return b.SearchTracked(context.Background(), query)
 }
 func (b *mockBackend) FetchEpisodes(_ context.Context, item AnimeItem) ([]EpisodeItem, []EpisodeItem, string, string, error) {
+	b.fetchEpCalls++
 	sub := []EpisodeItem{
 		{Number: 1, Label: "1", Mode: "sub"},
 		{Number: 12, Label: "12.5", Mode: "sub"},
@@ -117,6 +128,8 @@ func newTestMockBackend(t *testing.T) *mockBackend {
 					ID:             "al:154587",
 					AnilistID:      154587,
 					Title:          "Frieren: Beyond Journey's End",
+					EnglishTitle:   "Frieren: Beyond Journey's End",
+					RomajiTitle:    "Sousou no Frieren",
 					TotalEpisodes:  28,
 					Progress:       10,
 					Score:          9.1,
@@ -133,9 +146,10 @@ func newTestMockBackend(t *testing.T) *mockBackend {
 			SubOrDub:       "sub",
 			SubStyle:       "ask",
 			ImageProtocol:  "ascii",
-			Theme:          "kaizen",
-			Provider:       "stacked",
-			TrackingRemote: "AniList",
+			Theme:             "kaizen",
+			Provider:          "stacked",
+			TrackingRemote:    "AniList",
+			HideMatureContent: true,
 		},
 		dlMgr:    dl,
 		themeDir: t.TempDir(),
@@ -166,13 +180,12 @@ func TestSearchInputDoesNotHijackSpecialKeys(t *testing.T) {
 	b := newTestMockBackend(t)
 	m := NewModel(b)
 
-	// Switch to Browse tab: empty Browse auto-focuses search bar.
-	m, _ = sendKey(m, "tab")
+	// Launching with a populated library starts on Browse with search bar focused so library isn't exposed.
 	if m.activeTab != TabBrowse {
-		t.Fatalf("expected TabBrowse, got %v", m.activeTab)
+		t.Fatalf("expected initial activeTab TabBrowse, got %v", m.activeTab)
 	}
 	if !m.isTyping() {
-		t.Fatalf("expected empty Browse tab to auto-focus search input")
+		t.Fatalf("expected Browse startup homepage to auto-focus search input")
 	}
 	// Esc blurs search, and '/' re-focuses it without inserting '/'.
 	m, _ = sendKey(m, "esc")
@@ -203,8 +216,7 @@ func TestBrowseFourDigitAndDecimalEpisodesAndDownloadQueue(t *testing.T) {
 	b := newTestMockBackend(t)
 	m := NewModel(b)
 
-	// Move to Browse tab and simulate search results + episodes loaded.
-	m, _ = sendKey(m, "tab")
+	// Starts on Browse tab; simulate search results + episodes loaded.
 	items, _ := b.SearchTracked(context.Background(), "one piece")
 	next, _ := m.Update(searchDoneMsg{query: "one piece", items: items})
 	m = next.(Model)
@@ -246,6 +258,12 @@ func TestLibraryWatchAndSettingsLiveThemeSave(t *testing.T) {
 	b := newTestMockBackend(t)
 	m := NewModel(b)
 
+	// Switch from Browse homepage to Library tab.
+	m, _ = sendKey(m, "tab")
+	if m.activeTab != TabLibrary {
+		t.Fatalf("expected TabLibrary, got %v", m.activeTab)
+	}
+
 	// Library tab: Enter on Frieren (progress 10/28) opens Action Menu; option 1 plays Ep 11.
 	mModal, _ := sendKey(m, "enter")
 	if mModal.actionModal == nil {
@@ -264,7 +282,6 @@ func TestLibraryWatchAndSettingsLiveThemeSave(t *testing.T) {
 	}
 
 	// Settings tab: toggle Theme preset and verify SaveSettings was invoked.
-	m, _ = sendKey(m, "tab") // Browse
 	m, _ = sendKey(m, "tab") // Downloads
 	m, _ = sendKey(m, "tab") // Settings
 	if m.activeTab != TabSettings {
@@ -285,7 +302,7 @@ func TestResponsiveResizeNeverPanics(t *testing.T) {
 	for _, sz := range sizes {
 		next, _ := m.Update(tea.WindowSizeMsg{Width: sz[0], Height: sz[1]})
 		m = next.(Model)
-		for tab := TabLibrary; tab <= TabSettings; tab++ {
+		for tab := TabBrowse; tab <= TabSettings; tab++ {
 			m.activeTab = tab
 			if out := m.View(); out == "" {
 				t.Fatalf("empty view for tab %d at %dx%d", tab, sz[0], sz[1])
@@ -302,6 +319,7 @@ func TestResponsiveResizeNeverPanics(t *testing.T) {
 func TestActionModalAndFullEntryEditor(t *testing.T) {
 	b := newTestMockBackend(t)
 	m := NewModel(b)
+	m, _ = sendKey(m, "tab") // Library
 
 	// Open action modal via Enter, choose 3 (Edit Entry).
 	m, _ = sendKey(m, "enter")
@@ -385,6 +403,7 @@ func TestActionModalAndFullEntryEditor(t *testing.T) {
 func TestMouseClickOpensAnimeActionMenu(t *testing.T) {
 	b := newTestMockBackend(t)
 	m := NewModel(b)
+	m, _ = sendKey(m, "tab") // Library
 
 	// Clicking row Y=6 (first library row, already selected at libCursor=0) opens Action Menu.
 	next, _ := m.Update(tea.MouseMsg{
@@ -408,9 +427,14 @@ func TestLibrarySynopsisAndCommunityScoreLoaded(t *testing.T) {
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 130, Height: 40})
 	m = next.(Model)
 
-	cmd := m.Init()
+	// Switch from Browse homepage to Library tab; onTabEntered loads cover/details lazily.
+	var cmd tea.Cmd
+	m, cmd = sendKey(m, "tab")
+	if m.activeTab != TabLibrary {
+		t.Fatalf("expected TabLibrary, got %v", m.activeTab)
+	}
 	if cmd == nil {
-		t.Fatalf("expected Init to return async cover/details commands")
+		t.Fatalf("expected switching to TabLibrary to return async cover/details commands")
 	}
 
 	// Execute returned batch and feed messages into Model.
@@ -444,7 +468,7 @@ func TestLibrarySynopsisAndCommunityScoreLoaded(t *testing.T) {
 
 	// Verify Settings cycles Synopsis & Score Source (auto -> anilist -> myanimelist).
 	m.activeTab = TabSettings
-	m.settingsCursor = 2 // Synopsis & Score Source
+	m.settingsCursor = settingRowIndex(t, "Synopsis & Score Source")
 	m, _ = sendKey(m, "enter")
 	if m.settings.MetadataSource != "anilist" {
 		t.Fatalf("expected MetadataSource 'anilist', got %q", m.settings.MetadataSource)
@@ -476,8 +500,9 @@ func TestRelatedAnimeInfoBoxAndJump(t *testing.T) {
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 130, Height: 42})
 	m = next.(Model)
 
-	// Load initial details for Library selection (tea.Batch may unwrap single command).
-	cmd := m.Init()
+	// Switch from Browse to Library tab and load initial details for Library selection (tea.Batch may unwrap single command).
+	var cmd tea.Cmd
+	m, cmd = sendKey(m, "tab")
 	if cmd != nil {
 		msg := cmd()
 		if batch, ok := msg.(tea.BatchMsg); ok {
@@ -524,5 +549,768 @@ func TestRelatedAnimeInfoBoxAndJump(t *testing.T) {
 	}
 	if browseCmd == nil {
 		t.Fatalf("expected Browse episode/details load command")
+	}
+}
+
+func TestAgeRatingAndPlayerSettingsFlow(t *testing.T) {
+	b := newTestMockBackend(t)
+	m := NewModel(b)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 130, Height: 42})
+	m = next.(Model)
+
+	// Verify age rating renders in Library InfoBox when loaded.
+	if res := m.loadLibrarySelectionCmd()(); res != nil {
+		if bmsg, ok := res.(tea.BatchMsg); ok {
+			for _, sub := range bmsg {
+				if sub != nil {
+					if r := sub(); r != nil {
+						upd, _ := m.Update(r)
+						m = upd.(Model)
+					}
+				}
+			}
+		} else {
+			upd, _ := m.Update(res)
+			m = upd.(Model)
+		}
+	}
+	if !strings.Contains(m.libInfo.View(cover.ProtocolASCII), "PG-13") {
+		t.Fatalf("expected PG-13 rating in InfoBox")
+	}
+
+	// Verify Video Player setting toggles cleanly.
+	m.activeTab = TabSettings
+	m.settingsCursor = settingRowIndex(t, "Video Player")
+	m, _ = sendKey(m, "enter")
+	if m.settings.Player != "vlc" {
+		t.Fatalf("expected Player 'vlc', got %q", m.settings.Player)
+	}
+
+	// Verify Settings tab scrolls cleanly on short terminals so bottom rows remain visible.
+	m.activeTab = TabSettings
+	nextSz, _ := m.Update(tea.WindowSizeMsg{Width: 110, Height: 18})
+	m = nextSz.(Model)
+	m.settingsCursor = len(settingsRows) - 1
+	if sView := m.renderSettingsTab(); !strings.Contains(sView, settingsRows[len(settingsRows)-1].label) {
+		t.Fatalf("expected last setting %q visible when scrolled on compact height:\n%s",
+			settingsRows[len(settingsRows)-1].label, sView)
+	}
+}
+
+func TestLibraryFrontPageHidesMatureContentByDefault(t *testing.T) {
+	b := newTestMockBackend(t)
+	b.lib.Watching = append(b.lib.Watching,
+		AnimeItem{ID: "al:990", AnilistID: 990, Title: "Mature Adult Title", IsAdult: true, Rating: "18+"},
+		AnimeItem{ID: "al:991", AnilistID: 991, Title: "Genre Tagged Title", Genres: []string{"Action", "Hentai"}},
+	)
+	m := NewModel(b)
+
+	// Startup homepage must open on Browse and never expose personal library titles upfront.
+	if m.activeTab != TabBrowse {
+		t.Fatalf("expected startup homepage TabBrowse, got %v", m.activeTab)
+	}
+	homeView := m.View()
+	for _, hidden := range []string{"Frieren: Beyond Journey's End", "Mature Adult Title", "Genre Tagged Title"} {
+		if strings.Contains(homeView, hidden) {
+			t.Fatalf("expected startup Browse homepage not to expose library entry %q", hidden)
+		}
+	}
+
+	// Default HideMatureContent=true hides both mature items from the Library view & pill counts.
+	items := m.filteredLibraryItems()
+	if len(items) != 1 || items[0].Title != "Frieren: Beyond Journey's End" {
+		t.Fatalf("expected only non-mature entry visible, got %+v", items)
+	}
+	libView := m.renderLibraryTab()
+	if strings.Contains(libView, "Mature Adult Title") || strings.Contains(libView, "Genre Tagged Title") {
+		t.Fatalf("expected mature titles hidden in Library front page view")
+	}
+	if !strings.Contains(libView, "Watching (1)") {
+		t.Fatalf("expected visible Watching count = 1 in pill bar, got:\n%s", libView)
+	}
+
+	// Toggling Hide Mature Content OFF in Settings reveals them live.
+	m.activeTab = TabSettings
+	m.settingsCursor = settingRowIndex(t, "Hide Mature Content")
+	m, _ = sendKey(m, "enter")
+	if m.settings.HideMatureContent {
+		t.Fatal("expected HideMatureContent toggled to false")
+	}
+	if got := len(m.filteredLibraryItems()); got != 3 {
+		t.Fatalf("expected all 3 items visible when HideMatureContent=false, got %d", got)
+	}
+}
+
+func TestAnimeTitleLanguageToggleUpdatesRelatedAnimeLive(t *testing.T) {
+	b := newTestMockBackend(t)
+	m := NewModel(b)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 130, Height: 42})
+	m = next.(Model)
+
+	if m.settings.AnimeNameLanguage != "english" {
+		t.Fatalf("expected default AnimeNameLanguage 'english', got %q", m.settings.AnimeNameLanguage)
+	}
+
+	// Switch to Library tab and load details (cover + related anime).
+	var cmd tea.Cmd
+	m, cmd = sendKey(m, "tab")
+	if cmd != nil {
+		msg := cmd()
+		if batch, ok := msg.(tea.BatchMsg); ok {
+			for _, sub := range batch {
+				if sub != nil {
+					if res := sub(); res != nil {
+						upd, _ := m.Update(res)
+						m = upd.(Model)
+					}
+				}
+			}
+		} else if msg != nil {
+			upd, _ := m.Update(msg)
+			m = upd.(Model)
+		}
+	}
+	if !strings.Contains(m.libInfo.View(cover.ProtocolASCII), "[SEQUEL] Frieren Season 2") {
+		t.Fatalf("expected English related title in InfoBox initially")
+	}
+
+	// Toggle Anime Title Language from english -> romaji.
+	m.activeTab = TabSettings
+	m.settingsCursor = settingRowIndex(t, "Anime Title Language")
+	m, _ = sendKey(m, "enter")
+	if m.settings.AnimeNameLanguage != "romaji" {
+		t.Fatalf("expected AnimeNameLanguage 'romaji', got %q", m.settings.AnimeNameLanguage)
+	}
+	if len(b.saved) == 0 || b.saved[len(b.saved)-1].AnimeNameLanguage != "romaji" {
+		t.Fatalf("expected SaveSettings called with AnimeNameLanguage='romaji'")
+	}
+
+	// Library list, InfoBox Related Anime, and Related Modal must now display Romaji titles live.
+	m.activeTab = TabLibrary
+	libView := m.renderLibraryTab()
+	if !strings.Contains(libView, "Sousou no Frieren") {
+		t.Fatalf("expected Romaji title in Library table after toggle:\n%s", libView)
+	}
+	infoView := m.libInfo.View(cover.ProtocolASCII)
+	if !strings.Contains(infoView, "[SEQUEL] Sousou no Frieren 2") || !strings.Contains(infoView, "[SIDE STORY] Sousou no Frieren Special") {
+		t.Fatalf("expected Romaji related titles in InfoBox after toggle:\n%s", infoView)
+	}
+	m, _ = sendKey(m, "R")
+	if m.relatedModal == nil {
+		t.Fatalf("expected relatedModal opened")
+	}
+	if modalOut := m.View(); !strings.Contains(modalOut, "Sousou no Frieren 2") {
+		t.Fatalf("expected Romaji related title in relatedModal:\n%s", modalOut)
+	}
+}
+
+func TestUpcomingRelatedAnimeBadgeAndSkipsEpisodeScrape(t *testing.T) {
+	b := newTestMockBackend(t)
+	m := NewModel(b)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 130, Height: 42})
+	m = next.(Model)
+
+	m.activeTab = TabLibrary
+	item := b.lib.Watching[0]
+	item.DetailsLoaded = true
+	item.Description = "Main story synopsis."
+	item.Related = []RelatedAnime{
+		{
+			RelationType: "SEQUEL",
+			AnilistID:    990001,
+			Title:        "Future Sequel",
+			EnglishTitle: "Future Sequel",
+			Format:       "TV",
+			Status:       "NOT_YET_RELEASED",
+			Year:         2028,
+		},
+	}
+	m.library.Watching[0] = item
+	m.syncLibrarySelection()
+
+	if info := m.libInfo.View(cover.ProtocolASCII); !strings.Contains(info, "Upcoming") {
+		t.Fatalf("expected Upcoming badge in InfoBox Related Anime, got:\n%s", info)
+	}
+
+	m, _ = sendKey(m, "R")
+	if m.relatedModal == nil {
+		t.Fatalf("expected relatedModal opened")
+	}
+	if modalOut := m.View(); !strings.Contains(modalOut, "Upcoming") {
+		t.Fatalf("expected Upcoming badge in relatedModal, got:\n%s", modalOut)
+	}
+
+	b.fetchEpCalls = 0
+	m, browseCmd := sendKey(m, "enter")
+	if m.activeTab != TabBrowse {
+		t.Fatalf("expected TabBrowse after selecting upcoming related anime, got %v", m.activeTab)
+	}
+	if m.browseFocus != FocusInfoBox {
+		t.Fatalf("expected FocusInfoBox for upcoming anime, got %v", m.browseFocus)
+	}
+	if !strings.Contains(m.statusMsg, "Upcoming") {
+		t.Fatalf("expected Upcoming status notice, got %q", m.statusMsg)
+	}
+	if browseCmd != nil {
+		msg := browseCmd()
+		if batch, ok := msg.(tea.BatchMsg); ok {
+			for _, sub := range batch {
+				if sub != nil {
+					if r := sub(); r != nil {
+						upd, _ := m.Update(r)
+						m = upd.(Model)
+					}
+				}
+			}
+		} else if msg != nil {
+			upd, _ := m.Update(msg)
+			m = upd.(Model)
+		}
+	}
+	if b.fetchEpCalls != 0 {
+		t.Fatalf("expected FetchEpisodes not called for NOT_YET_RELEASED anime, got %d calls", b.fetchEpCalls)
+	}
+}
+
+func TestActionModalExpandedOptionsAndBorderAlignment(t *testing.T) {
+	b := newTestMockBackend(t)
+	m := NewModel(b)
+	m, _ = sendKey(m, "tab") // Library
+
+	// Open Action Menu on Frieren (default SubOrDub="sub").
+	m, _ = sendKey(m, "enter")
+	if m.actionModal == nil {
+		t.Fatalf("expected actionModal open")
+	}
+	if len(m.actionModal.options) < 10 {
+		t.Fatalf("expected expanded action options (>=10), got %d", len(m.actionModal.options))
+	}
+
+	// Verify exact uniform width across every rendered line (zero border disruption) at 80 and 120 cols.
+	for _, w := range []int{80, 120} {
+		next, _ := m.Update(tea.WindowSizeMsg{Width: w, Height: 30})
+		m = next.(Model)
+		out := m.View()
+		for i, line := range strings.Split(out, "\n") {
+			if lw := lipgloss.Width(line); lw != w {
+				t.Fatalf("width=%d line %d width mismatch: got %d want %d (%q)", w, i, lw, w, line)
+			}
+		}
+	}
+
+	// Option 4 ('4') launches Watch Alternate Audio (dub when default is sub).
+	mAlt, _ := sendKey(m, "4")
+	res := mAlt.Result()
+	if res.Kind != ActionPlay || res.Playback == nil || res.Playback.Episode.Mode != "dub" {
+		t.Fatalf("expected option 4 to launch alternate 'dub' audio playback, got %+v", res)
+	}
+
+	// Option 5 ('5') triggers tracker progress increment (+1) directly from the open modal.
+	mInc, incCmd := sendKey(m, "5")
+	if incCmd == nil || !strings.Contains(mInc.loadMsg, "Updating") {
+		t.Fatalf("expected option 5 to trigger progress increment, loadMsg=%q", mInc.loadMsg)
+	}
+}
+
+func TestTopNavTabsOrder(t *testing.T) {
+	b := newTestMockBackend(t)
+	m := NewModel(b)
+	hdr := m.renderHeader()
+	if !strings.Contains(hdr, "Watch") || !strings.Contains(hdr, "Watchlist") || !strings.Contains(hdr, "Downloads") || !strings.Contains(hdr, "Settings") {
+		t.Fatalf("expected Watch / Watchlist / Downloads / Settings tabs in header, got %q", hdr)
+	}
+	m, _ = sendKey(m, "tab") // Watchlist
+	if m.activeTab != TabLibrary {
+		t.Fatalf("expected TabLibrary, got %v", m.activeTab)
+	}
+	m, _ = sendKey(m, "tab") // Downloads
+	if m.activeTab != TabDownloads {
+		t.Fatalf("expected TabDownloads, got %v", m.activeTab)
+	}
+	m, _ = sendKey(m, "tab") // Settings
+	if m.activeTab != TabSettings {
+		t.Fatalf("expected TabSettings, got %v", m.activeTab)
+	}
+	m, _ = sendKey(m, "tab") // Watch
+	if m.activeTab != TabBrowse {
+		t.Fatalf("expected TabBrowse after cycling 4 tabs, got %v", m.activeTab)
+	}
+}
+
+func TestUIScaleLiveSwitchAndRowStride(t *testing.T) {
+	b := newTestMockBackend(t)
+	b.settings.UIScale = "normal"
+	m := NewModel(b)
+	if m.listRowStride() != 1 {
+		t.Fatalf("expected normal listRowStride=1, got %d", m.listRowStride())
+	}
+
+	// Navigate to Settings and toggle UI Scale row (index 1).
+	m.activeTab = TabSettings
+	m.searchInput.Blur()
+	m, _ = sendKey(m, "down") // UI Scale row
+	m, _ = sendKey(m, "enter")
+	if m.settings.UIScale != "large" || m.listRowStride() != 2 {
+		t.Fatalf("expected UI Scale -> large (stride=2), got scale=%q stride=%d", m.settings.UIScale, m.listRowStride())
+	}
+	if len(b.saved) == 0 || b.saved[len(b.saved)-1].UIScale != "large" {
+		t.Fatalf("expected UIScale=large saved to backend, got %+v", b.saved)
+	}
+
+	m, _ = sendKey(m, "enter")
+	if m.settings.UIScale != "compact" || m.listRowStride() != 1 {
+		t.Fatalf("expected UI Scale -> compact (stride=1), got scale=%q stride=%d", m.settings.UIScale, m.listRowStride())
+	}
+}
+
+func settingRowIndex(t *testing.T, label string) int {
+	t.Helper()
+	for i, r := range settingsRows {
+		if r.label == label {
+			return i
+		}
+	}
+	t.Fatalf("setting row %q not found", label)
+	return 0
+}
+
+func TestSetupWizardModelNavigationAndSave(t *testing.T) {
+	sm := NewSetupModel(SetupWizardOptions{
+		Player:               "mpv",
+		SubOrDub:             "sub",
+		StreamQuality:        "best",
+		AnimeNameLanguage:    "english",
+		Theme:                "kaizen",
+		UIScale:              "normal",
+		HideMatureContent:    true,
+		HideRestrictedCovers: true,
+		DiscordPresence:      true,
+		DiscordDisableAdult:  true,
+		StartMenuIcon:        false,
+	})
+	if sm.Result().TrackingRemote != "anilist+myanimelist" {
+		t.Fatalf("expected default TrackingRemote='anilist+myanimelist', got %q", sm.Result().TrackingRemote)
+	}
+	if !sm.Result().DiscordPresence || !sm.Result().DiscordDisableAdult {
+		t.Fatalf("expected DiscordPresence=true and DiscordDisableAdult=true seeded, got %+v", sm.Result())
+	}
+	if sm.Result().StartMenuIcon {
+		t.Fatalf("expected StartMenuIcon default false")
+	}
+
+	// Row 0: Tracker Account walkthrough mentions AniList & MyAnimeList.
+	trackerView := sm.View()
+	if !strings.Contains(trackerView, "AniList + MyAnimeList") || !strings.Contains(trackerView, "MyAnimeList") {
+		t.Fatalf("expected dual tracker & MyAnimeList walkthrough in Setup Wizard:\n%s", trackerView)
+	}
+	if strings.Contains(trackerView, "Stream Quality") || strings.Contains(trackerView, "Content Mode") {
+		t.Fatalf("expected Stream Quality and Content Mode hidden from Setup Wizard:\n%s", trackerView)
+	}
+
+	// Move down 5 rows to UI Scale (row 5) and cycle to "large".
+	for i := 0; i < 5; i++ {
+		next, _ := sm.Update(tea.KeyMsg{Type: tea.KeyDown})
+		sm = next.(SetupModel)
+	}
+	next, _ := sm.Update(tea.KeyMsg{Type: tea.KeyRight})
+	sm = next.(SetupModel)
+	if sm.Result().UIScale != "large" {
+		t.Fatalf("expected UIScale -> large, got %q", sm.Result().UIScale)
+	}
+	if scaleView := sm.View(); !strings.Contains(scaleView, "Ctrl+=") {
+		t.Fatalf("expected Ctrl+= font zoom guidance in UI Scale walkthrough:\n%s", scaleView)
+	}
+
+	// Move down 3 rows to Discord Presence (row 8) and cycle ON (Hide 18+) -> ON (All Anime) -> OFF.
+	for i := 0; i < 3; i++ {
+		next, _ = sm.Update(tea.KeyMsg{Type: tea.KeyDown})
+		sm = next.(SetupModel)
+	}
+	if view := sm.View(); !strings.Contains(view, "Discord Presence") || !strings.Contains(view, "ON (Hide 18+)") {
+		t.Fatalf("expected Discord Presence ON (Hide 18+) row in Setup Wizard:\n%s", view)
+	}
+	next, _ = sm.Update(tea.KeyMsg{Type: tea.KeyRight})
+	sm = next.(SetupModel)
+	if !sm.Result().DiscordPresence || sm.Result().DiscordDisableAdult {
+		t.Fatalf("expected ON (All Anime) state, got %+v", sm.Result())
+	}
+	if view := sm.View(); !strings.Contains(view, "ON (All Anime)") {
+		t.Fatalf("expected ON (All Anime) rendered:\n%s", view)
+	}
+	next, _ = sm.Update(tea.KeyMsg{Type: tea.KeyRight})
+	sm = next.(SetupModel)
+	if sm.Result().DiscordPresence {
+		t.Fatalf("expected OFF state, got %+v", sm.Result())
+	}
+
+	// Verify rendered view shows welcome title, More settings note, Discord walkthrough, and buttons cleanly.
+	view := sm.View()
+	if !strings.Contains(view, "First-Time Setup") || !strings.Contains(view, "More settings") || !strings.Contains(view, "Hide R-17+/18+ Covers") || !strings.Contains(view, "Discord Presence") || !strings.Contains(view, "Save & Continue") {
+		t.Fatalf("unexpected Setup Wizard render:\n%s", view)
+	}
+
+	// Save with 's'.
+	next, _ = sm.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")})
+	sm = next.(SetupModel)
+	if !sm.Result().Saved || sm.Result().StreamQuality != "best" {
+		t.Fatalf("expected Saved=true and preserved StreamQuality='best', got %+v", sm.Result())
+	}
+
+	// FirstRun=true shows [ Skip Login · Use Defaults ] and sets UseDefaults=true instead of Aborted.
+	first := NewSetupModel(SetupWizardOptions{FirstRun: true})
+	if !strings.Contains(first.View(), "Skip Login · Use Defaults") {
+		t.Fatalf("expected Skip Login button on FirstRun:\n%s", first.View())
+	}
+	firstNext, _ := first.Update(tea.KeyMsg{Type: tea.KeyUp}) // Wrap to secondary button
+	first = firstNext.(SetupModel)
+	firstNext, _ = first.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	first = firstNext.(SetupModel)
+	if !first.Result().UseDefaults || first.Result().Aborted {
+		t.Fatalf("expected UseDefaults=true and Aborted=false on Skip Login button, got %+v", first.Result())
+	}
+
+	// Pressing Esc on FirstRun=true sets Aborted=true so main exits cleanly without legacy prompt.
+	escFirst := NewSetupModel(SetupWizardOptions{FirstRun: true})
+	escNext, _ := escFirst.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	escFirst = escNext.(SetupModel)
+	if !escFirst.Result().Aborted || escFirst.Result().UseDefaults || escFirst.Result().Saved {
+		t.Fatalf("expected Aborted=true on Esc in FirstRun, got %+v", escFirst.Result())
+	}
+}
+
+func TestHideRestrictedCoversAndRevealWithV(t *testing.T) {
+	b := newTestMockBackend(t)
+	b.settings.HideRestrictedCovers = true
+	b.lib.Watching = []AnimeItem{
+		{
+			ID:             "al:1001",
+			AnilistID:      1001,
+			Title:          "Restricted Action Show",
+			Rating:         "R-17+",
+			CoverURL:       "https://example.com/r17.png",
+			Progress:       1,
+			TotalEpisodes:  12,
+			IsTracked:      true,
+		},
+	}
+
+	m := NewModel(b)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 36})
+	m = next.(Model)
+	m.activeTab = TabLibrary
+	m.searchInput.Blur()
+	m.syncLibrarySelection()
+
+	if !m.libInfo.IsCoverHidden() {
+		t.Fatalf("expected R-17+ cover hidden initially")
+	}
+	if out := m.libInfo.View(cover.ProtocolASCII); !strings.Contains(out, "Cover Hidden") || !strings.Contains(out, "Press v to view") {
+		t.Fatalf("expected Cover Hidden placeholder in Watchlist InfoBox:\n%s", out)
+	}
+
+	// Action Menu offers View Hidden Cover (v).
+	mModal, _ := sendKey(m, "enter")
+	if mModal.actionModal == nil {
+		t.Fatalf("expected actionModal open")
+	}
+	if modalView := mModal.View(); !strings.Contains(modalView, "View Hidden Cover (v)") {
+		t.Fatalf("expected View Hidden Cover option in actionModal:\n%s", modalView)
+	}
+
+	// Pressing 'v' reveals the cover, and pressing 'v' again masks it.
+	m, _ = sendKey(m, "v")
+	if m.libInfo.IsCoverHidden() {
+		t.Fatalf("expected cover revealed after pressing 'v'")
+	}
+	m, _ = sendKey(m, "v")
+	if !m.libInfo.IsCoverHidden() {
+		t.Fatalf("expected cover hidden again after second 'v'")
+	}
+}
+
+func TestDiscordSettingsTogglePersists(t *testing.T) {
+	b := newTestMockBackend(t)
+	b.settings.DiscordPresence = true
+	b.settings.DiscordDisableAdult = true
+
+	m := NewModel(b)
+	m.activeTab = TabSettings
+
+	// Toggle Disable DRP for 18+ Anime -> OFF.
+	m.settingsCursor = settingRowIndex(t, "Disable DRP for 18+ Anime")
+	m, _ = sendKey(m, "enter")
+	if m.settings.DiscordDisableAdult {
+		t.Fatalf("expected DiscordDisableAdult toggled to false")
+	}
+	if len(b.saved) == 0 || b.saved[len(b.saved)-1].DiscordDisableAdult {
+		t.Fatalf("expected SaveSettings called with DiscordDisableAdult=false, got %+v", b.saved)
+	}
+
+	// Toggle Discord Rich Presence (DRP) -> OFF.
+	m.settingsCursor = settingRowIndex(t, "Discord Rich Presence (DRP)")
+	m, _ = sendKey(m, "enter")
+	if m.settings.DiscordPresence {
+		t.Fatalf("expected DiscordPresence toggled to false")
+	}
+	if b.saved[len(b.saved)-1].DiscordPresence {
+		t.Fatalf("expected SaveSettings called with DiscordPresence=false, got %+v", b.saved[len(b.saved)-1])
+	}
+}
+
+func TestPostPlayModelNextEpisodeAndHomepage(t *testing.T) {
+	// Stopped 10s into Ep 3 / 12: offers Next Ep (Ep 4), Resume Ep 3 (0:10), Back to Homepage, Quit.
+	pm := NewPostPlayModel(PostPlayOptions{
+		Title:           "Frieren",
+		EpisodeNumber:   3,
+		TotalEpisodes:   12,
+		SubOrDub:        "sub",
+		WatchedSeconds:  10,
+		DurationSeconds: 1440,
+		Completed:       false,
+		IsLastEpisode:   false,
+	})
+	view := pm.View()
+	for _, want := range []string{"Stopped Episode 3 at 0:10 / 24:00", "Play Next Episode (Ep 4 · SUB)", "Resume Episode 3 (from 0:10)", "Back to Homepage", "Quit Kaidy"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("expected %q in post-play view:\n%s", want, view)
+		}
+	}
+
+	// Pressing Esc returns to Homepage (never quits).
+	nextEsc, _ := pm.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	pmEsc := nextEsc.(PostPlayModel)
+	if pmEsc.Result().Action != PostPlayHome {
+		t.Fatalf("expected Esc to return PostPlayHome, got %v", pmEsc.Result().Action)
+	}
+
+	// Pressing 'n' triggers Next Episode cleanly.
+	nextN, _ := pm.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("n")})
+	pmN := nextN.(PostPlayModel)
+	if pmN.Result().Action != PostPlayNext {
+		t.Fatalf("expected 'n' to return PostPlayNext, got %v", pmN.Result().Action)
+	}
+
+	// Pressing 'r' triggers Replay / Resume.
+	nextR, _ := pm.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
+	pmR := nextR.(PostPlayModel)
+	if pmR.Result().Action != PostPlayReplay {
+		t.Fatalf("expected 'r' to return PostPlayReplay, got %v", pmR.Result().Action)
+	}
+}
+
+func TestPostPlayModelLastEpisodeRelatedAnime(t *testing.T) {
+	// Final episode with related anime (released sequel + unreleased upcoming).
+	pm := NewPostPlayModel(PostPlayOptions{
+		Title:           "Solo Leveling",
+		AnimeNameLang:   "english",
+		EpisodeNumber:   12,
+		TotalEpisodes:   12,
+		SubOrDub:        "sub",
+		WatchedSeconds:  2400,
+		DurationSeconds: 2400,
+		Completed:       true,
+		IsLastEpisode:   true,
+		Related: []RelatedAnime{
+			{
+				RelationType:  "SEQUEL",
+				AnilistID:     176496,
+				EnglishTitle:  "Solo Leveling Season 2",
+				Format:        "TV",
+				Status:        "FINISHED",
+				TotalEpisodes: 13,
+				Year:          2025,
+			},
+			{
+				RelationType: "SIDE_STORY",
+				AnilistID:    999999,
+				EnglishTitle: "Future Movie",
+				Format:       "MOVIE",
+				Status:       "NOT_YET_RELEASED",
+			},
+		},
+	})
+	view := pm.View()
+	for _, want := range []string{"Series Complete!", "Solo Leveling Season 2", "[Upcoming]", "Back to Homepage"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("expected %q in last-episode view:\n%s", want, view)
+		}
+	}
+
+	// Picking unreleased title (index 1 via '2') sets inline notice without closing.
+	updUnreleased, cmd := pm.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("2")})
+	pmU := updUnreleased.(PostPlayModel)
+	if cmd != nil {
+		t.Fatalf("expected no quit cmd when selecting unreleased title")
+	}
+	if !strings.Contains(pmU.View(), "not yet released") {
+		t.Fatalf("expected inline unreleased notice, got:\n%s", pmU.View())
+	}
+
+	// Picking released sequel (index 0 via '1') returns PostPlayRelated with that sequel.
+	updSeq, _ := pmU.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("1")})
+	pmSeq := updSeq.(PostPlayModel)
+	if pmSeq.Result().Action != PostPlayRelated || pmSeq.Result().Related == nil || pmSeq.Result().Related.AnilistID != 176496 {
+		t.Fatalf("expected PostPlayRelated for AnilistID=176496, got %+v", pmSeq.Result())
+	}
+
+	// Empty related list displays clear fallback message + Back to Homepage.
+	pmEmpty := NewPostPlayModel(PostPlayOptions{
+		Title:         "Standalone Show",
+		EpisodeNumber: 12,
+		TotalEpisodes: 12,
+		Completed:     true,
+		IsLastEpisode: true,
+	})
+	if !strings.Contains(pmEmpty.View(), "No related anime found.") || !strings.Contains(pmEmpty.View(), "Back to Homepage") {
+		t.Fatalf("expected No related anime message:\n%s", pmEmpty.View())
+	}
+	updHome, _ := pmEmpty.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("h")})
+	if updHome.(PostPlayModel).Result().Action != PostPlayHome {
+		t.Fatalf("expected 'h' to return PostPlayHome")
+	}
+}
+
+func TestDiscordEditorPresetsPreviewAndSave(t *testing.T) {
+	b := newTestMockBackend(t)
+	b.settings.DiscordPresence = true
+	b.settings.DiscordDisableAdult = true
+	b.settings.DiscordPreset = "full"
+
+	m := NewModel(b)
+	m.activeTab = TabSettings
+	m.settingsCursor = settingRowIndex(t, "Edit Discord Presence (DRP)...")
+	m, _ = sendKey(m, "enter")
+	if m.discordEditor == nil {
+		t.Fatalf("expected Edit Discord Presence (DRP)... row to open discordEditor modal")
+	}
+
+	// Verify live preview renders Playing state initially, and Tab switches to Paused preview.
+	if view := m.View(); !strings.Contains(view, "LIVE DISCORD PREVIEW · Playing") || !strings.Contains(view, "Frieren: Beyond Journey's End") {
+		t.Fatalf("expected Live Discord Playing preview:\n%s", view)
+	}
+	m, _ = sendKey(m, "tab")
+	if view := m.View(); !strings.Contains(view, "LIVE DISCORD PREVIEW · Paused") {
+		t.Fatalf("expected Live Discord Paused preview after Tab:\n%s", view)
+	}
+
+	// Move to Preset (index 2) and cycle Full -> Minimal -> Private.
+	m, _ = sendKey(m, "down") // 1: Disable DRP for 18+
+	m, _ = sendKey(m, "down") // 2: Preset
+	m, _ = sendKey(m, "right")
+	if m.discordEditor.rpc.Preset != "minimal" {
+		t.Fatalf("expected Preset -> minimal, got %q", m.discordEditor.rpc.Preset)
+	}
+	m, _ = sendKey(m, "right")
+	if m.discordEditor.rpc.Preset != "private" || !strings.Contains(m.View(), "Watching Anime") {
+		t.Fatalf("expected Preset -> private with masked preview:\n%s", m.View())
+	}
+
+	// Reset back to Private defaults via 'r' then cycle back to Full and edit Line 1 Template.
+	m, _ = sendKey(m, "right") // Full
+	for m.discordEditor.cursor < 14 {
+		m, _ = sendKey(m, "down")
+	}
+	m, _ = sendKey(m, "enter")
+	if !m.discordEditor.editing {
+		t.Fatalf("expected template row to enter text edit mode")
+	}
+	for _, r := range "Custom-{title}" {
+		m, _ = sendKey(m, string(r))
+	}
+	m, _ = sendKey(m, "enter")
+	if m.discordEditor.editing || m.discordEditor.rpc.Line1Template != "Custom-{title}" {
+		t.Fatalf("expected committed Line1Template, editing=%v val=%q", m.discordEditor.editing, m.discordEditor.rpc.Line1Template)
+	}
+
+	// Save with 's' and confirm persistence in discord_rpc.json + SettingsState.
+	m, _ = sendKey(m, "s")
+	if m.discordEditor != nil {
+		t.Fatalf("expected discordEditor closed after save")
+	}
+	savedRPC := LoadDiscordRPCConfig(b.ThemeConfigDir())
+	if savedRPC.Line1Template != "Custom-{title}" || m.settings.DiscordPreset != "full" {
+		t.Fatalf("expected saved discord_rpc.json persisted, got rpc=%+v settings=%+v", savedRPC, m.settings)
+	}
+}
+
+func TestNowPlayingModelUpdatesAndControls(t *testing.T) {
+	pauses := 0
+	seeks := 0
+	lastSeek := 0
+	speeds := 0
+	np := NewNowPlayingModel(NowPlayingOptions{
+		Title:         "Girls Beyond the Wasteland",
+		Episode:       2,
+		TotalEpisodes: 12,
+		SubOrDub:      "sub",
+		Quality:       "best",
+		Provider:      "anikoto",
+		TrackerLabel:  "AniList",
+		DRPStatus:     "ON · Full",
+		SkipOp:        true,
+		SkipEd:        true,
+		OnTogglePause: func() { pauses++ },
+		OnSeek:        func(d int) { seeks++; lastSeek = d },
+		OnAdjustSpeed: func(float64) { speeds++ },
+	})
+
+	// Push live progress update.
+	upd, _ := np.Update(NowPlayingUpdateMsg{
+		Episode:       2,
+		TotalEpisodes: 12,
+		PositionSec:   125,
+		DurationSec:   1440,
+		Paused:        false,
+		Speed:         1.0,
+		Started:       true,
+		OpStart:       90,
+		OpEnd:         180,
+		Toast:         "Upstream progress → episode 1",
+	})
+	np = upd.(NowPlayingModel)
+	view := np.View()
+	for _, want := range []string{"KAIDY · NOW PLAYING", "Girls Beyond the Wasteland", "Episode 2 / 12", "2:05 / 24:00", "ON · Full", "Upstream progress"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("expected %q in NowPlaying view:\n%s", want, view)
+		}
+	}
+
+	// Space triggers OnTogglePause cmd; Right triggers OnSeek(+10).
+	updSpace, cmdSpace := np.Update(tea.KeyMsg{Type: tea.KeySpace})
+	np = updSpace.(NowPlayingModel)
+	if cmdSpace == nil {
+		t.Fatalf("expected pause callback cmd")
+	}
+	cmdSpace()
+	if pauses != 1 || !strings.Contains(np.View(), "PAUSED") {
+		t.Fatalf("expected pause toggle invoked and PAUSED badge shown, pauses=%d", pauses)
+	}
+
+	updRight, cmdRight := np.Update(tea.KeyMsg{Type: tea.KeyRight})
+	np = updRight.(NowPlayingModel)
+	cmdRight()
+	if seeks != 1 || lastSeek != 10 {
+		t.Fatalf("expected seek +10s, seeks=%d lastSeek=%d", seeks, lastSeek)
+	}
+
+	updSpeed, cmdSpeed := np.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("]")})
+	np = updSpeed.(NowPlayingModel)
+	cmdSpeed()
+	if speeds != 1 {
+		t.Fatalf("expected speed adjustment callback invoked")
+	}
+
+	// Pressing 'n' exits with NowPlayingNext; Esc exits with NowPlayingStop; NowPlayingExitMsg yields NowPlayingNone.
+	updNext, _ := np.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("n")})
+	if updNext.(NowPlayingModel).Result().Action != NowPlayingNext {
+		t.Fatalf("expected NowPlayingNext on 'n'")
+	}
+	updEsc, _ := np.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if updEsc.(NowPlayingModel).Result().Action != NowPlayingStop {
+		t.Fatalf("expected NowPlayingStop on Esc")
+	}
+	updExt, _ := np.Update(NowPlayingExitMsg{})
+	if updExt.(NowPlayingModel).Result().Action != NowPlayingNone {
+		t.Fatalf("expected NowPlayingNone on NowPlayingExitMsg")
 	}
 }

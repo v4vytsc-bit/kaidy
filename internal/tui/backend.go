@@ -22,6 +22,7 @@ type Backend interface {
 	SaveTrackerEntry(ctx context.Context, upd TrackerEntryUpdate) error
 	OpenInBrowser(item AnimeItem) error
 	ContinueLast() (*AnimeItem, int, bool)
+	StartTab() string
 
 	LoadSettings() SettingsState
 	SaveSettings(s SettingsState) error
@@ -30,4 +31,5 @@ type Backend interface {
 	CoverRenderer() *cover.Renderer
 	ThemeConfigDir() string
 	Version() string
+	PrivateMode() bool
 }

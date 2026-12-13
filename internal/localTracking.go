@@ -14,6 +14,9 @@ import (
 
 // Function to add an anime entry
 func LocalAddAnime(databaseFile string, anilistID int, allanimeID string, watchingEpisode int, watchingTime int, animeDuration int, animeName string) {
+	if IsPrivateSession() {
+		return
+	}
 	file, err := os.OpenFile(databaseFile, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0644)
 	if err != nil {
 		KaidyOut(fmt.Sprintf("Error opening file: %v", err))
@@ -66,6 +69,9 @@ func normalizeLocalProviderID(providerName, providerID, animeName string) string
 
 // Function to delete an anime entry by Anilist ID and Allanime ID
 func LocalDeleteAnime(databaseFile string, anilistID int, allanimeID string) {
+	if IsPrivateSession() {
+		return
+	}
 	animeList := [][]string{}
 	file, err := os.Open(databaseFile)
 	if err != nil {
@@ -252,6 +258,9 @@ func GetAnimeName(anime Anime) string {
 
 // Function to update or add a new anime entry
 func LocalUpdateAnime(databaseFile string, anilistID int, allanimeID string, watchingEpisode int, playbackTime int, animeDuration int, animeName string, providerName string) error {
+	if IsPrivateSession() {
+		return nil
+	}
 	allanimeID = normalizeLocalProviderID(providerName, allanimeID, animeName)
 	// Read existing entries
 	animeList := LocalGetAllAnime(databaseFile)
@@ -346,6 +355,9 @@ func LocalFindAnime(animeList []Anime, anilistID int, allanimeID string) *Anime 
 }
 
 func LocalRemapAnimeProvider(databaseFile string, anilistID int, providerName, providerID, animeName string, watchingEpisode, playbackTime, animeDuration int) error {
+	if IsPrivateSession() {
+		return nil
+	}
 	providerID = normalizeLocalProviderID(providerName, providerID, animeName)
 	animeList := LocalGetAllAnime(databaseFile)
 

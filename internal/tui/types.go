@@ -38,12 +38,49 @@ type RelatedAnime struct {
 	AnilistID     int
 	MalID         int
 	Title         string
+	EnglishTitle  string
+	RomajiTitle   string
 	Format        string
 	Status        string
 	TotalEpisodes int
 	Year          int
 	Score         float64
 	CoverURL      string
+}
+
+// DisplayTitle returns the title matching lang ("english" or "romaji"), falling back gracefully.
+func (r RelatedAnime) DisplayTitle(lang string) string {
+	if strings.EqualFold(strings.TrimSpace(lang), "romaji") {
+		for _, cand := range []string{r.RomajiTitle, r.Title, r.EnglishTitle} {
+			if s := strings.TrimSpace(cand); s != "" {
+				return s
+			}
+		}
+		return "Unknown Anime"
+	}
+	for _, cand := range []string{r.EnglishTitle, r.Title, r.RomajiTitle} {
+		if s := strings.TrimSpace(cand); s != "" {
+			return s
+		}
+	}
+	return "Unknown Anime"
+}
+
+// UnreleasedStatusLabel returns "Upcoming" or "Cancelled" for unaired/cancelled anime statuses.
+func UnreleasedStatusLabel(status string) string {
+	switch strings.ToUpper(strings.TrimSpace(status)) {
+	case "CANCELLED":
+		return "Cancelled"
+	case "NOT_YET_RELEASED", "NOT YET AIRED":
+		return "Upcoming"
+	default:
+		return ""
+	}
+}
+
+// IsUnreleasedStatus reports whether an anime has not yet released or was cancelled.
+func IsUnreleasedStatus(status string) bool {
+	return UnreleasedStatusLabel(status) != ""
 }
 
 // AnimeItem is the unified metadata record shown in Library, Browse, and InfoBox.
@@ -59,6 +96,7 @@ type AnimeItem struct {
 	CoverURL       string
 	Format         string
 	Status         string
+	Rating         string
 	ListStatus     string
 	Score          float64
 	CommunityScore float64
@@ -77,6 +115,7 @@ type AnimeItem struct {
 	Related        []RelatedAnime
 	ListCategory   string
 	Year           int
+	IsAdult        bool
 	IsTracked      bool
 	Rewatching     bool
 	DetailsLoaded  bool
@@ -106,6 +145,24 @@ func (a AnimeItem) DisplayTitle() string {
 	}
 	if s := strings.TrimSpace(a.RomajiTitle); s != "" {
 		return s
+	}
+	return "Unknown Anime"
+}
+
+// DisplayTitleFor returns the title matching lang ("english" or "romaji"), falling back gracefully.
+func (a AnimeItem) DisplayTitleFor(lang string) string {
+	if strings.EqualFold(strings.TrimSpace(lang), "romaji") {
+		for _, cand := range []string{a.RomajiTitle, a.Title, a.EnglishTitle} {
+			if s := strings.TrimSpace(cand); s != "" {
+				return s
+			}
+		}
+		return "Unknown Anime"
+	}
+	for _, cand := range []string{a.EnglishTitle, a.Title, a.RomajiTitle} {
+		if s := strings.TrimSpace(cand); s != "" {
+			return s
+		}
 	}
 	return "Unknown Anime"
 }
@@ -160,6 +217,7 @@ func (l LibrarySnapshot) CategoryList(cat string) []AnimeItem {
 
 // SettingsState holds user-configurable options displayed on the Settings tab.
 type SettingsState struct {
+	Player                     string
 	SubOrDub                   string
 	SubStyle                   string
 	StreamQuality              string
@@ -170,11 +228,18 @@ type SettingsState struct {
 	MpvEpisodePlaylist         bool
 	ImageProtocol              string
 	MetadataSource             string
+	AnimeNameLanguage          string
 	Theme                      string
 	Provider                   string
 	TrackingRemote             string
 	VimKeys                    bool
 	DiscordPresence            bool
+	DiscordDisableAdult        bool
+	DiscordClientId            string
+	DiscordPreset              string
+	HideMatureContent          bool
+	HideRestrictedCovers       bool
+	UIScale                    string
 	DownloadDir                string
 	DownloadToWorkingDirectory bool
 	StartMenuIcon              bool
@@ -190,6 +255,7 @@ const (
 	ActionChangeTracker
 	ActionSwitchClassic
 	ActionSwitchRofi
+	ActionRunSetup
 )
 
 // PlaybackRequest describes an episode the user wants to watch.

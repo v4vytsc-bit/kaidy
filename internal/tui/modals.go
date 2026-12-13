@@ -22,6 +22,31 @@ type actionModal struct {
 	options []actionOption
 }
 
+// truncateDisplayWidth truncates s cleanly so its rendered cell width never exceeds maxCells.
+func truncateDisplayWidth(s string, maxCells int) string {
+	if maxCells <= 0 {
+		return ""
+	}
+	if lipgloss.Width(s) <= maxCells {
+		return s
+	}
+	if maxCells <= 1 {
+		return "…"
+	}
+	var out strings.Builder
+	w := 0
+	for _, r := range s {
+		rw := lipgloss.Width(string(r))
+		if w+rw+1 > maxCells {
+			break
+		}
+		out.WriteRune(r)
+		w += rw
+	}
+	out.WriteRune('…')
+	return out.String()
+}
+
 func newActionModal(item AnimeItem, defaultMode string) *actionModal {
 	nextEp := item.Progress + 1
 	if item.TotalEpisodes > 0 && nextEp > item.TotalEpisodes {
@@ -33,24 +58,38 @@ func newActionModal(item AnimeItem, defaultMode string) *actionModal {
 	if defaultMode != "dub" {
 		defaultMode = "sub"
 	}
+	altMode := "dub"
+	if defaultMode == "dub" {
+		altMode = "sub"
+	}
 	modeTag := strings.ToUpper(defaultMode)
+	altTag := strings.ToUpper(altMode)
+
+	statusOptLabel := "★  Move to Planning"
+	if strings.EqualFold(strings.TrimSpace(item.ListStatus), "PLANNING") ||
+		strings.EqualFold(strings.TrimSpace(item.ListCategory), "Planning") {
+		statusOptLabel = "✓  Mark as Completed"
+	}
 
 	opts := []actionOption{
-		{id: "watch", label: fmt.Sprintf("▶ Watch Next Episode (Ep %d · %s)", nextEp, modeTag)},
-		{id: "episodes", label: "📺 Pick Episode (Sub / Dub)"},
-		{id: "edit", label: "✏️  Edit Entry (Episodes, Score, Status, Rewatches, Dates)"},
+		{id: "watch", label: fmt.Sprintf("▶  Watch Next Episode (Ep %d · %s)", nextEp, modeTag)},
+		{id: "episodes", label: "≡  Pick Episode (Sub / Dub)"},
+		{id: "edit", label: "✎  Edit Entry (Status, Eps, Score, Dates)"},
+		{id: "watch_alt", label: fmt.Sprintf("»  Watch Alternate Audio (Ep %d · %s)", nextEp, altTag)},
+		{id: "inc_progress", label: fmt.Sprintf("+  Mark Episode %d Watched (+1 Progress)", nextEp)},
+		{id: "quick_status", label: statusOptLabel},
 	}
 	if len(item.Related) > 0 {
 		opts = append(opts, actionOption{
 			id:    "related",
-			label: fmt.Sprintf("🔗 Related Anime (%d)", len(item.Related)),
+			label: fmt.Sprintf("◈  Related Anime (%d)", len(item.Related)),
 		})
 	}
 	opts = append(opts,
-		actionOption{id: "download", label: fmt.Sprintf("⬇️  Download Next Episode (Ep %d · %s)", nextEp, modeTag)},
-		actionOption{id: "remap", label: "🔄 Remap Streaming Provider"},
-		actionOption{id: "browser", label: "🌐 Open on AniList / MyAnimeList"},
-		actionOption{id: "close", label: "✕ Close"},
+		actionOption{id: "download", label: fmt.Sprintf("↓  Download Next Episode (Ep %d · %s)", nextEp, modeTag)},
+		actionOption{id: "remap", label: "↻  Remap Streaming Provider"},
+		actionOption{id: "browser", label: "↗  Open on AniList / MyAnimeList"},
+		actionOption{id: "close", label: "✕  Close"},
 	)
 
 	return &actionModal{
@@ -60,14 +99,44 @@ func newActionModal(item AnimeItem, defaultMode string) *actionModal {
 	}
 }
 
+func (m *actionModal) withCoverToggle(restricted, hidden bool) *actionModal {
+	if m == nil || !restricted {
+		return m
+	}
+	label := "◎  Hide Restricted Cover (v)"
+	if hidden {
+		label = "◎  View Hidden Cover (v)"
+	}
+	opt := actionOption{id: "toggle_cover", label: label}
+	if n := len(m.options); n > 0 && m.options[n-1].id == "close" {
+		m.options = append(m.options[:n-1], opt, m.options[n-1])
+	} else {
+		m.options = append(m.options, opt)
+	}
+	return m
+}
+
+func (m *actionModal) visibleCount(height int) int {
+	// Outer modal height = 9 chrome lines + visible options.
+	avail := height - 11
+	if avail < 5 {
+		avail = 5
+	}
+	if avail > len(m.options) {
+		return len(m.options)
+	}
+	return avail
+}
+
 func (m *actionModal) render(styles theme.Styles, width, height int) string {
-	boxW := 68
+	boxW := 70
 	if width-6 < boxW {
 		boxW = width - 6
 	}
-	if boxW < 38 {
-		boxW = 38
+	if boxW < 40 {
+		boxW = 40
 	}
+	innerW := boxW - 6
 
 	epStr := "?"
 	if m.item.TotalEpisodes > 0 {
@@ -82,24 +151,35 @@ func (m *actionModal) render(styles theme.Styles, width, height int) string {
 		scoreStr = fmt.Sprintf("%.1f/10", m.item.Score)
 	}
 
+	titleLine := truncateDisplayWidth(m.item.DisplayTitle(), innerW)
+	metaLine := truncateDisplayWidth(fmt.Sprintf("%s  ·  Ep %d / %s  ·  Score %s  ·  Rewatches %d",
+		st, m.item.Progress, epStr, scoreStr, m.item.Repeat), innerW)
+
 	lines := []string{
-		styles.Accent.Render(truncateRunes(m.item.DisplayTitle(), boxW-6)),
-		styles.Muted.Render(fmt.Sprintf("%s  ·  Ep %d / %s  ·  Score %s  ·  Rewatches %d",
-			st, m.item.Progress, epStr, scoreStr, m.item.Repeat)),
+		styles.PaneTitle.Render(titleLine),
+		styles.Muted.Render(metaLine),
 		"",
 	}
 
-	innerW := boxW - 6
-	for i, opt := range m.options {
-		row := fmt.Sprintf(" %d. %s", i+1, opt.label)
+	visible := m.visibleCount(height)
+	start := scrollWindow(m.cursor, visible, len(m.options))
+	end := minInt(len(m.options), start+visible)
+	for i := start; i < end; i++ {
+		opt := m.options[i]
+		numStr := fmt.Sprintf("%2d", i+1)
+		if i == 9 {
+			numStr = " 0"
+		}
+		row := truncateDisplayWidth(fmt.Sprintf("%s. %s", numStr, opt.label), innerW)
 		if i == m.cursor {
-			lines = append(lines, styles.TableSelected.Width(innerW).Render(truncateRunes(row, innerW)))
+			lines = append(lines, styles.TableSelected.Width(innerW).Render(row))
 		} else {
-			lines = append(lines, styles.Foreground.Render(truncateRunes(row, innerW)))
+			lines = append(lines, styles.Foreground.Width(innerW).Render(row))
 		}
 	}
 
-	lines = append(lines, "", styles.Muted.Render(fmt.Sprintf("↑/↓ or 1-%d: choose  •  Enter: confirm  •  Esc: close", len(m.options))))
+	footer := truncateDisplayWidth("↑/↓ or 1-0: choose  •  Enter/Click: confirm  •  Esc: close", innerW)
+	lines = append(lines, "", styles.Muted.Render(footer))
 	box := styles.ModalBox.Width(boxW).Render(strings.Join(lines, "\n"))
 	return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, box)
 }
@@ -397,17 +477,17 @@ func (e *editModal) render(styles theme.Styles, width, height int) string {
 	}
 
 	lines := []string{
-		styles.Accent.Render("Edit Tracker Entry — " + truncateRunes(e.item.DisplayTitle(), innerW-22)),
-		styles.Muted.Render("Changes sync directly to AniList / MyAnimeList"),
+		styles.PaneTitle.Render(truncateDisplayWidth("Edit Tracker Entry — "+e.item.DisplayTitle(), innerW)),
+		styles.Muted.Render(truncateDisplayWidth("Changes sync directly to AniList / MyAnimeList", innerW)),
 		"",
 	}
 
 	for i, r := range rows {
-		line := fmt.Sprintf(" %-12s  %-22s  %s", r.label+":", r.val, r.hint)
+		line := truncateDisplayWidth(fmt.Sprintf(" %-12s  %-22s  %s", r.label+":", r.val, r.hint), innerW)
 		if i == e.fieldIdx {
-			lines = append(lines, styles.TableSelected.Width(innerW).Render(truncateRunes(line, innerW)))
+			lines = append(lines, styles.TableSelected.Width(innerW).Render(line))
 		} else {
-			lines = append(lines, styles.Foreground.Render(truncateRunes(line, innerW)))
+			lines = append(lines, styles.Foreground.Width(innerW).Render(line))
 		}
 	}
 
@@ -433,13 +513,15 @@ func (e *editModal) render(styles theme.Styles, width, height int) string {
 
 type relatedModal struct {
 	parentTitle string
+	nameLang    string
 	items       []RelatedAnime
 	cursor      int
 }
 
-func newRelatedModal(item AnimeItem) *relatedModal {
+func newRelatedModal(item AnimeItem, nameLang string) *relatedModal {
 	return &relatedModal{
-		parentTitle: item.DisplayTitle(),
+		parentTitle: item.DisplayTitleFor(nameLang),
+		nameLang:    nameLang,
 		items:       append([]RelatedAnime(nil), item.Related...),
 		cursor:      0,
 	}
@@ -468,8 +550,8 @@ func (r *relatedModal) render(styles theme.Styles, width, height int) string {
 		sub = fmt.Sprintf("Showing %d-%d of %d related titles — select to open in Browse", start+1, end, len(r.items))
 	}
 	lines := []string{
-		styles.Accent.Render("Related Anime — " + truncateRunes(r.parentTitle, innerW-16)),
-		styles.Muted.Render(truncateRunes(sub, innerW)),
+		styles.PaneTitle.Render(truncateDisplayWidth("Related Anime — "+r.parentTitle, innerW)),
+		styles.Muted.Render(truncateDisplayWidth(sub, innerW)),
 		"",
 	}
 
@@ -478,6 +560,9 @@ func (r *relatedModal) render(styles theme.Styles, width, height int) string {
 		var meta []string
 		if rel.Format != "" {
 			meta = append(meta, rel.Format)
+		}
+		if lbl := UnreleasedStatusLabel(rel.Status); lbl != "" {
+			meta = append(meta, lbl)
 		}
 		if rel.Year > 0 {
 			meta = append(meta, fmt.Sprintf("%d", rel.Year))
@@ -489,15 +574,15 @@ func (r *relatedModal) render(styles theme.Styles, width, height int) string {
 		if len(meta) > 0 {
 			suffix = " (" + strings.Join(meta, " · ") + ")"
 		}
-		row := fmt.Sprintf(" %d. [%s] %s%s", i+1, rel.RelationType, rel.Title, suffix)
+		row := truncateDisplayWidth(fmt.Sprintf(" %d. [%s] %s%s", i+1, rel.RelationType, rel.DisplayTitle(r.nameLang), suffix), innerW)
 		if i == r.cursor {
-			lines = append(lines, styles.TableSelected.Width(innerW).Render(truncateRunes(row, innerW)))
+			lines = append(lines, styles.TableSelected.Width(innerW).Render(row))
 		} else {
-			lines = append(lines, styles.Foreground.Render(truncateRunes(row, innerW)))
+			lines = append(lines, styles.Foreground.Width(innerW).Render(row))
 		}
 	}
 
-	lines = append(lines, "", styles.Muted.Render("↑/↓ or 1-9: select  •  Enter / Click: open in Browse  •  Esc: close"))
+	lines = append(lines, "", styles.Muted.Render(truncateDisplayWidth("↑/↓ or 1-9: select  •  Enter / Click: open in Browse  •  Esc: close", innerW)))
 	box := styles.ModalBox.Width(boxW).Render(strings.Join(lines, "\n"))
 	return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, box)
 }

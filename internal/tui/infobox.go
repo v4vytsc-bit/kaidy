@@ -18,14 +18,18 @@ var htmlTagRE = regexp.MustCompile(`<[^>]+>`)
 
 // InfoBox displays cover art, structured metadata, and a scrollable synopsis viewport.
 type InfoBox struct {
-	item        *AnimeItem
-	cover       *cover.RenderedCover
-	coverStatus string
-	viewport    viewport.Model
-	width       int
-	height      int
-	focused     bool
-	styles      theme.Styles
+	item                 *AnimeItem
+	nameLang             string
+	scale                string
+	hideRestrictedCovers bool
+	coverRevealed        bool
+	cover                *cover.RenderedCover
+	coverStatus          string
+	viewport             viewport.Model
+	width                int
+	height               int
+	focused              bool
+	styles               theme.Styles
 }
 
 // NewInfoBox initializes an empty InfoBox.
@@ -43,6 +47,57 @@ func (b *InfoBox) SetStyles(styles theme.Styles) {
 	b.styles = styles
 }
 
+// SetHideRestrictedCovers toggles whether R-17+/18+ covers are hidden behind a reveal prompt.
+func (b *InfoBox) SetHideRestrictedCovers(hide bool) {
+	b.hideRestrictedCovers = hide
+}
+
+// SetCoverRevealed controls whether the currently selected restricted cover is temporarily revealed.
+func (b *InfoBox) SetCoverRevealed(revealed bool) {
+	b.coverRevealed = revealed
+}
+
+// IsCoverRestricted reports whether the loaded item is R-17+, 18+, or mature/ecchi-tagged.
+func (b *InfoBox) IsCoverRestricted() bool {
+	return b.item != nil && isRestrictedCoverItem(*b.item)
+}
+
+// IsCoverHidden reports whether the loaded item's cover should be masked right now.
+func (b *InfoBox) IsCoverHidden() bool {
+	return b.item != nil && b.hideRestrictedCovers && !b.coverRevealed && isRestrictedCoverItem(*b.item)
+}
+
+// SetScale updates UI density/scale ("compact", "normal", "large") and refreshes wrapping.
+func (b *InfoBox) SetScale(scale string) {
+	b.scale = theme.NormalizeScale(scale)
+	if b.width > 0 && b.height > 0 {
+		b.SetSize(b.width, b.height)
+	}
+}
+
+func (b *InfoBox) synopsisWrapWidth() int {
+	wrapW := b.viewport.Width
+	if wrapW < 10 {
+		wrapW = 28
+	}
+	if b.scale == "large" && wrapW > 64 {
+		wrapW = 64
+	}
+	return wrapW
+}
+
+// SetNameLanguage updates the preferred title language ("english" or "romaji") and refreshes content.
+func (b *InfoBox) SetNameLanguage(lang string) {
+	if strings.EqualFold(strings.TrimSpace(lang), "romaji") {
+		b.nameLang = "romaji"
+	} else {
+		b.nameLang = "english"
+	}
+	if b.item != nil {
+		b.viewport.SetContent(wrapText(b.synopsisText(), b.synopsisWrapWidth()))
+	}
+}
+
 // SetSize updates dimensions cleanly without risking negative viewport sizes.
 func (b *InfoBox) SetSize(width, height int) {
 	if width < 20 {
@@ -53,18 +108,19 @@ func (b *InfoBox) SetSize(width, height int) {
 	}
 	b.width = width
 	b.height = height
+	_, coverRows := b.CoverDimensions()
 	innerW := width - 4
 	if innerW < 10 {
 		innerW = 10
 	}
-	vpH := height - 17
+	vpH := height - coverRows - 4
 	if vpH < 3 {
 		vpH = 3
 	}
 	b.viewport.Width = innerW
 	b.viewport.Height = vpH
 	if b.item != nil {
-		b.viewport.SetContent(wrapText(b.synopsisText(), innerW))
+		b.viewport.SetContent(wrapText(b.synopsisText(), b.synopsisWrapWidth()))
 	}
 }
 
@@ -80,28 +136,30 @@ func (b *InfoBox) SetAnime(item *AnimeItem) {
 		b.item = nil
 		b.cover = nil
 		b.coverStatus = ""
+		b.coverRevealed = false
 		b.viewport.SetContent("")
 		return
 	}
 	prevURL := ""
+	prevID := ""
 	if b.item != nil {
 		prevURL = b.item.CoverURL
+		prevID = b.item.ID
 	}
 	cp := *item
 	b.item = &cp
-	if cp.CoverURL != prevURL {
+	if cp.CoverURL != prevURL || cp.ID != prevID {
 		b.cover = nil
+		b.coverRevealed = false
 		if strings.TrimSpace(cp.CoverURL) != "" {
 			b.coverStatus = "Loading cover..."
 		} else {
 			b.coverStatus = ""
 		}
 	}
-	innerW := b.viewport.Width
-	if innerW < 10 {
-		innerW = 28
+	if b.item != nil {
+		b.viewport.SetContent(wrapText(b.synopsisText(), b.synopsisWrapWidth()))
 	}
-	b.viewport.SetContent(wrapText(b.synopsisText(), innerW))
 	b.viewport.GotoTop()
 }
 
@@ -124,13 +182,52 @@ func (b *InfoBox) SetCoverError(url string) {
 	b.coverStatus = ""
 }
 
+// ClearCover resets the rendered cover image so it can be re-fetched on protocol change.
+func (b *InfoBox) ClearCover() {
+	b.cover = nil
+	if b.item != nil && strings.TrimSpace(b.item.CoverURL) != "" {
+		b.coverStatus = "Loading cover..."
+	} else {
+		b.coverStatus = ""
+	}
+}
+
 // CoverDimensions returns portrait 2:3 cell dimensions for the cover pane.
 func (b *InfoBox) CoverDimensions() (cols, rows int) {
 	cols = 22
 	rows = 14
-	if b.width < 52 || b.height < 18 {
+	if b.width >= 66 && b.height >= 22 {
+		cols = 28
+		rows = 16
+	} else if b.width < 52 || b.height < 18 {
 		cols = 16
 		rows = 10
+	}
+	switch b.scale {
+	case "compact":
+		cols -= 4
+		if cols < 14 {
+			cols = 14
+		}
+		rows -= 3
+		if rows < 8 {
+			rows = 8
+		}
+	case "large":
+		cols += 6
+		if cols > 34 {
+			cols = 34
+		}
+		rows += 4
+		if rows > 20 {
+			rows = 20
+		}
+		if b.width > 0 && b.width-cols-8 < 18 {
+			cols = maxInt(16, b.width-26)
+		}
+		if b.height > 0 && b.height-rows-4 < 4 {
+			rows = maxInt(8, b.height-8)
+		}
 	}
 	return cols, rows
 }
@@ -194,9 +291,14 @@ func (b *InfoBox) View(proto cover.Protocol) string {
 	}
 
 	var metaLines []string
-	metaLines = append(metaLines, titleStyle.Render(truncateRunes(item.DisplayTitle(), metaWidth)))
-	if item.RomajiTitle != "" && !strings.EqualFold(item.RomajiTitle, item.DisplayTitle()) {
-		metaLines = append(metaLines, b.styles.Muted.Render(truncateRunes(item.RomajiTitle, metaWidth)))
+	primaryTitle := item.DisplayTitleFor(b.nameLang)
+	metaLines = append(metaLines, titleStyle.Render(truncateRunes(primaryTitle, metaWidth)))
+	altTitle := item.RomajiTitle
+	if strings.EqualFold(strings.TrimSpace(b.nameLang), "romaji") {
+		altTitle = item.EnglishTitle
+	}
+	if altTitle != "" && !strings.EqualFold(altTitle, primaryTitle) {
+		metaLines = append(metaLines, b.styles.Muted.Render(truncateRunes(altTitle, metaWidth)))
 	}
 
 	var facts []string
@@ -210,6 +312,9 @@ func (b *InfoBox) View(proto cover.Protocol) string {
 		facts = append(facts, fmt.Sprintf("%s %d", strings.ToUpper(item.Season), item.Year))
 	} else if item.Year > 0 {
 		facts = append(facts, fmt.Sprintf("%d", item.Year))
+	}
+	if item.Rating != "" {
+		facts = append(facts, item.Rating)
 	}
 	if len(facts) > 0 {
 		metaLines = append(metaLines, b.styles.Accent.Render(truncateRunes(strings.Join(facts, " · "), metaWidth)))
@@ -255,19 +360,36 @@ func (b *InfoBox) View(proto cover.Protocol) string {
 	if item.ProviderName != "" {
 		metaLines = append(metaLines, b.styles.Muted.Render("Provider: "+item.ProviderName))
 	}
+	var hintLine string
 	if len(item.Related) > 0 {
-		metaLines = append(metaLines, b.styles.Download.Render(
-			fmt.Sprintf("Enter / Click: Actions  •  R: Related (%d)  •  w: Watch  •  d: Download", len(item.Related)),
-		))
+		hintLine = fmt.Sprintf("Enter / Click: Actions  •  R: Related (%d)  •  w: Watch  •  d: Download", len(item.Related))
 	} else {
-		metaLines = append(metaLines, b.styles.Download.Render("Enter / Click: Actions & Edit  •  w: Watch  •  d: Download"))
+		hintLine = "Enter / Click: Actions & Edit  •  w: Watch  •  d: Download"
 	}
+	if b.IsCoverHidden() {
+		hintLine += "  •  v: View Cover"
+	} else if b.hideRestrictedCovers && b.IsCoverRestricted() && b.coverRevealed {
+		hintLine += "  •  v: Hide Cover"
+	}
+	metaLines = append(metaLines, b.styles.Download.Render(hintLine))
 
 	metaCol := lipgloss.NewStyle().Width(metaWidth).Render(strings.Join(metaLines, "\n"))
 
 	if showCover {
 		var coverView string
 		switch {
+		case b.IsCoverHidden():
+			badge := b.styles.Warning.Render("[ R-17+ / 18+ ]")
+			msg := lipgloss.JoinVertical(lipgloss.Center,
+				badge,
+				b.styles.Muted.Render("Cover Hidden"),
+				"",
+				b.styles.Accent.Render("Press v to view"),
+			)
+			coverView = lipgloss.Place(coverCols, coverRows, lipgloss.Center, lipgloss.Center, msg)
+		case b.cover != nil && b.cover.Protocol == cover.ProtocolUeberzug && b.cover.FilePath != "":
+			// Reserve blank cell rectangle for external ueberzugpp layer placement.
+			coverView = lipgloss.NewStyle().Width(coverCols).Height(coverRows).Render("")
 		case b.cover != nil && b.cover.Output != "":
 			if b.cover.Protocol == cover.ProtocolKitty || b.cover.Protocol == cover.ProtocolSixel {
 				// Reserve exact blank cell box so Lipgloss layout never collapses under graphics overlay.
@@ -317,10 +439,13 @@ func (b *InfoBox) synopsisText() string {
 		sb.WriteString(body)
 		sb.WriteString(fmt.Sprintf("\n\nRelated Anime (%d) [press R to open]:", len(b.item.Related)))
 		for _, rel := range b.item.Related {
-			line := fmt.Sprintf("\n  • [%s] %s", rel.RelationType, rel.Title)
+			line := fmt.Sprintf("\n  • [%s] %s", rel.RelationType, rel.DisplayTitle(b.nameLang))
 			var meta []string
 			if rel.Format != "" {
 				meta = append(meta, rel.Format)
+			}
+			if lbl := UnreleasedStatusLabel(rel.Status); lbl != "" {
+				meta = append(meta, lbl)
 			}
 			if rel.Year > 0 {
 				meta = append(meta, fmt.Sprintf("%d", rel.Year))

@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
+	"unicode"
 
 	"github.com/pkg/browser"
 	"github.com/v4vytsc-bit/kaidy/internal/desktop"
@@ -40,15 +42,30 @@ type TUIBridge struct {
 	libCh     chan tui.LibrarySnapshot
 	closeOnce sync.Once
 	done      chan struct{}
+	startTab  string
 
 	detailsMu    sync.RWMutex
 	detailsCache map[string]tui.AnimeItem
 }
 
+// SetStartTab selects the initial dashboard tab (e.g. "library").
+func (b *TUIBridge) SetStartTab(tab string) {
+	b.startTab = strings.TrimSpace(tab)
+}
+
+func (b *TUIBridge) StartTab() string {
+	return b.startTab
+}
+
 // NewTUIBridge constructs a TUIBridge and wires live library refresh + downloader.
 func NewTUIBridge(config *KaidyConfig, configPath string, user *User, databaseAnimes *[]Anime, version string) *TUIBridge {
-	home, _ := os.UserHomeDir()
-	cacheDir := filepath.Join(home, ".cache", "kaidy", "images")
+	var cacheDir string
+	if IsPrivateSession() {
+		cacheDir = filepath.Join(PrivateSessionDir(), "covers")
+	} else {
+		home, _ := os.UserHomeDir()
+		cacheDir = filepath.Join(home, ".cache", "kaidy", "images")
+	}
 
 	b := &TUIBridge{
 		config:         config,
@@ -165,9 +182,14 @@ func (b *TUIBridge) snapshotFromAnimeList(list AnimeList) tui.LibrarySnapshot {
 				StartedAt:      tui.DateValue{Year: e.StartedAt.Year, Month: e.StartedAt.Month, Day: e.StartedAt.Day},
 				CompletedAt:    tui.DateValue{Year: e.CompletedAt.Year, Month: e.CompletedAt.Month, Day: e.CompletedAt.Day},
 				HasNewEpisodes: hasNew,
+				Genres:         e.Media.Genres,
 				ListCategory:   category,
+				IsAdult:        e.Media.IsAdult,
 				IsTracked:      true,
 				Rewatching:     listStatus == "REPEATING",
+			}
+			if e.Media.IsAdult {
+				item.Rating = "18+"
 			}
 			if h, ok := historyByID[e.Media.ID]; ok {
 				item.ProviderID = h.ProviderId
@@ -199,6 +221,28 @@ type aniListRichSearchResponse struct {
 	} `json:"data"`
 }
 
+type aniListRelationNode struct {
+	ID           int      `json:"id"`
+	IDMal        int      `json:"idMal"`
+	Type         string   `json:"type"`
+	Format       string   `json:"format"`
+	Status       string   `json:"status"`
+	Episodes     int      `json:"episodes"`
+	AverageScore int      `json:"averageScore"`
+	SeasonYear   int      `json:"seasonYear"`
+	IsAdult      bool     `json:"isAdult"`
+	Synonyms     []string `json:"synonyms"`
+	Title        struct {
+		Romaji  string `json:"romaji"`
+		English string `json:"english"`
+		Native  string `json:"native"`
+	} `json:"title"`
+	CoverImage struct {
+		Large      string `json:"large"`
+		ExtraLarge string `json:"extraLarge"`
+	} `json:"coverImage"`
+}
+
 type aniListRichMedia struct {
 	ID           int      `json:"id"`
 	IDMal        int      `json:"idMal"`
@@ -207,6 +251,7 @@ type aniListRichMedia struct {
 	Status       string   `json:"status"`
 	AverageScore int      `json:"averageScore"`
 	MeanScore    int      `json:"meanScore"`
+	IsAdult      bool     `json:"isAdult"`
 	Season       string   `json:"season"`
 	SeasonYear   int      `json:"seasonYear"`
 	Genres       []string `json:"genres"`
@@ -218,26 +263,8 @@ type aniListRichMedia struct {
 	} `json:"studios"`
 	Relations struct {
 		Edges []struct {
-			RelationType string `json:"relationType"`
-			Node         struct {
-				ID           int    `json:"id"`
-				IDMal        int    `json:"idMal"`
-				Type         string `json:"type"`
-				Format       string `json:"format"`
-				Status       string `json:"status"`
-				Episodes     int    `json:"episodes"`
-				AverageScore int    `json:"averageScore"`
-				SeasonYear   int    `json:"seasonYear"`
-				Title        struct {
-					Romaji  string `json:"romaji"`
-					English string `json:"english"`
-					Native  string `json:"native"`
-				} `json:"title"`
-				CoverImage struct {
-					Large      string `json:"large"`
-					ExtraLarge string `json:"extraLarge"`
-				} `json:"coverImage"`
-			} `json:"node"`
+			RelationType string                `json:"relationType"`
+			Node         aniListRelationNode `json:"node"`
 		} `json:"edges"`
 	} `json:"relations"`
 	Title struct {
@@ -251,17 +278,51 @@ type aniListRichMedia struct {
 	} `json:"coverImage"`
 }
 
+func isLatinPrintable(s string) bool {
+	hasLetter := false
+	for _, r := range s {
+		if unicode.IsLetter(r) {
+			hasLetter = true
+			if !unicode.In(r, unicode.Latin) {
+				return false
+			}
+		}
+	}
+	return hasLetter
+}
+
+func bestRelatedEnglishTitle(parentEnglish, nodeEnglish string, synonyms []string) string {
+	if s := strings.TrimSpace(nodeEnglish); s != "" {
+		return s
+	}
+	if parent := strings.TrimSpace(parentEnglish); parent != "" {
+		parentLower := strings.ToLower(parent)
+		for _, raw := range synonyms {
+			syn := strings.TrimSpace(raw)
+			if syn != "" && isLatinPrintable(syn) && strings.Contains(strings.ToLower(syn), parentLower) {
+				return syn
+			}
+		}
+	}
+	return ""
+}
+
+func pickPreferredAnimeTitle(english, romaji, native string, preferEnglish bool) string {
+	order := []string{english, romaji, native}
+	if !preferEnglish {
+		order = []string{romaji, english, native}
+	}
+	for _, cand := range order {
+		if s := strings.TrimSpace(cand); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
 func (b *TUIBridge) mediaToTUIItem(m aniListRichMedia) tui.AnimeItem {
-	title := m.Title.English
-	if !useEnglishAnimeNames(b.config) && m.Title.Romaji != "" {
-		title = m.Title.Romaji
-	}
-	if title == "" {
-		title = m.Title.Romaji
-	}
-	if title == "" {
-		title = m.Title.Native
-	}
+	preferEnglish := useEnglishAnimeNames(b.config)
+	title := pickPreferredAnimeTitle(m.Title.English, m.Title.Romaji, m.Title.Native, preferEnglish)
 	coverURL := m.CoverImage.ExtraLarge
 	if coverURL == "" {
 		coverURL = m.CoverImage.Large
@@ -282,16 +343,12 @@ func (b *TUIBridge) mediaToTUIItem(m aniListRichMedia) tui.AnimeItem {
 		if !strings.EqualFold(n.Type, "ANIME") || n.ID <= 0 {
 			continue
 		}
-		relTitle := n.Title.English
-		if !useEnglishAnimeNames(b.config) && n.Title.Romaji != "" {
-			relTitle = n.Title.Romaji
+		if HideMatureContentEnabled(b.config) && n.IsAdult {
+			continue
 		}
-		if relTitle == "" {
-			relTitle = n.Title.Romaji
-		}
-		if relTitle == "" {
-			relTitle = n.Title.Native
-		}
+		relEnglish := bestRelatedEnglishTitle(m.Title.English, n.Title.English, n.Synonyms)
+		relRomaji := strings.TrimSpace(n.Title.Romaji)
+		relTitle := pickPreferredAnimeTitle(relEnglish, relRomaji, n.Title.Native, preferEnglish)
 		relCover := n.CoverImage.ExtraLarge
 		if relCover == "" {
 			relCover = n.CoverImage.Large
@@ -301,6 +358,8 @@ func (b *TUIBridge) mediaToTUIItem(m aniListRichMedia) tui.AnimeItem {
 			AnilistID:     n.ID,
 			MalID:         n.IDMal,
 			Title:         relTitle,
+			EnglishTitle:  relEnglish,
+			RomajiTitle:   relRomaji,
 			Format:        n.Format,
 			Status:        n.Status,
 			TotalEpisodes: n.Episodes,
@@ -313,6 +372,10 @@ func (b *TUIBridge) mediaToTUIItem(m aniListRichMedia) tui.AnimeItem {
 	if len(related) > 12 {
 		related = related[:12]
 	}
+	rating := ""
+	if m.IsAdult {
+		rating = "18+"
+	}
 	return tui.AnimeItem{
 		ID:             fmt.Sprintf("al:%d", m.ID),
 		AnilistID:      m.ID,
@@ -323,6 +386,7 @@ func (b *TUIBridge) mediaToTUIItem(m aniListRichMedia) tui.AnimeItem {
 		CoverURL:       coverURL,
 		Format:         m.Format,
 		Status:         m.Status,
+		Rating:         rating,
 		CommunityScore: community,
 		MetaSource:     "AniList",
 		TotalEpisodes:  m.Episodes,
@@ -332,15 +396,26 @@ func (b *TUIBridge) mediaToTUIItem(m aniListRichMedia) tui.AnimeItem {
 		Description:    m.Description,
 		Related:        related,
 		Year:           m.SeasonYear,
+		IsAdult:        m.IsAdult,
 		IsTracked:      true,
 		DetailsLoaded:  m.Description != "" || community > 0,
 	}
 }
 
+func isUnreleasedAnimeStatus(status string) bool {
+	switch strings.ToUpper(strings.TrimSpace(status)) {
+	case "NOT_YET_RELEASED", "NOT YET AIRED", "CANCELLED":
+		return true
+	default:
+		return false
+	}
+}
+
 func (b *TUIBridge) SearchTracked(ctx context.Context, query string) ([]tui.AnimeItem, error) {
-	gql := `query ($search: String) {
+	hideMature := HideMatureContentEnabled(b.config)
+	gql := `query ($search: String, $isAdult: Boolean) {
 		Page(page: 1, perPage: 20) {
-			media(search: $search, type: ANIME, sort: SEARCH_MATCH) {
+			media(search: $search, type: ANIME, isAdult: $isAdult, status_not_in: [NOT_YET_RELEASED, CANCELLED], sort: SEARCH_MATCH) {
 				id
 				idMal
 				episodes
@@ -348,6 +423,7 @@ func (b *TUIBridge) SearchTracked(ctx context.Context, query string) ([]tui.Anim
 				status
 				averageScore
 				meanScore
+				isAdult
 				season
 				seasonYear
 				genres
@@ -358,9 +434,13 @@ func (b *TUIBridge) SearchTracked(ctx context.Context, query string) ([]tui.Anim
 			}
 		}
 	}`
+	vars := map[string]any{"search": query}
+	if hideMature {
+		vars["isAdult"] = false
+	}
 	payload, err := json.Marshal(map[string]any{
 		"query":     gql,
-		"variables": map[string]any{"search": query},
+		"variables": vars,
 	})
 	if err != nil {
 		return nil, err
@@ -397,6 +477,12 @@ func (b *TUIBridge) SearchTracked(ctx context.Context, query string) ([]tui.Anim
 
 	items := make([]tui.AnimeItem, 0, len(parsed.Data.Page.Media))
 	for _, m := range parsed.Data.Page.Media {
+		if isUnreleasedAnimeStatus(m.Status) {
+			continue
+		}
+		if hideMature && IsMatureContent(m.IsAdult, "", m.Genres) {
+			continue
+		}
 		items = append(items, b.mediaToTUIItem(m))
 	}
 	return items, nil
@@ -442,7 +528,7 @@ func (b *TUIBridge) FetchDetails(ctx context.Context, item tui.AnimeItem) (tui.A
 	}
 
 	source := EffectiveMetadataSource(b.config)
-	cacheKey := fmt.Sprintf("%s|%d|%d", source, item.AnilistID, item.MalID)
+	cacheKey := fmt.Sprintf("%s|%s|%d|%d", source, NormalizeAnimeNameLanguage(b.config.AnimeNameLanguage), item.AnilistID, item.MalID)
 
 	b.detailsMu.RLock()
 	if cached, ok := b.detailsCache[cacheKey]; ok {
@@ -486,6 +572,9 @@ func applyCachedDetails(base, meta tui.AnimeItem) tui.AnimeItem {
 	out := base
 	out.DetailsLoaded = meta.DetailsLoaded
 	out.MetaSource = meta.MetaSource
+	if meta.Rating != "" {
+		out.Rating = meta.Rating
+	}
 	if meta.AnilistID > 0 && out.AnilistID <= 0 {
 		out.AnilistID = meta.AnilistID
 	}
@@ -590,6 +679,7 @@ func (b *TUIBridge) fetchAniListDetails(ctx context.Context, item tui.AnimeItem)
 		status
 		averageScore
 		meanScore
+		isAdult
 		season
 		seasonYear
 		genres
@@ -607,6 +697,8 @@ func (b *TUIBridge) fetchAniListDetails(ctx context.Context, item tui.AnimeItem)
 					episodes
 					averageScore
 					seasonYear
+					isAdult
+					synonyms
 					title { romaji english native }
 					coverImage { extraLarge large }
 				}
@@ -670,14 +762,16 @@ func (b *TUIBridge) fetchAniListDetails(ctx context.Context, item tui.AnimeItem)
 
 type jikanAnimeDetailResponse struct {
 	Data struct {
-		MalID    int     `json:"mal_id"`
-		Score    float64 `json:"score"`
+		MalID        int     `json:"mal_id"`
+		TitleEnglish string  `json:"title_english"`
+		Score        float64 `json:"score"`
 		Rank     int     `json:"rank"`
 		Season   string  `json:"season"`
 		Year     int     `json:"year"`
 		Episodes int     `json:"episodes"`
 		Type     string  `json:"type"`
 		Status   string  `json:"status"`
+		Rating   string  `json:"rating"`
 		Synopsis string  `json:"synopsis"`
 		Genres   []struct {
 			Name string `json:"name"`
@@ -749,6 +843,7 @@ func (b *TUIBridge) fetchMALDetails(ctx context.Context, item tui.AnimeItem) (tu
 		Year:           d.Year,
 		Format:         strings.TrimSpace(d.Type),
 		Status:         strings.TrimSpace(d.Status),
+		Rating:         shortAgeRating(d.Rating),
 		TotalEpisodes:  d.Episodes,
 		CoverURL:       strings.TrimSpace(d.Images.JPG.LargeImageURL),
 		DetailsLoaded:  true,
@@ -774,15 +869,176 @@ func (b *TUIBridge) fetchMALDetails(ctx context.Context, item tui.AnimeItem) (tu
 				RelationType: relType,
 				MalID:        entry.MalID,
 				Title:        strings.TrimSpace(entry.Name),
+				RomajiTitle:  strings.TrimSpace(entry.Name),
 			})
 		}
 	}
+	related = b.enrichMALRelatedTitles(ctx, strings.TrimSpace(d.TitleEnglish), related)
 	sortRelatedAnime(related)
 	if len(related) > 12 {
 		related = related[:12]
 	}
 	meta.Related = related
 	return applyCachedDetails(item, meta), nil
+}
+
+func (b *TUIBridge) enrichMALRelatedTitles(ctx context.Context, parentEnglish string, items []tui.RelatedAnime) []tui.RelatedAnime {
+	if len(items) == 0 {
+		return items
+	}
+	malIDs := make([]int, 0, len(items))
+	seen := make(map[int]struct{}, len(items))
+	for _, it := range items {
+		if it.MalID > 0 {
+			if _, ok := seen[it.MalID]; !ok {
+				seen[it.MalID] = struct{}{}
+				malIDs = append(malIDs, it.MalID)
+			}
+		}
+	}
+	if len(malIDs) == 0 {
+		return items
+	}
+
+	subCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+
+	const gql = `query ($ids: [Int]) {
+		Page(perPage: 12) {
+			media(idMal_in: $ids, type: ANIME) {
+				id
+				idMal
+				format
+				status
+				episodes
+				averageScore
+				seasonYear
+				isAdult
+				synonyms
+				title { romaji english native }
+				coverImage { extraLarge large }
+			}
+		}
+	}`
+	payload, err := json.Marshal(map[string]any{
+		"query":     gql,
+		"variables": map[string]any{"ids": malIDs},
+	})
+	if err != nil {
+		return items
+	}
+	req, err := http.NewRequestWithContext(subCtx, http.MethodPost, aniListGraphQLURL, bytes.NewReader(payload))
+	if err != nil {
+		return items
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	if b.user != nil {
+		if tok := anilistTokenForAPI(b.config, b.user.Token); tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+	}
+	resp, err := sharedHTTPClient.Do(req)
+	if err != nil {
+		return items
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return items
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return items
+	}
+	var parsed struct {
+		Data struct {
+			Page struct {
+				Media []aniListRelationNode `json:"media"`
+			} `json:"Page"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return items
+	}
+	byMal := make(map[int]aniListRelationNode, len(parsed.Data.Page.Media))
+	for _, n := range parsed.Data.Page.Media {
+		if n.IDMal > 0 {
+			byMal[n.IDMal] = n
+		}
+	}
+
+	preferEnglish := useEnglishAnimeNames(b.config)
+	hideMature := HideMatureContentEnabled(b.config)
+	enriched := make([]tui.RelatedAnime, 0, len(items))
+	for _, it := range items {
+		node, ok := byMal[it.MalID]
+		if !ok {
+			enriched = append(enriched, it)
+			continue
+		}
+		if hideMature && node.IsAdult {
+			continue
+		}
+		relEnglish := bestRelatedEnglishTitle(parentEnglish, node.Title.English, node.Synonyms)
+		relRomaji := strings.TrimSpace(node.Title.Romaji)
+		if relRomaji == "" {
+			relRomaji = it.RomajiTitle
+		}
+		if t := pickPreferredAnimeTitle(relEnglish, relRomaji, node.Title.Native, preferEnglish); t != "" {
+			it.Title = t
+		}
+		it.AnilistID = node.ID
+		it.EnglishTitle = relEnglish
+		it.RomajiTitle = relRomaji
+		if node.Format != "" {
+			it.Format = node.Format
+		}
+		if node.Status != "" {
+			it.Status = node.Status
+		}
+		if node.Episodes > 0 {
+			it.TotalEpisodes = node.Episodes
+		}
+		if node.SeasonYear > 0 {
+			it.Year = node.SeasonYear
+		}
+		if node.AverageScore > 0 {
+			it.Score = float64(node.AverageScore) / 10.0
+		}
+		if node.CoverImage.ExtraLarge != "" {
+			it.CoverURL = node.CoverImage.ExtraLarge
+		} else if node.CoverImage.Large != "" {
+			it.CoverURL = node.CoverImage.Large
+		}
+		enriched = append(enriched, it)
+	}
+	return enriched
+}
+
+func shortAgeRating(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	low := strings.ToLower(s)
+	switch {
+	case strings.HasPrefix(low, "pg-13"), strings.Contains(low, "suggestive"):
+		return "PG-13"
+	case strings.HasPrefix(low, "r - 17+"), strings.Contains(low, "17+"):
+		return "R-17+"
+	case strings.HasPrefix(low, "r+"):
+		return "R+"
+	case strings.HasPrefix(low, "rx"), strings.Contains(low, "erotica"), strings.Contains(low, "pornographic"), strings.Contains(low, "hentai"):
+		return "18+"
+	case strings.HasPrefix(low, "pg "):
+		return "PG"
+	case strings.HasPrefix(low, "g -"), low == "g", low == "safe":
+		return "All Ages"
+	}
+	if idx := strings.Index(s, " - "); idx > 0 {
+		return strings.TrimSpace(s[:idx])
+	}
+	return s
 }
 
 func (b *TUIBridge) FetchEpisodes(ctx context.Context, item tui.AnimeItem) ([]tui.EpisodeItem, []tui.EpisodeItem, string, string, error) {
@@ -946,6 +1202,9 @@ func (b *TUIBridge) resolveStreamForDownload(ctx context.Context, req downloader
 }
 
 func (b *TUIBridge) UpdateProgress(ctx context.Context, item tui.AnimeItem, newProgress int) error {
+	if IsPrivateSession() {
+		return fmt.Errorf("private session (-nh): AniList/MAL updates are disabled")
+	}
 	if item.AnilistID <= 0 {
 		return fmt.Errorf("untracked anime cannot sync remote progress")
 	}
@@ -996,6 +1255,9 @@ func statusFromCategory(cat string) string {
 }
 
 func (b *TUIBridge) SaveTrackerEntry(ctx context.Context, upd tui.TrackerEntryUpdate) error {
+	if IsPrivateSession() {
+		return fmt.Errorf("private session (-nh): AniList/MAL updates are disabled")
+	}
 	if upd.AnilistID <= 0 && upd.MalID <= 0 {
 		return fmt.Errorf("anime has no AniList or MyAnimeList ID")
 	}
@@ -1101,6 +1363,7 @@ func (b *TUIBridge) ContinueLast() (*tui.AnimeItem, int, bool) {
 
 func (b *TUIBridge) LoadSettings() tui.SettingsState {
 	return tui.SettingsState{
+		Player:                     b.config.Player,
 		SubOrDub:                   b.config.SubOrDub,
 		SubStyle:                   b.config.SubStyle,
 		StreamQuality:              NormalizeStreamQuality(b.config.StreamQuality),
@@ -1111,11 +1374,18 @@ func (b *TUIBridge) LoadSettings() tui.SettingsState {
 		MpvEpisodePlaylist:         b.config.MpvEpisodePlaylist,
 		ImageProtocol:              b.config.ImageProtocol,
 		MetadataSource:             NormalizeMetadataSource(b.config.MetadataSource),
+		AnimeNameLanguage:          NormalizeAnimeNameLanguage(b.config.AnimeNameLanguage),
 		Theme:                      b.config.Theme,
 		Provider:                   b.config.Provider,
 		TrackingRemote:             RemoteTrackingDisplayName(b.config),
 		VimKeys:                    b.config.VimKeys,
 		DiscordPresence:            b.config.DiscordPresence,
+		DiscordDisableAdult:        DiscordDisableAdultEnabled(b.config),
+		DiscordClientId:            b.config.DiscordClientId,
+		DiscordPreset:              tui.LoadDiscordRPCConfig(b.ThemeConfigDir()).Preset,
+		HideMatureContent:          HideMatureContentEnabled(b.config),
+		HideRestrictedCovers:       HideRestrictedCoversEnabled(b.config),
+		UIScale:                    NormalizeUIScale(b.config.UIScale),
 		DownloadDir:                b.config.DownloadDir,
 		DownloadToWorkingDirectory: b.config.DownloadToWorkingDirectory,
 		StartMenuIcon:              desktop.IsInstalled(""),
@@ -1125,7 +1395,15 @@ func (b *TUIBridge) LoadSettings() tui.SettingsState {
 func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 	nextMetaSource := NormalizeMetadataSource(s.MetadataSource)
 	metaSourceChanged := b.config.MetadataSource != nextMetaSource
+	nextLang := NormalizeAnimeNameLanguage(b.config.AnimeNameLanguage)
+	if strings.TrimSpace(s.AnimeNameLanguage) != "" {
+		nextLang = NormalizeAnimeNameLanguage(s.AnimeNameLanguage)
+	}
+	nameLangChanged := NormalizeAnimeNameLanguage(b.config.AnimeNameLanguage) != nextLang
 
+	if strings.TrimSpace(s.Player) != "" {
+		b.config.Player = strings.TrimSpace(s.Player)
+	}
 	b.config.SubOrDub = s.SubOrDub
 	b.config.SubStyle = s.SubStyle
 	b.config.StreamQuality = NormalizeStreamQuality(s.StreamQuality)
@@ -1136,16 +1414,28 @@ func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 	b.config.MpvEpisodePlaylist = s.MpvEpisodePlaylist
 	b.config.ImageProtocol = s.ImageProtocol
 	b.config.MetadataSource = nextMetaSource
+	b.config.AnimeNameLanguage = nextLang
 	b.config.Theme = s.Theme
 	b.config.VimKeys = s.VimKeys
 	b.config.DiscordPresence = s.DiscordPresence
+	b.config.DiscordDisableAdult = s.DiscordDisableAdult
+	if strings.TrimSpace(s.DiscordClientId) != "" {
+		b.config.DiscordClientId = strings.TrimSpace(s.DiscordClientId)
+	}
+	b.config.HideMatureContent = s.HideMatureContent
+	b.config.HideRestrictedCovers = s.HideRestrictedCovers
+	b.config.UIScale = NormalizeUIScale(s.UIScale)
 	b.config.DownloadToWorkingDirectory = s.DownloadToWorkingDirectory
 	SetGlobalConfig(b.config)
 
-	if metaSourceChanged {
+	if metaSourceChanged || nameLangChanged {
 		b.detailsMu.Lock()
 		b.detailsCache = make(map[string]tui.AnimeItem)
 		b.detailsMu.Unlock()
+	}
+
+	if IsPrivateSession() {
+		return fmt.Errorf("private session (-nh): settings applied in memory only (not saved to disk)")
 	}
 
 	// Sync Start Menu / App Launcher icon if its state changed.
@@ -1170,6 +1460,9 @@ func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 	if err != nil {
 		cfgMap = defaultConfigMap()
 	}
+	if strings.TrimSpace(s.Player) != "" {
+		cfgMap["Player"] = strings.TrimSpace(s.Player)
+	}
 	cfgMap["SubOrDub"] = s.SubOrDub
 	cfgMap["SubStyle"] = s.SubStyle
 	cfgMap["StreamQuality"] = NormalizeStreamQuality(s.StreamQuality)
@@ -1180,9 +1473,17 @@ func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 	cfgMap["MpvEpisodePlaylist"] = strconv.FormatBool(s.MpvEpisodePlaylist)
 	cfgMap["ImageProtocol"] = s.ImageProtocol
 	cfgMap["MetadataSource"] = NormalizeMetadataSource(s.MetadataSource)
+	cfgMap["AnimeNameLanguage"] = nextLang
 	cfgMap["Theme"] = s.Theme
 	cfgMap["VimKeys"] = strconv.FormatBool(s.VimKeys)
 	cfgMap["DiscordPresence"] = strconv.FormatBool(s.DiscordPresence)
+	cfgMap["DiscordDisableAdult"] = strconv.FormatBool(s.DiscordDisableAdult)
+	if strings.TrimSpace(s.DiscordClientId) != "" {
+		cfgMap["DiscordClientId"] = strings.TrimSpace(s.DiscordClientId)
+	}
+	cfgMap["HideMatureContent"] = strconv.FormatBool(s.HideMatureContent)
+	cfgMap["HideRestrictedCovers"] = strconv.FormatBool(s.HideRestrictedCovers)
+	cfgMap["UIScale"] = NormalizeUIScale(s.UIScale)
 	cfgMap["DownloadToWorkingDirectory"] = strconv.FormatBool(s.DownloadToWorkingDirectory)
 	return SaveConfigToFile(b.configPath, cfgMap)
 }
@@ -1191,6 +1492,7 @@ func (b *TUIBridge) DownloadManager() *downloader.Manager { return b.dlManager }
 func (b *TUIBridge) CoverRenderer() *cover.Renderer       { return b.covers }
 func (b *TUIBridge) ThemeConfigDir() string               { return filepath.Dir(b.configPath) }
 func (b *TUIBridge) Version() string                      { return b.version }
+func (b *TUIBridge) PrivateMode() bool                    { return IsPrivateSession() }
 
 func animeFromTUIItem(item tui.AnimeItem) Anime {
 	return Anime{
@@ -1205,6 +1507,9 @@ func animeFromTUIItem(item tui.AnimeItem) Anime {
 		Rewatching:    item.Rewatching,
 		ProviderId:    item.ProviderID,
 		ProviderName:  item.ProviderName,
+		IsAdult:       item.IsAdult,
+		AgeRating:     item.Rating,
+		Genres:        append([]string(nil), item.Genres...),
 	}
 }
 
@@ -1228,10 +1533,10 @@ func PreparePlaybackFromTUI(config *KaidyConfig, req *tui.PlaybackRequest, anime
 	if anime.Ep.Number < 1 {
 		anime.Ep.Number = 1
 	}
-	anime.SkipRemoteSync = req.Untracked || item.AnilistID <= 0
+	anime.SkipRemoteSync = IsPrivateSession() || req.Untracked || item.AnilistID <= 0
 
 	// Restore local playback resume timestamp if watching the saved episode.
-	if req.Resume && databaseAnimes != nil && anime.AnilistId > 0 {
+	if !IsPrivateSession() && req.Resume && databaseAnimes != nil && anime.AnilistId > 0 {
 		if saved := LocalFindAnime(*databaseAnimes, anime.AnilistId, ""); saved != nil {
 			if anime.ProviderId == "" {
 				anime.ProviderId = saved.ProviderId
@@ -1267,7 +1572,7 @@ func PreparePlaybackFromTUI(config *KaidyConfig, req *tui.PlaybackRequest, anime
 	}
 
 	// Persist local history mapping.
-	if anime.AnilistId > 0 {
+	if !IsPrivateSession() && anime.AnilistId > 0 {
 		historyFile := filepath.Join(os.ExpandEnv(config.StoragePath), "kaidy_history.txt")
 		_ = LocalUpdateAnime(historyFile, anime.AnilistId, anime.ProviderId, anime.Ep.Number, anime.Ep.Player.PlaybackTime, anime.Ep.Duration, anime.ProviderName, GetAnimeName(*anime))
 	}

@@ -219,9 +219,10 @@ func SearchAnimeAnilistPreview(query, token string) (map[string]RofiSelectPrevie
 	queryString := `
 	query ($search: String) {
 		Page(page: 1, perPage: 50) {
-			media(search: $search, type: ANIME) {
+			media(search: $search, type: ANIME, status_not_in: [NOT_YET_RELEASED, CANCELLED]) {
 				id
 				episodes
+				status
 				title {
 					romaji
 					english
@@ -266,6 +267,9 @@ func SearchAnimeAnilistPreview(query, token string) (map[string]RofiSelectPrevie
 	}
 	var scored []scoredAnime
 	for _, anime := range animeList {
+		if isUnreleasedAnimeStatus(anime.Status) {
+			continue
+		}
 		idStr := strconv.Itoa(anime.ID)
 		title := anime.Title.English
 		if title == "" {
@@ -297,9 +301,10 @@ func SearchAnimeAnilist(query, token string) ([]SelectionOption, error) {
 	queryString := `
 	query ($search: String) {
 		Page(page: 1, perPage: 50) {
-			media(search: $search, type: ANIME) {
+			media(search: $search, type: ANIME, status_not_in: [NOT_YET_RELEASED, CANCELLED]) {
 				id
 				episodes
+				status
 				title {
 					romaji
 					english
@@ -340,6 +345,9 @@ func SearchAnimeAnilist(query, token string) ([]SelectionOption, error) {
 	}
 	var scored []scoredAnime
 	for _, anime := range animeList {
+		if isUnreleasedAnimeStatus(anime.Status) {
+			continue
+		}
 		idStr := strconv.Itoa(anime.ID)
 		title := anime.Title.English
 		if title == "" {
@@ -543,6 +551,8 @@ func GetUserData(token string, userID int) (map[string]interface{}, error) {
 						episodes
 						duration
 						format
+						isAdult
+						genres
 						title {
 							romaji
 							english
@@ -607,6 +617,8 @@ func GetUserDataPreview(token string, userID int) (map[string]interface{}, error
 						episodes
 						duration
 						format
+						isAdult
+						genres
 						coverImage {
 							large
 						}
@@ -758,6 +770,9 @@ func SearchAnimeByTitle(jsonData map[string]interface{}, searchTitle string) []m
 
 // Function to update anime progress
 func UpdateAniListAnimeProgress(token string, mediaID, progress int) error {
+	if IsPrivateSession() {
+		return nil
+	}
 	err := SaveAniListAnimeListEntry(token, mediaID, nil, &progress, nil, nil, nil, nil)
 	if err != nil {
 		return err
@@ -768,6 +783,9 @@ func UpdateAniListAnimeProgress(token string, mediaID, progress int) error {
 }
 
 func UpdateAniListAnimeStatus(token string, mediaID int, status string) error {
+	if IsPrivateSession() {
+		return nil
+	}
 	err := SaveAniListAnimeListEntry(token, mediaID, &status, nil, nil, nil, nil, nil)
 	if err != nil {
 		return fmt.Errorf("failed to update anime status: %w", err)
@@ -787,6 +805,9 @@ func UpdateAniListAnimeStatus(token string, mediaID int, status string) error {
 }
 
 func SaveAniListAnimeListEntry(token string, mediaID int, status *string, progress *int, repeat *int, score *float64, startedAt *FuzzyDate, completedAt *FuzzyDate) error {
+	if IsPrivateSession() {
+		return nil
+	}
 	url := "https://graphql.anilist.co"
 	query := `
 	mutation(
@@ -888,6 +909,9 @@ func CompleteAniListAnimeRewatch(token string, anime Anime) error {
 
 // Function to rate an anime on AniList
 func RateAniListAnime(token string, mediaID int) error {
+	if IsPrivateSession() {
+		return nil
+	}
 	score, err := promptAnimeScoreValue()
 	if err != nil {
 		return err
@@ -1235,6 +1259,15 @@ func ParseAnimeList(input map[string]interface{}) AnimeList {
 			if !ok {
 				continue
 			}
+			isAdult, _ := media["isAdult"].(bool)
+			var genres []string
+			if rawGenres, ok := media["genres"].([]interface{}); ok {
+				for _, g := range rawGenres {
+					if gs := safeString(g); gs != "" {
+						genres = append(genres, gs)
+					}
+				}
+			}
 			title, _ := media["title"].(map[string]interface{})
 			animeEntry := Entry{
 				ListID: toInt(entryData["id"]),
@@ -1249,7 +1282,9 @@ func ParseAnimeList(input map[string]interface{}) AnimeList {
 						Romaji:   safeString(title["romaji"]),
 						Japanese: safeString(title["native"]),
 					},
-					Status: safeString(media["status"]),
+					Status:  safeString(media["status"]),
+					IsAdult: isAdult,
+					Genres:  genres,
 				},
 				Progress:    toInt(entryData["progress"]),
 				Repeat:      toInt(entryData["repeat"]),
@@ -1353,6 +1388,8 @@ func GetAnimeDataByID(id int, token string) (Anime, error) {
 			episodes
 			duration
 			status
+			isAdult
+			genres
 			title {
 				romaji
 				english
@@ -1416,6 +1453,16 @@ func GetAnimeDataByID(id int, token string) (Anime, error) {
 	}
 	if coverImage, ok := media["coverImage"].(map[string]interface{}); ok {
 		anime.CoverImage = safeAniListString(coverImage["large"])
+	}
+	if isAdult, ok := media["isAdult"].(bool); ok {
+		anime.IsAdult = isAdult
+	}
+	if rawGenres, ok := media["genres"].([]interface{}); ok {
+		for _, g := range rawGenres {
+			if s, ok := g.(string); ok && strings.TrimSpace(s) != "" {
+				anime.Genres = append(anime.Genres, s)
+			}
+		}
 	}
 
 	// Check status
@@ -1611,6 +1658,9 @@ func AddAniListAnimeToList(animeID int, status string, token string) error {
 }
 
 func DeleteAniListListEntry(token string, listID int) error {
+	if IsPrivateSession() {
+		return nil
+	}
 	url := "https://graphql.anilist.co"
 	query := `
 	mutation ($id: Int) {

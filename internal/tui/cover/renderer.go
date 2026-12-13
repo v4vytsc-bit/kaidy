@@ -31,6 +31,7 @@ type RenderedCover struct {
 	URL      string
 	Protocol Protocol
 	Output   string
+	FilePath string
 	Cols     int
 	Rows     int
 	ImageID  uint32
@@ -114,9 +115,23 @@ func (r *Renderer) RenderURL(ctx context.Context, imgURL string, proto Protocol,
 		return cached, nil
 	}
 
-	raw, err := r.loadImageBytes(ctx, imgURL)
+	raw, diskPath, err := r.loadImageBytes(ctx, imgURL, proto == ProtocolUeberzug)
 	if err != nil {
 		return RenderedCover{}, err
+	}
+	if proto == ProtocolUeberzug {
+		if _, _, cfgErr := image.DecodeConfig(bytes.NewReader(raw)); cfgErr != nil {
+			return RenderedCover{}, fmt.Errorf("decode cover header: %w", cfgErr)
+		}
+		rendered := RenderedCover{
+			URL:      imgURL,
+			Protocol: ProtocolUeberzug,
+			FilePath: diskPath,
+			Cols:     cols,
+			Rows:     rows,
+		}
+		r.putCached(key, rendered)
+		return rendered, nil
 	}
 	img, _, err := image.Decode(bytes.NewReader(raw))
 	if err != nil {
@@ -127,6 +142,7 @@ func (r *Renderer) RenderURL(ctx context.Context, imgURL string, proto Protocol,
 	if err != nil {
 		return RenderedCover{}, err
 	}
+	rendered.FilePath = diskPath
 	r.putCached(key, rendered)
 	return rendered, nil
 }
@@ -178,44 +194,48 @@ func RenderImage(img image.Image, imgURL string, proto Protocol, cols, rows int)
 	}
 }
 
-func (r *Renderer) loadImageBytes(ctx context.Context, imgURL string) ([]byte, error) {
+func (r *Renderer) loadImageBytes(ctx context.Context, imgURL string, requireFile bool) ([]byte, string, error) {
+	cacheDir := r.cacheDir
+	if cacheDir == "" && requireFile {
+		cacheDir = filepath.Join(os.TempDir(), "kaidy-covers")
+	}
 	var diskPath string
-	if r.cacheDir != "" {
+	if cacheDir != "" {
 		sum := md5.Sum([]byte(imgURL))
-		diskPath = filepath.Join(r.cacheDir, hex.EncodeToString(sum[:])+".jpg")
+		diskPath = filepath.Join(cacheDir, hex.EncodeToString(sum[:])+".jpg")
 		if data, err := os.ReadFile(diskPath); err == nil && len(data) > 0 {
-			return data, nil
+			return data, diskPath, nil
 		}
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, imgURL, nil)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) Kaidy/1.0")
 	resp, err := r.httpClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("cover fetch HTTP %d", resp.StatusCode)
+		return nil, "", fmt.Errorf("cover fetch HTTP %d", resp.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxCoverBytes))
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	if diskPath != "" && len(data) > 0 {
-		if err := os.MkdirAll(r.cacheDir, 0o755); err == nil {
+		if err := os.MkdirAll(cacheDir, 0o755); err == nil {
 			tmp := diskPath + ".part"
 			if writeErr := os.WriteFile(tmp, data, 0o644); writeErr == nil {
 				_ = os.Rename(tmp, diskPath)
 			}
 		}
 	}
-	return data, nil
+	return data, diskPath, nil
 }
 
 // resizeImage scales src cleanly to targetW x targetH RGBA using CatmullRom.

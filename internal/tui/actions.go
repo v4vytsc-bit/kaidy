@@ -36,8 +36,11 @@ func (m Model) handleActionModalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	default:
-		if len(key) == 1 && key[0] >= '1' && key[0] <= '9' {
+		if len(key) == 1 && key[0] >= '0' && key[0] <= '9' {
 			idx := int(key[0] - '1')
+			if key[0] == '0' {
+				idx = 9
+			}
 			if idx >= 0 && idx < len(am.options) {
 				am.cursor = idx
 				return m.executeActionOption(am.item, am.options[idx].id)
@@ -75,7 +78,13 @@ func (m Model) executeActionOption(item AnimeItem, optID string) (tea.Model, tea
 	m.actionModal = nil
 	switch optID {
 	case "watch":
-		return m.launchWatchNext(item)
+		return m.launchWatchWithMode(item, m.settings.SubOrDub)
+	case "watch_alt":
+		altMode := "dub"
+		if m.settings.SubOrDub == "dub" {
+			altMode = "sub"
+		}
+		return m.launchWatchWithMode(item, altMode)
 	case "episodes":
 		m.activeTab = TabBrowse
 		m.searchResults = []AnimeItem{item}
@@ -86,9 +95,52 @@ func (m Model) executeActionOption(item AnimeItem, optID string) (tea.Model, tea
 	case "edit":
 		m.editModal = newEditModal(item)
 		return m, nil
+	case "inc_progress":
+		if m.backend.PrivateMode() {
+			m.setStatus("Private session (-nh): tracker progress updates are disabled", false)
+			return m, nil
+		}
+		if !item.IsTracked {
+			m.setStatus("Not a tracked entry — press Edit to add to tracker", false)
+			return m, nil
+		}
+		nextEp := item.Progress + 1
+		if item.TotalEpisodes > 0 && nextEp > item.TotalEpisodes {
+			nextEp = item.TotalEpisodes
+		}
+		m.loading = true
+		m.loadMsg = fmt.Sprintf("Updating %s to Ep %d...", item.DisplayTitle(), nextEp)
+		return m, tea.Batch(m.spinner.Tick, func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+			defer cancel()
+			err := m.backend.UpdateProgress(ctx, item, nextEp)
+			return progressUpdatedMsg{title: item.DisplayTitle(), newProgress: nextEp, err: err}
+		})
+	case "quick_status":
+		if m.backend.PrivateMode() {
+			m.setStatus("Private session (-nh): tracker status updates are disabled", false)
+			return m, nil
+		}
+		targetStatus := "PLANNING"
+		if item.ListStatus == "PLANNING" || item.ListCategory == "Planning" {
+			targetStatus = "COMPLETED"
+		}
+		upd := newEditModal(item).toUpdate()
+		upd.Status = targetStatus
+		if targetStatus == "COMPLETED" && upd.TotalEpisodes > 0 && upd.Progress < upd.TotalEpisodes {
+			upd.Progress = upd.TotalEpisodes
+		}
+		m.loading = true
+		m.loadMsg = fmt.Sprintf("Moving %s to %s...", upd.Title, targetStatus)
+		return m, tea.Batch(m.spinner.Tick, func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			err := m.backend.SaveTrackerEntry(ctx, upd)
+			return entrySavedMsg{title: upd.Title, err: err}
+		})
 	case "related":
 		if len(item.Related) > 0 {
-			m.relatedModal = newRelatedModal(item)
+			m.relatedModal = newRelatedModal(item, m.settings.AnimeNameLanguage)
 		} else {
 			m.setStatus("No related anime found for this title", false)
 		}
@@ -115,6 +167,11 @@ func (m Model) executeActionOption(item AnimeItem, optID string) (tea.Model, tea
 		return m, func() tea.Msg {
 			return browserOpenedMsg{err: m.backend.OpenInBrowser(item)}
 		}
+	case "toggle_cover":
+		if cmd := m.toggleActiveCoverReveal(); cmd != nil {
+			return m, cmd
+		}
+		return m, nil
 	case "close":
 		return m, nil
 	}
@@ -122,6 +179,10 @@ func (m Model) executeActionOption(item AnimeItem, optID string) (tea.Model, tea
 }
 
 func (m Model) launchWatchNext(item AnimeItem) (tea.Model, tea.Cmd) {
+	return m.launchWatchWithMode(item, m.settings.SubOrDub)
+}
+
+func (m Model) launchWatchWithMode(item AnimeItem, preferredMode string) (tea.Model, tea.Cmd) {
 	nextEp := item.Progress + 1
 	if item.TotalEpisodes > 0 && nextEp > item.TotalEpisodes {
 		nextEp = item.TotalEpisodes
@@ -129,7 +190,7 @@ func (m Model) launchWatchNext(item AnimeItem) (tea.Model, tea.Cmd) {
 	if nextEp < 1 {
 		nextEp = 1
 	}
-	mode := m.settings.SubOrDub
+	mode := preferredMode
 	if mode != "dub" {
 		mode = "sub"
 	}
@@ -241,6 +302,9 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	}
 
 	// Modal clicks
+	if m.discordEditor != nil {
+		return m, nil
+	}
 	if m.actionModal != nil {
 		return m.handleActionModalMouse(msg)
 	}
@@ -258,21 +322,24 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	// Top header tab bar click (row 0)
 	if msg.Y == 0 {
 		x := lipgloss.Width(m.styles.TitleBanner.Render("KAIDY")) + 1
-		for i, name := range tabNames {
-			lbl := name
-			if Tab(i) == TabDownloads {
+		if m.backend.PrivateMode() {
+			x += lipgloss.Width(m.styles.Warning.Render("[PRIVATE · -nh]")) + 1
+		}
+		for _, t := range m.visibleTabs() {
+			lbl := m.tabDisplayName(t)
+			if t == TabDownloads {
 				if dm := m.backend.DownloadManager(); dm != nil {
 					if n := len(dm.Snapshots()); n > 0 {
-						lbl = fmt.Sprintf("%s (%d)", name, n)
+						lbl = fmt.Sprintf("%s (%d)", lbl, n)
 					}
 				}
 			}
 			w := lipgloss.Width(m.styles.TabInactive.Render(lbl))
-			if Tab(i) == m.activeTab {
+			if t == m.activeTab {
 				w = lipgloss.Width(m.styles.TabActive.Render(lbl))
 			}
 			if msg.X >= x && msg.X < x+w {
-				m.activeTab = Tab(i)
+				m.activeTab = t
 				return m, m.onTabEntered()
 			}
 			x += w
@@ -286,11 +353,18 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	case TabBrowse:
 		return m.handleBrowseMouse(msg)
 	case TabSettings:
-		// Settings rows start at row 4 (header 2 + border 1 + title 1 + blank 1)
-		idx := msg.Y - 5
-		if idx >= 0 && idx < len(settingsRows) {
-			m.settingsCursor = idx
-			return m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
+		// Settings rows start at row 5 (header 2 + border 1 + title 1 + blank 1)
+		bodyH := maxInt(10, m.height-5)
+		stride := m.listRowStride()
+		rowsVisible := maxInt(3, (bodyH-6)/stride)
+		start := scrollWindow(m.settingsCursor, rowsVisible, len(settingsRows))
+		rowOffset := (msg.Y - 5) / stride
+		if rowOffset >= 0 && rowOffset < rowsVisible {
+			idx := start + rowOffset
+			if idx >= 0 && idx < len(settingsRows) {
+				m.settingsCursor = idx
+				return m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
+			}
 		}
 	}
 	return m, nil
@@ -301,14 +375,19 @@ func (m Model) handleActionModalMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	if am == nil {
 		return m, nil
 	}
-	// Modal height = 2 (double border) + 2 (padding) + 3 (header+blank) + len(options) + 2 (blank+footer)
-	totalH := 9 + len(am.options)
+	visible := am.visibleCount(m.height)
+	// Modal height = 2 (double border) + 2 (padding) + 3 (header+blank) + visible + 2 (blank+footer)
+	totalH := 9 + visible
 	topY := maxInt(0, (m.height-totalH)/2)
 	// First option starts after border(1) + pad(1) + header(2) + blank(1) = +5
-	optIdx := msg.Y - (topY + 5)
-	if optIdx >= 0 && optIdx < len(am.options) {
-		am.cursor = optIdx
-		return m.executeActionOption(am.item, am.options[optIdx].id)
+	rowOffset := msg.Y - (topY + 5)
+	if rowOffset >= 0 && rowOffset < visible {
+		start := scrollWindow(am.cursor, visible, len(am.options))
+		optIdx := start + rowOffset
+		if optIdx >= 0 && optIdx < len(am.options) {
+			am.cursor = optIdx
+			return m.executeActionOption(am.item, am.options[optIdx].id)
+		}
 	}
 	return m, nil
 }
@@ -423,7 +502,9 @@ func (m Model) openRelatedAnime(rel RelatedAnime) (tea.Model, tea.Cmd) {
 			ID:             id,
 			AnilistID:      rel.AnilistID,
 			MalID:          rel.MalID,
-			Title:          rel.Title,
+			Title:          rel.DisplayTitle(m.settings.AnimeNameLanguage),
+			EnglishTitle:   rel.EnglishTitle,
+			RomajiTitle:    rel.RomajiTitle,
 			CoverURL:       rel.CoverURL,
 			Format:         rel.Format,
 			Status:         rel.Status,
@@ -438,9 +519,16 @@ func (m Model) openRelatedAnime(rel RelatedAnime) (tea.Model, tea.Cmd) {
 	m.searchResults = []AnimeItem{chosen}
 	m.tableCursor = 0
 	m.tableScroll = 0
-	m.browseFocus = FocusSubList
-	m.setStatus(fmt.Sprintf("Opened related anime: %s", chosen.DisplayTitle()), false)
-	return m, m.selectBrowseRowCmd()
+	cmd := m.selectBrowseRowCmd()
+	if IsUnreleasedStatus(chosen.Status) {
+		m.browseFocus = FocusInfoBox
+		m.browseInfo.Focus()
+		m.setStatus(fmt.Sprintf("Upcoming related anime (not yet released): %s — press m to add to Planning", chosen.DisplayTitle()), false)
+	} else {
+		m.browseFocus = FocusSubList
+		m.setStatus(fmt.Sprintf("Opened related anime: %s", chosen.DisplayTitle()), false)
+	}
+	return m, cmd
 }
 
 func (m Model) handleEditModalMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
@@ -508,18 +596,19 @@ func (m Model) handleLibraryMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 
 	bodyH := maxInt(10, m.height-5)
 	listPaneH := maxInt(8, bodyH-3)
-	rowsVisible := maxInt(3, listPaneH-4)
+	stride := m.listRowStride()
+	rowsVisible := maxInt(2, (listPaneH-4)/stride)
 	items := m.filteredLibraryItems()
 	start := scrollWindow(m.libCursor, rowsVisible, len(items))
 
 	// Rows start at Y == 6 (header=2, pills=1, pane border=1, tableHeader+border=2)
-	rowOffset := msg.Y - 6
+	rowOffset := (msg.Y - 6) / stride
 	if rowOffset >= 0 && rowOffset < rowsVisible {
 		idx := start + rowOffset
 		if idx >= 0 && idx < len(items) {
 			if idx == m.libCursor {
 				// Clicking the selected anime opens the interactive Action Menu (Watch / Edit / Download / etc.)
-				m.actionModal = newActionModal(items[idx], m.settings.SubOrDub)
+				m.actionModal = newActionModal(items[idx], m.settings.SubOrDub).withCoverToggle(m.libInfo.IsCoverRestricted(), m.libInfo.IsCoverHidden())
 				return m, nil
 			}
 			m.libCursor = idx
@@ -547,14 +636,15 @@ func (m Model) handleBrowseMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		m.browseFocus = FocusTable
 		m.searchInput.Blur()
 		m.browseInfo.Blur()
-		tableRowsVisible := maxInt(2, tableH-4)
+		stride := m.listRowStride()
+		tableRowsVisible := maxInt(2, (tableH-4)/stride)
 		tStart := scrollWindow(m.tableCursor, tableRowsVisible, len(m.searchResults))
-		rowOffset := msg.Y - 8
+		rowOffset := (msg.Y - 8) / stride
 		if rowOffset >= 0 && rowOffset < tableRowsVisible {
 			idx := tStart + rowOffset
 			if idx >= 0 && idx < len(m.searchResults) {
 				if idx == m.tableCursor && m.selectedAnime != nil {
-					m.actionModal = newActionModal(*m.selectedAnime, m.settings.SubOrDub)
+					m.actionModal = newActionModal(*m.selectedAnime, m.settings.SubOrDub).withCoverToggle(m.browseInfo.IsCoverRestricted(), m.browseInfo.IsCoverHidden())
 					return m, nil
 				}
 				m.tableCursor = idx

@@ -888,6 +888,9 @@ func resolveMyAnimeListID(anilistID int) (int, error) {
 }
 
 func UpdateAnimeProgress(token string, mediaID, progress int) error {
+	if IsPrivateSession() {
+		return nil
+	}
 	config := GetGlobalConfig()
 	switch {
 	case !ShouldWriteRemoteTracking(config, GetGlobalAnime()):
@@ -922,6 +925,9 @@ func UpdateAnimeProgress(token string, mediaID, progress int) error {
 }
 
 func UpdateAnimeStatus(token string, mediaID int, status string) error {
+	if IsPrivateSession() {
+		return nil
+	}
 	config := GetGlobalConfig()
 	switch {
 	case !ShouldWriteRemoteTracking(config, GetGlobalAnime()):
@@ -956,6 +962,9 @@ func UpdateAnimeStatus(token string, mediaID int, status string) error {
 }
 
 func RateAnime(token string, mediaID int) error {
+	if IsPrivateSession() {
+		return nil
+	}
 	config := GetGlobalConfig()
 	switch {
 	case !ShouldWriteRemoteTracking(config, GetGlobalAnime()):

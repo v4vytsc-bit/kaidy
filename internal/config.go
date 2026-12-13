@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/pkg/browser"
@@ -63,6 +64,7 @@ type KaidyConfig struct {
 	AddMissingOptions          bool     `config:"AddMissingOptions"`
 	AlternateScreen            bool     `config:"AlternateScreen"`
 	DiscordPresence            bool     `config:"DiscordPresence"`
+	DiscordDisableAdult        bool     `config:"DiscordDisableAdult"`
 	DiscordClientId            string   `config:"DiscordClientId"`
 	VimKeys                    bool     `config:"VimKeys"`
 	CheckUpdates               bool     `config:"CheckUpdates"`
@@ -84,6 +86,9 @@ type KaidyConfig struct {
 	Theme                      string   `config:"Theme"`
 	DownloadDir                string   `config:"DownloadDir"`
 	DownloadToWorkingDirectory bool     `config:"DownloadToWorkingDirectory"`
+	HideMatureContent          bool     `config:"HideMatureContent"`
+	HideRestrictedCovers       bool     `config:"HideRestrictedCovers"`
+	UIScale                    string   `config:"UIScale"`
 }
 
 const (
@@ -100,8 +105,8 @@ func MpvPlaybackStartTimeoutDuration(config *KaidyConfig) time.Duration {
 }
 
 func GetStoragePath() string {
-	if globalConfig != nil && globalConfig.StoragePath != "" {
-		return os.ExpandEnv(globalConfig.StoragePath)
+	if cfg := GetGlobalConfig(); cfg != nil && cfg.StoragePath != "" {
+		return os.ExpandEnv(cfg.StoragePath)
 	}
 	return filepath.Join(os.ExpandEnv("$HOME"), ".local", "share", "kaidy")
 }
@@ -132,6 +137,7 @@ func defaultConfigMap() map[string]string {
 		"AddMissingOptions":          "true",
 		"AlternateScreen":            "true",
 		"DiscordPresence":            "true",
+		"DiscordDisableAdult":        "true",
 		"DiscordClientId":            "1287457464148820089",
 		"VimKeys":                    "false",
 		"CheckUpdates":               "true",
@@ -153,7 +159,37 @@ func defaultConfigMap() map[string]string {
 		"Theme":                      "kaizen",
 		"DownloadDir":                "$HOME/Videos/kaidy",
 		"DownloadToWorkingDirectory": "false",
+		"HideMatureContent":          "true",
+		"HideRestrictedCovers":       "true",
+		"UIScale":                    "normal",
 	}
+}
+
+// DiscordDisableAdultEnabled reports whether Discord Rich Presence should be
+// suppressed while watching 18+ / mature anime (defaults to true).
+func DiscordDisableAdultEnabled(config *KaidyConfig) bool {
+	if config == nil {
+		return true
+	}
+	return config.DiscordDisableAdult
+}
+
+// HideMatureContentEnabled reports whether 18+ / mature entries should be hidden
+// from front pages and searches (defaults to true).
+func HideMatureContentEnabled(config *KaidyConfig) bool {
+	if config == nil {
+		return true
+	}
+	return config.HideMatureContent
+}
+
+// HideRestrictedCoversEnabled reports whether R-17+ / 18+ anime covers should
+// be hidden behind a reveal prompt by default (defaults to true).
+func HideRestrictedCoversEnabled(config *KaidyConfig) bool {
+	if config == nil {
+		return true
+	}
+	return config.HideRestrictedCovers
 }
 
 // VimKeysEnabled reports whether selection menus should use vim-style motions.
@@ -161,24 +197,32 @@ func VimKeysEnabled(config *KaidyConfig) bool {
 	if config != nil {
 		return config.VimKeys
 	}
-	if globalConfig != nil {
-		return globalConfig.VimKeys
+	if cfg := GetGlobalConfig(); cfg != nil {
+		return cfg.VimKeys
 	}
 	return false
 }
 
-var globalConfig *KaidyConfig
+var globalConfig atomic.Pointer[KaidyConfig]
 
 func SetGlobalConfig(config *KaidyConfig) {
-	globalConfig = config
+	globalConfig.Store(config)
 }
 
 func GetGlobalConfig() *KaidyConfig {
-	return globalConfig
+	return globalConfig.Load()
+}
+
+// NormalizeAnimeNameLanguage returns "romaji" if selected, otherwise "english".
+func NormalizeAnimeNameLanguage(raw string) string {
+	if strings.EqualFold(strings.TrimSpace(raw), "romaji") {
+		return "romaji"
+	}
+	return "english"
 }
 
 func useEnglishAnimeNames(config *KaidyConfig) bool {
-	return config == nil || strings.EqualFold(strings.TrimSpace(config.AnimeNameLanguage), "english")
+	return config == nil || NormalizeAnimeNameLanguage(config.AnimeNameLanguage) == "english"
 }
 
 // Helper function to parse string array from config
@@ -807,6 +851,18 @@ func EffectiveMetadataSource(config *KaidyConfig) string {
 		}
 	}
 	return "anilist"
+}
+
+// NormalizeUIScale normalizes UIScale into "compact", "normal", or "large".
+func NormalizeUIScale(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "compact", "small":
+		return "compact"
+	case "large", "big":
+		return "large"
+	default:
+		return "normal"
+	}
 }
 
 func getOrderedCategories(userKaidyConfig *KaidyConfig) []SelectionOption {

@@ -23,6 +23,9 @@ type Anime struct {
 	ProviderName   string // newly added for history migration
 	FillerEpisodes []int
 	IsAiring       bool
+	IsAdult        bool     `json:"is_adult,omitempty"`
+	AgeRating      string   `json:"age_rating,omitempty"`
+	Genres         []string `json:"genres,omitempty"`
 	SkipRemoteSync bool `json:"-"`
 }
 
@@ -109,8 +112,9 @@ func GetGlobalUser() *User {
 
 // AniListAnime is the struct for the API response
 type AniListAnime struct {
-	ID       int `json:"id"`
-	Episodes int `json:"episodes"`
+	ID       int    `json:"id"`
+	Episodes int    `json:"episodes"`
+	Status   string `json:"status"`
 	Title    struct {
 		Romaji  string `json:"romaji"`
 		English string `json:"english"`
@@ -139,6 +143,8 @@ type Media struct {
 	MalID             int                    `json:"mal_id"`
 	Title             AnimeTitle             `json:"title"`
 	Status            string                 `json:"status"`
+	IsAdult           bool                   `json:"isAdult,omitempty"`
+	Genres            []string               `json:"genres,omitempty"`
 	NextAiringEpisode *NextAiringEpisodeInfo `json:"nextAiringEpisode,omitempty"`
 }
 

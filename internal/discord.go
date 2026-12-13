@@ -2,8 +2,12 @@ package internal
 
 import (
 	"fmt"
-	"github.com/tr1xem/go-discordrpc/client"
+	"path/filepath"
+	"strings"
 	"time"
+
+	"github.com/tr1xem/go-discordrpc/client"
+	"github.com/v4vytsc-bit/kaidy/internal/tui"
 )
 
 var discordClient *client.Client
@@ -13,10 +17,14 @@ var lastEpisodeNumber int
 var lastAnimeTitle string
 var lastUpdateTime time.Time
 var lastForceUpdateTime time.Time
+var discordSessionStart time.Time
 
 func LoginClient(clientId string) error {
 	if discordClient != nil && isLoggedIn {
 		return nil // Already logged in
+	}
+	if strings.TrimSpace(clientId) == "" {
+		clientId = tui.DefaultDiscordClientID
 	}
 
 	discordClient = client.NewClient(clientId)
@@ -29,11 +37,148 @@ func LoginClient(clientId string) error {
 	return nil
 }
 
+// ShouldBroadcastDiscordPresence reports whether Discord Rich Presence is allowed
+// for the given config and anime (respecting private mode, DiscordPresence, and
+// DiscordDisableAdult for 18+ / mature titles).
+func ShouldBroadcastDiscordPresence(cfg *KaidyConfig, anime Anime) bool {
+	if IsPrivateSession() {
+		return false
+	}
+	if cfg != nil {
+		if !cfg.DiscordPresence {
+			return false
+		}
+		if cfg.DiscordDisableAdult && IsMatureAnime(anime) {
+			return false
+		}
+	}
+	return true
+}
+
+// LoadActiveDiscordRPCConfig loads Kaidy's editable DRP layout from the active config directory.
+func LoadActiveDiscordRPCConfig() tui.DiscordRPCConfig {
+	if strings.TrimSpace(GlobalConfigPath) == "" {
+		return tui.DefaultDiscordRPCConfig()
+	}
+	return tui.LoadDiscordRPCConfig(filepath.Dir(GlobalConfigPath))
+}
+
+// BuildDiscordActivity converts Kaidy's anime playback state and editable DiscordRPCConfig
+// into a ready go-discordrpc Activity payload, or returns (nil, false) when suppressed.
+func BuildDiscordActivity(cfg *KaidyConfig, rpc tui.DiscordRPCConfig, anime Anime, isPaused bool, currentPosition, totalDuration int, now time.Time) (*client.Activity, bool) {
+	if !ShouldBroadcastDiscordPresence(cfg, anime) {
+		return nil, false
+	}
+
+	mode := "SUB"
+	quality := "best"
+	enabled := true
+	disableAdult := false
+	if cfg != nil {
+		if strings.EqualFold(strings.TrimSpace(cfg.SubOrDub), "dub") {
+			mode = "DUB"
+		}
+		if strings.TrimSpace(cfg.StreamQuality) != "" {
+			quality = cfg.StreamQuality
+		}
+		enabled = cfg.DiscordPresence
+		disableAdult = cfg.DiscordDisableAdult
+	}
+
+	card, ok := tui.BuildDiscordCard(rpc, tui.DiscordCardInput{
+		Title:         GetAnimeName(anime),
+		Episode:       anime.Ep.Number,
+		TotalEpisodes: anime.TotalEpisodes,
+		Mode:          mode,
+		Quality:       quality,
+		CoverURL:      anime.CoverImage,
+		AnilistID:     anime.AnilistId,
+		MalID:         anime.MalId,
+		IsPaused:      isPaused,
+		IsAdult:       IsMatureAnime(anime),
+		PositionSec:   currentPosition,
+		DurationSec:   totalDuration,
+		Enabled:       enabled,
+		DisableAdult:  disableAdult,
+	})
+	if !ok {
+		return nil, false
+	}
+
+	var timestamps *client.Timestamps
+	switch card.TimestampMode {
+	case "episode":
+		startTime := now.Add(-time.Duration(currentPosition) * time.Second)
+		if !isPaused && totalDuration > 60 && totalDuration > currentPosition {
+			remainingSeconds := totalDuration - currentPosition
+			endTime := now.Add(time.Duration(remainingSeconds) * time.Second)
+			timestamps = &client.Timestamps{
+				Start: &startTime,
+				End:   &endTime,
+			}
+		} else {
+			timestamps = &client.Timestamps{
+				Start: &startTime,
+				End:   nil,
+			}
+		}
+	case "session":
+		start := discordSessionStart
+		if start.IsZero() {
+			start = now.Add(-time.Duration(currentPosition) * time.Second)
+		}
+		timestamps = &client.Timestamps{
+			Start: &start,
+			End:   nil,
+		}
+	default:
+		timestamps = nil
+	}
+
+	var buttons []*client.Button
+	for _, b := range card.Buttons {
+		buttons = append(buttons, &client.Button{
+			Label: b.Label,
+			Url:   b.URL,
+		})
+	}
+
+	return &client.Activity{
+		Type:       3, // Watching
+		Name:       card.Name,
+		Details:    card.Details,
+		State:      card.State,
+		LargeImage: card.LargeImage,
+		LargeText:  card.LargeText,
+		SmallImage: card.SmallImage,
+		SmallText:  card.SmallText,
+		Timestamps: timestamps,
+		Buttons:    buttons,
+	}, true
+}
+
 func DiscordPresence(anime Anime, IsPaused bool, currentPosition int, totalDuration int, clientId string) error {
 	return DiscordPresenceWithForce(anime, IsPaused, currentPosition, totalDuration, clientId, false)
 }
 
 func DiscordPresenceWithForce(anime Anime, IsPaused bool, currentPosition int, totalDuration int, clientId string, forceUpdate bool) error {
+	cfg := GetGlobalConfig()
+	if !ShouldBroadcastDiscordPresence(cfg, anime) {
+		_ = LogoutClient()
+		return nil
+	}
+
+	now := time.Now()
+	if discordSessionStart.IsZero() {
+		discordSessionStart = now
+	}
+	rpcCfg := LoadActiveDiscordRPCConfig()
+	act, ok := BuildDiscordActivity(cfg, rpcCfg, anime, IsPaused, currentPosition, totalDuration, now)
+	if !ok || act == nil {
+		_ = LogoutClient()
+		return nil
+	}
+
 	// Ensure client is logged in
 	if discordClient == nil || !isLoggedIn {
 		if err := LoginClient(clientId); err != nil {
@@ -42,8 +187,6 @@ func DiscordPresenceWithForce(anime Anime, IsPaused bool, currentPosition int, t
 	}
 
 	currentAnimeTitle := GetAnimeName(anime)
-	now := time.Now()
-
 	shouldUpdate := false
 
 	if lastForceUpdateTime.IsZero() || time.Since(lastForceUpdateTime) >= 2*time.Minute {
@@ -63,66 +206,7 @@ func DiscordPresenceWithForce(anime Anime, IsPaused bool, currentPosition int, t
 		return nil // Skip update
 	}
 
-	var timestamps *client.Timestamps
-	var SmallImage = "pause-button"
-	var SmallText = "pause-button"
-
-	startTime := now.Add(-time.Duration(currentPosition) * time.Second)
-
-	if IsPaused {
-		timestamps = &client.Timestamps{
-			Start: &startTime,
-			End:   nil, // No end time when paused
-		}
-		SmallImage = "pause-button"
-		SmallText = "Paused"
-	} else {
-		if totalDuration > 60 && totalDuration > currentPosition {
-			remainingSeconds := totalDuration - currentPosition
-			endTime := now.Add(time.Duration(remainingSeconds) * time.Second)
-			timestamps = &client.Timestamps{
-				Start: &startTime,
-				End:   &endTime,
-			}
-		} else {
-			// Duration unknown, show elapsed time only
-			timestamps = &client.Timestamps{
-				Start: &startTime,
-				End:   nil,
-			}
-		}
-		SmallImage = ""
-		SmallText = ""
-	}
-
-	largeImage := anime.CoverImage
-	if largeImage == "" {
-		largeImage = "https://anilist.co/img/icons/icon.svg" // fallback image
-	}
-
-	err := discordClient.SetActivity(client.Activity{
-		Type:       3, // Watching
-		Name:       currentAnimeTitle,
-		Details:    currentAnimeTitle, // Large text
-		LargeImage: largeImage,
-		LargeText:  currentAnimeTitle, // Would display while hovering over the large image
-		State:      fmt.Sprintf("Episode %d", anime.Ep.Number),
-		SmallImage: SmallImage,
-		SmallText:  SmallText,
-		Timestamps: timestamps,
-		Buttons: []*client.Button{
-			{
-				Label: "View on AniList",                                           // Button label
-				Url:   fmt.Sprintf("https://anilist.co/anime/%d", anime.AnilistId), // Button link
-			},
-			{
-				Label: "View on MAL",                                                // Button label
-				Url:   fmt.Sprintf("https://myanimelist.net/anime/%d", anime.MalId), // Button link
-			},
-		},
-	})
-
-	if err != nil {
+	if err := discordClient.SetActivity(*act); err != nil {
 		return fmt.Errorf("failed to set Discord activity: %w", err)
 	}
 
@@ -130,18 +214,19 @@ func DiscordPresenceWithForce(anime Anime, IsPaused bool, currentPosition int, t
 	lastEpisodeNumber = anime.Ep.Number
 	lastAnimeTitle = currentAnimeTitle
 	lastUpdateTime = now
-	// fmt.Println("Discord presence updated!", time.Now())
 	return nil
 }
 
 func LogoutClient() error {
+	discordSessionStart = time.Time{}
+	lastUpdateTime = time.Time{}
+	lastForceUpdateTime = time.Time{}
 	if discordClient != nil && isLoggedIn {
 		if err := discordClient.Logout(); err != nil {
 			return fmt.Errorf("logout failed: %w", err)
 		}
 		isLoggedIn = false
 		discordClient = nil
-		// fmt.Println("Discord RPC logged out!")
 	}
 	return nil
 }

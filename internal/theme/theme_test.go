@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/charmbracelet/lipgloss"
 )
 
 func TestPresetsAndNormalize(t *testing.T) {
@@ -73,5 +75,17 @@ func TestEnsureDefaultFileDoesNotOverwrite(t *testing.T) {
 	}
 	if string(got) != custom {
 		t.Fatalf("EnsureDefaultFile overwrote existing user theme.yaml")
+	}
+}
+
+func TestModalBoxMatchesActivePaneTheme(t *testing.T) {
+	for _, name := range PresetNames() {
+		styles := BuildStyles(Preset(name))
+		if got, want := styles.ModalBox.GetBorderTopForeground(), styles.PaneActive.GetBorderTopForeground(); got != want {
+			t.Fatalf("preset %q: ModalBox border foreground = %v, want PaneActive border foreground %v", name, got, want)
+		}
+		if got := styles.ModalBox.GetBorderStyle(); got != lipgloss.RoundedBorder() {
+			t.Fatalf("preset %q: ModalBox border style = %#v, want RoundedBorder", name, got)
+		}
 	}
 }
