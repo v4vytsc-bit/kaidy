@@ -816,10 +816,13 @@ func TestTopNavTabsOrder(t *testing.T) {
 	b := newTestMockBackend(t)
 	m := NewModel(b)
 	hdr := m.renderHeader()
-	if !strings.Contains(hdr, "Watch") || !strings.Contains(hdr, "Watchlist") || !strings.Contains(hdr, "Downloads") || !strings.Contains(hdr, "Settings") {
-		t.Fatalf("expected Watch / Watchlist / Downloads / Settings tabs in header, got %q", hdr)
+	if !strings.Contains(hdr, "Watch") || !strings.Contains(hdr, "Library") || !strings.Contains(hdr, "Downloads") || !strings.Contains(hdr, "Settings") {
+		t.Fatalf("expected Watch / Library / Downloads / Settings tabs in header, got %q", hdr)
 	}
-	m, _ = sendKey(m, "tab") // Watchlist
+	if strings.Contains(hdr, "Watchlist") {
+		t.Fatalf("did not expect Watchlist in header, got %q", hdr)
+	}
+	m, _ = sendKey(m, "tab") // Library
 	if m.activeTab != TabLibrary {
 		t.Fatalf("expected TabLibrary, got %v", m.activeTab)
 	}
@@ -1313,4 +1316,149 @@ func TestNowPlayingModelUpdatesAndControls(t *testing.T) {
 	if updExt.(NowPlayingModel).Result().Action != NowPlayingNone {
 		t.Fatalf("expected NowPlayingNone on NowPlayingExitMsg")
 	}
+}
+
+func TestWatchTabUnnumberedPanesAndStatusHint(t *testing.T) {
+	b := newTestMockBackend(t)
+	m := NewModel(b)
+	view := m.View()
+	for _, want := range []string{"Anime Title", "Sub Episodes", "Dub Episodes", "←/→: panes"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("expected %q in unnumbered Watch view:\n%s", want, view)
+		}
+	}
+	for _, unwanted := range []string{"2 Anime Title", "3 Sub Episodes", "4 Dub Episodes", "1-5: panes"} {
+		if strings.Contains(view, unwanted) {
+			t.Fatalf("did not expect %q in Watch view:\n%s", unwanted, view)
+		}
+	}
+}
+
+func TestViewSnapshotRestoresLibraryAndBrowseSearch(t *testing.T) {
+	b := newTestMockBackend(t)
+
+	// 1. Library tab snapshot + restore.
+	mLib := NewModel(b)
+	mLib, _ = sendKey(mLib, "tab") // Library
+	if mLib.activeTab != TabLibrary {
+		t.Fatalf("expected TabLibrary, got %v", mLib.activeTab)
+	}
+	mLib.libFilter.SetValue("Frieren")
+	snapLib := mLib.SnapshotView()
+	if snapLib.BackLabel() != "Library" {
+		t.Fatalf("expected Library back label, got %q", snapLib.BackLabel())
+	}
+	restoredLib := NewModelWithSnapshot(b, snapLib)
+	if restoredLib.activeTab != TabLibrary || restoredLib.libFilter.Value() != "Frieren" {
+		t.Fatalf("expected restored Library tab & filter, got tab=%v filter=%q", restoredLib.activeTab, restoredLib.libFilter.Value())
+	}
+
+	// 2. Watch search results snapshot + restore.
+	mBrowse := NewModel(b)
+	mBrowse.searchInput.SetValue("one piece")
+	items, _ := b.SearchTracked(context.Background(), "one piece")
+	next, _ := mBrowse.Update(searchDoneMsg{query: "one piece", items: items})
+	mBrowse = next.(Model)
+	sub, dub, pid, pname, _ := b.FetchEpisodes(context.Background(), items[0])
+	next, _ = mBrowse.Update(episodesLoadedMsg{animeID: items[0].ID, sub: sub, dub: dub, providerID: pid, providerName: pname})
+	mBrowse = next.(Model)
+	mBrowse, _ = sendKey(mBrowse, "3")
+	mBrowse, _ = sendKey(mBrowse, "down")
+
+	snapBrowse := mBrowse.SnapshotView()
+	if snapBrowse.BackLabel() != "Search: one piece" {
+		t.Fatalf("expected Search: one piece back label, got %q", snapBrowse.BackLabel())
+	}
+	restoredBrowse := NewModelWithSnapshot(b, snapBrowse)
+	if restoredBrowse.activeTab != TabBrowse || restoredBrowse.searchInput.Value() != "one piece" ||
+		len(restoredBrowse.searchResults) != 1 || len(restoredBrowse.subEpisodes) != 3 ||
+		restoredBrowse.subCursor != 1 || restoredBrowse.browseFocus != FocusSubList ||
+		restoredBrowse.selectedAnime == nil || restoredBrowse.selectedAnime.ID != items[0].ID {
+		t.Fatalf("browse snapshot restore mismatch: %+v", restoredBrowse.SnapshotView())
+	}
+}
+
+func TestPostPlayBackOptionAndKeys(t *testing.T) {
+	pm := NewPostPlayModel(PostPlayOptions{
+		Title:         "Frieren",
+		EpisodeNumber: 10,
+		TotalEpisodes: 28,
+		HasBack:       true,
+		BackLabel:     "Search: frieren",
+	})
+	view := pm.View()
+	for _, want := range []string{"Back (Search: frieren)", "Back to Homepage", "b/Esc: back"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("expected %q in PostPlay view:\n%s", want, view)
+		}
+	}
+	updBack, cmdBack := pm.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("b")})
+	if cmdBack == nil || updBack.(PostPlayModel).Result().Action != PostPlayBack {
+		t.Fatalf("expected 'b' to exit with PostPlayBack")
+	}
+	updEsc, cmdEsc := pm.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if cmdEsc == nil || updEsc.(PostPlayModel).Result().Action != PostPlayBack {
+		t.Fatalf("expected Esc to exit with PostPlayBack when HasBack=true")
+	}
+	updHome, cmdHome := pm.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("h")})
+	if cmdHome == nil || updHome.(PostPlayModel).Result().Action != PostPlayHome {
+		t.Fatalf("expected 'h' to exit with PostPlayHome")
+	}
+
+	// Without HasBack, Esc falls back to PostPlayHome.
+	pmNoBack := NewPostPlayModel(PostPlayOptions{Title: "Frieren", EpisodeNumber: 1, HasBack: false})
+	updNoBackEsc, _ := pmNoBack.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if updNoBackEsc.(PostPlayModel).Result().Action != PostPlayHome {
+		t.Fatalf("expected Esc to return PostPlayHome when HasBack=false")
+	}
+}
+
+func TestPlaybackSessionModelUnifiedTransition(t *testing.T) {
+	exitCalls := 0
+	sm := NewPlaybackSessionModel(NowPlayingOptions{
+		Title:         "Frieren",
+		Episode:       1,
+		TotalEpisodes: 28,
+		OnUserExit:    func(NowPlayingAction) { exitCalls++ },
+	})
+	if !strings.Contains(sm.View(), "RESOLVING STREAM...") {
+		t.Fatalf("expected initial NowPlaying resolving stage:\n%s", sm.View())
+	}
+
+	// User stop transitions to Preparing stage without quitting the program.
+	next, cmd := sm.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	sm = next.(PlaybackSessionModel)
+	if sm.stage != playbackStageTransition || !strings.Contains(sm.View(), "Stopping player...") {
+		t.Fatalf("expected transition view on Esc:\n%s", sm.View())
+	}
+	if cmd != nil {
+		// Execute batch / OnUserExit callback simulation is safe via Update.
+	}
+
+	// Transition directly into PostPlay inside the same model.
+	next, _ = sm.Update(PlaybackPreparingPostPlayMsg{Notice: "Loading related anime..."})
+	sm = next.(PlaybackSessionModel)
+	if !strings.Contains(sm.View(), "Loading related anime...") {
+		t.Fatalf("expected Preparing notice in transition view:\n%s", sm.View())
+	}
+
+	next, _ = sm.Update(PlaybackShowPostPlayMsg{
+		Options: PostPlayOptions{
+			Title:         "Frieren",
+			EpisodeNumber: 1,
+			HasBack:       true,
+			BackLabel:     "Library",
+		},
+	})
+	sm = next.(PlaybackSessionModel)
+	if sm.stage != playbackStagePostPlay || !strings.Contains(sm.View(), "Back (Library)") {
+		t.Fatalf("expected PostPlay stage with Back (Library):\n%s", sm.View())
+	}
+
+	next, quitCmd := sm.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("b")})
+	sm = next.(PlaybackSessionModel)
+	if quitCmd == nil || sm.Result().Action != PostPlayBack {
+		t.Fatalf("expected unified session to return PostPlayBack, got %+v", sm.Result())
+	}
+	_ = exitCalls
 }

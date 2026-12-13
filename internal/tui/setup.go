@@ -244,7 +244,7 @@ func (m SetupModel) focusWalkthrough() string {
 	case 2:
 		return "Preferred Audio: Default Subtitled (SUB) or Dubbed (DUB) audio when opening episodes; overridable per anime."
 	case 3:
-		return "Title Language: Show English or Romaji titles across Watchlist, Related Anime, and InfoBox details."
+		return "Title Language: Show English or Romaji titles across Library, Related Anime, and InfoBox details."
 	case 4:
 		return "Theme Preset: Live preview across kaizen, catppuccin, tokyo-night, nord, and dracula (customizable in theme.yaml)."
 	case 5:

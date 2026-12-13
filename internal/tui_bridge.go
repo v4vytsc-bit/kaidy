@@ -93,13 +93,19 @@ func NewTUIBridge(config *KaidyConfig, configPath string, user *User, databaseAn
 	return b
 }
 
-// Close releases background resources (download worker, refresh forwarder).
+// Close releases background resources (download worker, refresh forwarder, in-memory caches).
 func (b *TUIBridge) Close() {
 	b.closeOnce.Do(func() {
 		close(b.done)
 		if b.dlManager != nil {
 			b.dlManager.Close()
 		}
+		if b.covers != nil {
+			b.covers.ClearCache()
+		}
+		b.detailsMu.Lock()
+		b.detailsCache = make(map[string]tui.AnimeItem)
+		b.detailsMu.Unlock()
 	})
 }
 

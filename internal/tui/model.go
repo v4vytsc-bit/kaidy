@@ -27,7 +27,7 @@ const (
 	TabSettings
 )
 
-var tabNames = []string{"Watch", "Watchlist", "Downloads", "Settings"}
+var tabNames = []string{"Watch", "Library", "Downloads", "Settings"}
 
 var libraryCategories = []string{"Watching", "Planning", "Completed", "Paused", "Dropped", "Rewatching"}
 
@@ -145,6 +145,12 @@ type Model struct {
 
 // NewModel builds the dashboard model backed by b.
 func NewModel(b Backend) Model {
+	return NewModelWithSnapshot(b, nil)
+}
+
+// NewModelWithSnapshot builds the dashboard model backed by b and optionally restores
+// lightweight navigation state from snap (returning from playback via "Back").
+func NewModelWithSnapshot(b Backend, snap *ViewSnapshot) Model {
 	settings := b.LoadSettings()
 	settings.AnimeNameLanguage = normalizeSettingsAnimeNameLanguage(settings.AnimeNameLanguage)
 	settings.UIScale = normalizeSettingsUIScale(settings.UIScale)
@@ -172,7 +178,7 @@ func NewModel(b Backend) Model {
 	// Always open on Watch/Browse by default so personal library entries are never exposed on launch.
 	startTab := TabBrowse
 	searchIn.Focus()
-	if strings.EqualFold(strings.TrimSpace(b.StartTab()), "library") {
+	if snap == nil && strings.EqualFold(strings.TrimSpace(b.StartTab()), "library") {
 		startTab = TabLibrary
 		searchIn.Blur()
 	}
@@ -208,7 +214,173 @@ func NewModel(b Backend) Model {
 
 	m.ensureActiveTabVisible()
 	m.syncLibrarySelection()
+	if snap != nil {
+		m.applyViewSnapshot(snap)
+	}
 	return m
+}
+
+func (m *Model) findTrackedLibraryMatch(target AnimeItem) (AnimeItem, bool) {
+	for _, cat := range libraryCategories {
+		for _, it := range m.library.CategoryList(cat) {
+			if animeItemsMatch(it, target) {
+				return it, true
+			}
+		}
+	}
+	return AnimeItem{}, false
+}
+
+func refreshBrowseItemFromLibrary(item AnimeItem, libItem AnimeItem, ok bool) AnimeItem {
+	if !ok {
+		return item
+	}
+	item.Progress = libItem.Progress
+	item.Status = libItem.Status
+	item.Score = libItem.Score
+	item.IsTracked = libItem.IsTracked
+	item.HasNewEpisodes = libItem.HasNewEpisodes
+	if item.TotalEpisodes == 0 && libItem.TotalEpisodes > 0 {
+		item.TotalEpisodes = libItem.TotalEpisodes
+	}
+	return item
+}
+
+func (m *Model) applyViewSnapshot(snap *ViewSnapshot) {
+	if snap == nil {
+		return
+	}
+	m.activeTab = snap.ActiveTab
+	m.ensureActiveTabVisible()
+
+	if snap.ActiveTab == TabLibrary {
+		m.searchInput.Blur()
+		if snap.LibCatIdx >= 0 && snap.LibCatIdx < len(libraryCategories) {
+			m.libCatIdx = snap.LibCatIdx
+		}
+		m.libFilter.SetValue(snap.LibFilter)
+		items := m.filteredLibraryItems()
+		m.libCursor = snap.LibCursor
+		if snap.SelectedAnime != nil {
+			for i, it := range items {
+				if animeItemsMatch(it, *snap.SelectedAnime) {
+					m.libCursor = i
+					break
+				}
+			}
+		}
+		if len(items) == 0 {
+			m.libCursor = 0
+		} else if m.libCursor >= len(items) {
+			m.libCursor = len(items) - 1
+		} else if m.libCursor < 0 {
+			m.libCursor = 0
+		}
+		m.syncLibrarySelection()
+		return
+	}
+
+	if snap.ActiveTab == TabBrowse {
+		m.searchInput.SetValue(snap.SearchQuery)
+		m.searchProvider = snap.SearchProvider
+		if len(snap.SearchResults) > 0 {
+			m.searchResults = make([]AnimeItem, len(snap.SearchResults))
+			for i, it := range snap.SearchResults {
+				libMatch, ok := m.findTrackedLibraryMatch(it)
+				m.searchResults[i] = refreshBrowseItemFromLibrary(it, libMatch, ok)
+			}
+		}
+		m.tableCursor = snap.TableCursor
+		if len(m.searchResults) == 0 {
+			m.tableCursor = 0
+		} else if m.tableCursor >= len(m.searchResults) {
+			m.tableCursor = len(m.searchResults) - 1
+		} else if m.tableCursor < 0 {
+			m.tableCursor = 0
+		}
+
+		if len(snap.SubEpisodes) > 0 {
+			m.subEpisodes = append([]EpisodeItem(nil), snap.SubEpisodes...)
+		}
+		if len(snap.DubEpisodes) > 0 {
+			m.dubEpisodes = append([]EpisodeItem(nil), snap.DubEpisodes...)
+		}
+		m.subCursor = snap.SubCursor
+		if len(m.subEpisodes) == 0 {
+			m.subCursor = 0
+		} else if m.subCursor >= len(m.subEpisodes) {
+			m.subCursor = len(m.subEpisodes) - 1
+		} else if m.subCursor < 0 {
+			m.subCursor = 0
+		}
+		m.dubCursor = snap.DubCursor
+		if len(m.dubEpisodes) == 0 {
+			m.dubCursor = 0
+		} else if m.dubCursor >= len(m.dubEpisodes) {
+			m.dubCursor = len(m.dubEpisodes) - 1
+		} else if m.dubCursor < 0 {
+			m.dubCursor = 0
+		}
+
+		if snap.SelectedAnime != nil {
+			sel := *snap.SelectedAnime
+			libMatch, ok := m.findTrackedLibraryMatch(sel)
+			sel = refreshBrowseItemFromLibrary(sel, libMatch, ok)
+			m.selectedAnime = &sel
+			m.browseInfo.SetAnime(m.selectedAnime)
+		} else if len(m.searchResults) > 0 && m.tableCursor < len(m.searchResults) {
+			sel := m.searchResults[m.tableCursor]
+			m.selectedAnime = &sel
+			m.browseInfo.SetAnime(m.selectedAnime)
+		}
+
+		m.browseFocus = snap.BrowseFocus
+		if m.browseFocus == FocusSearch {
+			m.searchInput.Focus()
+		} else {
+			m.searchInput.Blur()
+		}
+		if m.browseFocus == FocusInfoBox {
+			m.browseInfo.Focus()
+		} else {
+			m.browseInfo.Blur()
+		}
+	}
+}
+
+// SnapshotView captures the user's current navigation view without retaining image or backend state.
+func (m Model) SnapshotView() *ViewSnapshot {
+	snap := &ViewSnapshot{
+		ActiveTab:      m.activeTab,
+		LibCatIdx:      m.libCatIdx,
+		LibCursor:      m.libCursor,
+		LibFilter:      m.libFilter.Value(),
+		SearchQuery:    m.searchInput.Value(),
+		SearchProvider: m.searchProvider,
+		TableCursor:    m.tableCursor,
+		SubCursor:      m.subCursor,
+		DubCursor:      m.dubCursor,
+		BrowseFocus:    m.browseFocus,
+	}
+	if len(m.searchResults) > 0 {
+		snap.SearchResults = append([]AnimeItem(nil), m.searchResults...)
+	}
+	if len(m.subEpisodes) > 0 {
+		snap.SubEpisodes = append([]EpisodeItem(nil), m.subEpisodes...)
+	}
+	if len(m.dubEpisodes) > 0 {
+		snap.DubEpisodes = append([]EpisodeItem(nil), m.dubEpisodes...)
+	}
+	if m.activeTab == TabLibrary {
+		if item, ok := m.currentLibraryItem(); ok {
+			cp := item
+			snap.SelectedAnime = &cp
+		}
+	} else if m.selectedAnime != nil {
+		cp := *m.selectedAnime
+		snap.SelectedAnime = &cp
+	}
+	return snap
 }
 
 // Result returns the action selected when the Bubble Tea program exits.
@@ -218,7 +390,12 @@ func (m Model) Result() ActionResult {
 
 // Run launches the interactive Bubble Tea dashboard and returns the chosen action.
 func Run(b Backend) (ActionResult, error) {
-	m := NewModel(b)
+	return RunWithSnapshot(b, nil)
+}
+
+// RunWithSnapshot launches the dashboard, optionally restoring a previous ViewSnapshot.
+func RunWithSnapshot(b Backend, snap *ViewSnapshot) (ActionResult, error) {
+	m := NewModelWithSnapshot(b, snap)
 	defer func() {
 		if m.ueberzug != nil {
 			m.ueberzug.Close()
@@ -226,11 +403,21 @@ func Run(b Backend) (ActionResult, error) {
 	}()
 	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	finalModel, err := p.Run()
+	if fm, ok := finalModel.(Model); ok {
+		if fm.ueberzug != nil {
+			fm.ueberzug.Close()
+		}
+		if err != nil {
+			return ActionResult{Kind: ActionQuit}, err
+		}
+		res := fm.Result()
+		if res.Kind == ActionPlay {
+			res.ReturnView = fm.SnapshotView()
+		}
+		return res, nil
+	}
 	if err != nil {
 		return ActionResult{Kind: ActionQuit}, err
-	}
-	if fm, ok := finalModel.(Model); ok {
-		return fm.Result(), nil
 	}
 	return ActionResult{Kind: ActionQuit}, nil
 }
@@ -245,8 +432,20 @@ func (m Model) Init() tea.Cmd {
 		if cmd := m.loadLibrarySelectionCmd(); cmd != nil {
 			cmds = append(cmds, cmd)
 		}
-	} else if m.activeTab == TabBrowse && m.searchInput.Focused() {
-		cmds = append(cmds, textinput.Blink)
+	} else if m.activeTab == TabBrowse {
+		if m.searchInput.Focused() {
+			cmds = append(cmds, textinput.Blink)
+		}
+		if m.selectedAnime != nil {
+			if cmd := m.fetchCoverCmd(m.selectedAnime.CoverURL, &m.browseInfo); cmd != nil {
+				cmds = append(cmds, cmd)
+			}
+			if !m.selectedAnime.DetailsLoaded || strings.TrimSpace(m.selectedAnime.Description) == "" {
+				if cmd := m.fetchDetailsCmd(*m.selectedAnime); cmd != nil {
+					cmds = append(cmds, cmd)
+				}
+			}
+		}
 	}
 	if dm := m.backend.DownloadManager(); dm != nil && len(dm.Snapshots()) > 0 {
 		cmds = append(cmds, downloadTickCmd())
@@ -1750,7 +1949,7 @@ func (m Model) tabDisplayName(t Tab) string {
 	case TabBrowse:
 		return "Watch"
 	case TabLibrary:
-		return "Watchlist"
+		return "Library"
 	case TabDownloads:
 		return "Downloads"
 	case TabSettings:
@@ -1841,7 +2040,7 @@ func (m Model) renderStatusBar() string {
 	case TabLibrary:
 		left = "Enter/Click: actions  •  w: watch  •  E: edit  •  e: episodes  •  d: download  •  h/l: category  •  ?: help"
 	case TabBrowse:
-		left = "/: search  •  1-5: panes  •  m: actions/edit  •  t: AniList/Providers  •  Enter: watch  •  d: download"
+		left = "/: search  •  ←/→: panes  •  m: actions/edit  •  t: AniList/Providers  •  Enter: watch  •  d: download"
 	case TabDownloads:
 		left = "j/k: select  •  p: pause/resume  •  x: cancel  •  c: clear finished  •  ?: help"
 	case TabSettings:
@@ -1964,7 +2163,7 @@ func (m Model) renderBrowseTab() string {
 	if m.browseFocus == FocusSearch {
 		searchBorder = m.styles.PaneActive
 	}
-	searchRow := lipgloss.JoinHorizontal(lipgloss.Center, m.styles.PaneTitle.Render("1 "), m.searchInput.View(), " ", sourceBadge)
+	searchRow := lipgloss.JoinHorizontal(lipgloss.Center, m.searchInput.View(), " ", sourceBadge)
 	searchPane := searchBorder.Width(m.width - 2).Render(searchRow)
 
 	// Pane 2: Results Table
@@ -1982,9 +2181,9 @@ func (m Model) renderBrowseTab() string {
 	titleW := maxInt(18, m.width-extraW)
 	var headerRow string
 	if showRating {
-		headerRow = fmt.Sprintf("%-3s %-*s %6s %6s %-6s %-8s %-10s", "#", titleW, "2 Anime Title", "Eps", "Score", "Rating", "Type", "Status")
+		headerRow = fmt.Sprintf("%-3s %-*s %6s %6s %-6s %-8s %-10s", "#", titleW, "Anime Title", "Eps", "Score", "Rating", "Type", "Status")
 	} else {
-		headerRow = fmt.Sprintf("%-3s %-*s %6s %6s %-8s %-10s", "#", titleW, "2 Anime Title", "Eps", "Score", "Type", "Status")
+		headerRow = fmt.Sprintf("%-3s %-*s %6s %6s %-8s %-10s", "#", titleW, "Anime Title", "Eps", "Score", "Type", "Status")
 	}
 	tHeader := m.styles.TableHeader.Width(m.width - 4).Render(headerRow)
 	var tLines []string
@@ -2045,8 +2244,8 @@ func (m Model) renderBrowseTab() string {
 	if m.width < 80 {
 		epW = m.width / 2
 	}
-	subPane := m.renderEpisodePane("3 Sub Episodes", m.subEpisodes, m.subCursor, m.browseFocus == FocusSubList, epW, bottomH, m.styles.BadgeSub)
-	dubPane := m.renderEpisodePane("4 Dub Episodes", m.dubEpisodes, m.dubCursor, m.browseFocus == FocusDubList, epW, bottomH, m.styles.BadgeDub)
+	subPane := m.renderEpisodePane("Sub Episodes", m.subEpisodes, m.subCursor, m.browseFocus == FocusSubList, epW, bottomH, m.styles.BadgeSub)
+	dubPane := m.renderEpisodePane("Dub Episodes", m.dubEpisodes, m.dubCursor, m.browseFocus == FocusDubList, epW, bottomH, m.styles.BadgeDub)
 
 	if m.width < 80 {
 		bottomRow := lipgloss.JoinHorizontal(lipgloss.Top, subPane, dubPane)

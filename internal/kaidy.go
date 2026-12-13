@@ -177,9 +177,33 @@ func ExitKaidy(err error) {
 }
 
 var (
-	kaidyOutMu   sync.RWMutex
-	kaidyOutHook func(string)
+	kaidyOutMu         sync.RWMutex
+	kaidyOutHook       func(string)
+	playbackStatusMu   sync.RWMutex
+	playbackStatusHook func(string)
 )
+
+// SetPlaybackStatusHook registers an optional UI callback for playback preparation stages
+// (e.g. "RESOLVING STREAM...", "STARTING PLAYER..."). Pass nil to clear.
+func SetPlaybackStatusHook(fn func(string)) {
+	playbackStatusMu.Lock()
+	playbackStatusHook = fn
+	playbackStatusMu.Unlock()
+}
+
+// NotifyPlaybackStatus emits a preparation stage update to the active playback UI, if any.
+func NotifyPlaybackStatus(stage string) {
+	stage = strings.TrimSpace(stage)
+	if stage == "" {
+		return
+	}
+	playbackStatusMu.RLock()
+	hook := playbackStatusHook
+	playbackStatusMu.RUnlock()
+	if hook != nil {
+		hook(stage)
+	}
+}
 
 // SetKaidyOutHook registers an optional UI sink (e.g. the Now Playing TUI)
 // so background playback messages never write raw text onto stdout. Pass nil to restore.
@@ -1290,6 +1314,7 @@ func StartKaidy(userKaidyConfig *KaidyConfig, anime *Anime) string {
 	}
 
 	if !consumePrefetchedNextEpisode(anime, false) {
+		NotifyPlaybackStatus("RESOLVING STREAM...")
 		// Preferred-first resolve; diagnosed recovery only after that fails.
 		episodeResult, ok := resolveEpisodeLinksWithRecovery(userKaidyConfig, anime, nil)
 		if !ok {
@@ -1394,6 +1419,7 @@ func StartKaidy(userKaidyConfig *KaidyConfig, anime *Anime) string {
 		KaidyOut(title)
 	}
 
+	NotifyPlaybackStatus("STARTING PLAYER...")
 	return StartVideoWithProviderFallback(userKaidyConfig, anime, title)
 }
 

@@ -35,9 +35,9 @@ func FetchRelatedAnimeForPostPlay(ctx context.Context, config *KaidyConfig, user
 	return details.Related
 }
 
-// RunPostPlaybackPrompt displays the post-playback prompt (Next Episode, Replay/Resume,
-// Related Anime on last episode, Back to Homepage, or Quit) and returns the chosen action.
-func RunPostPlaybackPrompt(config *KaidyConfig, configPath string, user *User, anime Anime, watchedSec, durationSec int, completed bool) (tui.PostPlayResult, error) {
+// BuildPostPlayOptions constructs themed options (including related anime on final episodes
+// and Back when returning to a previous search/library page is available).
+func BuildPostPlayOptions(config *KaidyConfig, configPath string, user *User, anime Anime, watchedSec, durationSec int, completed, hasBack bool, backLabel string) tui.PostPlayOptions {
 	isLast := anime.TotalEpisodes > 0 && anime.Ep.Number >= anime.TotalEpisodes
 	var related []tui.RelatedAnime
 	if isLast {
@@ -50,7 +50,6 @@ func RunPostPlaybackPrompt(config *KaidyConfig, configPath string, user *User, a
 	nameLang := "english"
 	themeName := "kaizen"
 	uiScale := "normal"
-	useRofi := false
 	if config != nil {
 		if strings.EqualFold(strings.TrimSpace(config.SubOrDub), "dub") {
 			subOrDub = "dub"
@@ -58,14 +57,13 @@ func RunPostPlaybackPrompt(config *KaidyConfig, configPath string, user *User, a
 		nameLang = NormalizeAnimeNameLanguage(config.AnimeNameLanguage)
 		themeName = config.Theme
 		uiScale = NormalizeUIScale(config.UIScale)
-		useRofi = config.RofiSelection
 	}
 	themeDir := ""
 	if strings.TrimSpace(configPath) != "" {
 		themeDir = filepath.Dir(os.ExpandEnv(configPath))
 	}
 
-	opts := tui.PostPlayOptions{
+	return tui.PostPlayOptions{
 		ThemeConfigDir:  themeDir,
 		Theme:           themeName,
 		UIScale:         uiScale,
@@ -79,7 +77,16 @@ func RunPostPlaybackPrompt(config *KaidyConfig, configPath string, user *User, a
 		Completed:       completed,
 		IsLastEpisode:   isLast,
 		Related:         related,
+		HasBack:         hasBack,
+		BackLabel:       backLabel,
 	}
+}
+
+// RunPostPlaybackPrompt displays the post-playback prompt (Next Episode, Replay/Resume,
+// Related Anime on last episode, Back, Back to Homepage, or Quit) and returns the chosen action.
+func RunPostPlaybackPrompt(config *KaidyConfig, configPath string, user *User, anime Anime, watchedSec, durationSec int, completed, hasBack bool, backLabel string) (tui.PostPlayResult, error) {
+	opts := BuildPostPlayOptions(config, configPath, user, anime, watchedSec, durationSec, completed, hasBack, backLabel)
+	useRofi := config != nil && config.RofiSelection
 
 	if !useRofi && term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())) {
 		res, err := tui.RunPostPlayPrompt(opts)
@@ -118,6 +125,15 @@ func runPostPlayDynamicSelect(opts tui.PostPlayOptions) (tui.PostPlayResult, err
 	}
 	selectOpts = append(selectOpts,
 		SelectionOption{Key: "replay", Label: replayLbl},
+	)
+	if opts.HasBack {
+		backLbl := "Back"
+		if lbl := strings.TrimSpace(opts.BackLabel); lbl != "" {
+			backLbl = "Back (" + lbl + ")"
+		}
+		selectOpts = append(selectOpts, SelectionOption{Key: "back", Label: backLbl})
+	}
+	selectOpts = append(selectOpts,
 		SelectionOption{Key: "home", Label: "Back to Homepage"},
 		SelectionOption{Key: "quit", Label: "Quit Kaidy"},
 	)
@@ -132,6 +148,8 @@ func runPostPlayDynamicSelect(opts tui.PostPlayOptions) (tui.PostPlayResult, err
 		return tui.PostPlayResult{Action: tui.PostPlayNext}, nil
 	case chosen.Key == "replay":
 		return tui.PostPlayResult{Action: tui.PostPlayReplay}, nil
+	case chosen.Key == "back":
+		return tui.PostPlayResult{Action: tui.PostPlayBack}, nil
 	case strings.HasPrefix(chosen.Key, "related:"):
 		idx, convErr := strconv.Atoi(strings.TrimPrefix(chosen.Key, "related:"))
 		if convErr == nil && idx >= 0 && idx < len(opts.Related) {

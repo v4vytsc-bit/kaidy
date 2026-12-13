@@ -15,6 +15,7 @@ type PostPlayAction int
 
 const (
 	PostPlayHome PostPlayAction = iota
+	PostPlayBack
 	PostPlayNext
 	PostPlayReplay
 	PostPlayRelated
@@ -36,6 +37,8 @@ type PostPlayOptions struct {
 	Completed       bool
 	IsLastEpisode   bool
 	Related         []RelatedAnime
+	HasBack         bool
+	BackLabel       string
 }
 
 // PostPlayResult carries the confirmed action and optional related anime selection.
@@ -73,6 +76,14 @@ func formatPostPlayClock(sec int) string {
 		return fmt.Sprintf("%d:%02d:%02d", h, m, s)
 	}
 	return fmt.Sprintf("%d:%02d", m, s)
+}
+
+func backOptionLabel(opts PostPlayOptions) string {
+	lbl := strings.TrimSpace(opts.BackLabel)
+	if lbl == "" {
+		return "←  Back"
+	}
+	return "←  Back (" + lbl + ")"
 }
 
 func buildPostPlayOptions(opts PostPlayOptions) []postPlayOption {
@@ -117,6 +128,9 @@ func buildPostPlayOptions(opts PostPlayOptions) []postPlayOption {
 				related: &rel,
 			})
 		}
+		if opts.HasBack {
+			out = append(out, postPlayOption{action: PostPlayBack, label: backOptionLabel(opts)})
+		}
 		out = append(out,
 			postPlayOption{action: PostPlayHome, label: "⌂  Back to Homepage"},
 			postPlayOption{action: PostPlayReplay, label: replayLabel},
@@ -128,6 +142,11 @@ func buildPostPlayOptions(opts PostPlayOptions) []postPlayOption {
 	out = append(out,
 		postPlayOption{action: PostPlayNext, label: fmt.Sprintf("▶  Play Next Episode (Ep %d · %s)", ep+1, mode)},
 		postPlayOption{action: PostPlayReplay, label: replayLabel},
+	)
+	if opts.HasBack {
+		out = append(out, postPlayOption{action: PostPlayBack, label: backOptionLabel(opts)})
+	}
+	out = append(out,
 		postPlayOption{action: PostPlayHome, label: "⌂  Back to Homepage"},
 		postPlayOption{action: PostPlayQuit, label: "✕  Quit Kaidy"},
 	)
@@ -227,7 +246,14 @@ func (m PostPlayModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "ctrl+c", "q":
 			m.result = PostPlayResult{Action: PostPlayQuit}
 			return m, tea.Quit
-		case "esc", "h", "backspace":
+		case "b", "backspace", "esc":
+			if m.opts.HasBack {
+				m.result = PostPlayResult{Action: PostPlayBack}
+			} else {
+				m.result = PostPlayResult{Action: PostPlayHome}
+			}
+			return m, tea.Quit
+		case "h":
 			m.result = PostPlayResult{Action: PostPlayHome}
 			return m, tea.Quit
 		case "n":
@@ -351,9 +377,13 @@ func (m PostPlayModel) View() string {
 		lines = append(lines, "", m.styles.Warning.Render(truncateDisplayWidth(m.notice, innerW)))
 	}
 
-	footerHint := "↑/↓ or 1-9: choose · n: next ep · r: replay · h/Esc: homepage · q: quit"
+	navHint := "h/Esc: homepage"
+	if m.opts.HasBack {
+		navHint = "b/Esc: back · h: homepage"
+	}
+	footerHint := fmt.Sprintf("↑/↓ or 1-9: choose · n: next ep · r: replay · %s · q: quit", navHint)
 	if m.opts.IsLastEpisode {
-		footerHint = "↑/↓ or 1-9: choose · r: replay · h/Esc: homepage · q: quit"
+		footerHint = fmt.Sprintf("↑/↓ or 1-9: choose · r: replay · %s · q: quit", navHint)
 	}
 	lines = append(lines, "", m.styles.Muted.Render(truncateDisplayWidth(footerHint, innerW)))
 

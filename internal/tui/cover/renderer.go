@@ -238,6 +238,17 @@ func (r *Renderer) loadImageBytes(ctx context.Context, imgURL string, requireFil
 	return data, diskPath, nil
 }
 
+// ClearCache releases in-memory encoded cover buffers while keeping disk cache files intact.
+func (r *Renderer) ClearCache() {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.cache = make(map[string]RenderedCover)
+	r.order = nil
+}
+
 // resizeImage scales src cleanly to targetW x targetH RGBA using CatmullRom.
 func resizeImage(src image.Image, targetW, targetH int) *image.RGBA {
 	if targetW < 1 {

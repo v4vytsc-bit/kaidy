@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/bubbles/progress"
+	"github.com/charmbracelet/bubbles/spinner"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
@@ -41,6 +42,7 @@ type NowPlayingOptions struct {
 	OnSeek        func(deltaSec int)
 	OnAdjustSpeed func(delta float64)
 	OnSkipSegment func()
+	OnUserExit    func(action NowPlayingAction)
 }
 
 // NowPlayingUpdateMsg pushes live MPV telemetry or status toasts into NowPlayingModel.
@@ -56,6 +58,8 @@ type NowPlayingUpdateMsg struct {
 	OpEnd         int
 	EdStart       int
 	EdEnd         int
+	Provider      string
+	StatusText    string
 	DRPStatus     string
 	Toast         string
 	ToastOnly     bool
@@ -73,6 +77,7 @@ type NowPlayingResult struct {
 type NowPlayingModel struct {
 	opts       NowPlayingOptions
 	styles     theme.Styles
+	spinner    spinner.Model
 	progress   progress.Model
 	episode    int
 	totalEps   int
@@ -81,6 +86,7 @@ type NowPlayingModel struct {
 	paused     bool
 	speed      float64
 	started    bool
+	statusText string
 	opStart    int
 	opEnd      int
 	edStart    int
@@ -113,26 +119,39 @@ func NewNowPlayingModel(opts NowPlayingOptions) NowPlayingModel {
 		opts.TrackerLabel = "Local"
 	}
 
+	styles := theme.LoadScaled(opts.ThemeConfigDir, opts.Theme, opts.UIScale)
+
 	prog := progress.New(progress.WithDefaultGradient())
 	prog.ShowPercentage = false
 	prog.Width = 52
 
+	sp := spinner.New()
+	sp.Spinner = spinner.Dot
+	sp.Style = styles.Spinner
+
 	return NowPlayingModel{
-		opts:      opts,
-		styles:    theme.LoadScaled(opts.ThemeConfigDir, opts.Theme, opts.UIScale),
-		progress:  prog,
-		episode:   ep,
-		totalEps:  opts.TotalEpisodes,
-		speed:     1.0,
-		drpStatus: opts.DRPStatus,
-		result:    NowPlayingResult{Action: NowPlayingNone},
-		width:     100,
-		height:    30,
+		opts:       opts,
+		styles:     styles,
+		spinner:    sp,
+		progress:   prog,
+		episode:    ep,
+		totalEps:   opts.TotalEpisodes,
+		speed:      1.0,
+		statusText: "RESOLVING STREAM...",
+		drpStatus:  opts.DRPStatus,
+		result:     NowPlayingResult{Action: NowPlayingNone},
+		width:      100,
+		height:     30,
 	}
 }
 
 // Init implements tea.Model.
-func (m NowPlayingModel) Init() tea.Cmd { return nil }
+func (m NowPlayingModel) Init() tea.Cmd {
+	if !m.started {
+		return m.spinner.Tick
+	}
+	return nil
+}
 
 // Result returns the user's exit action from NowPlayingModel.
 func (m NowPlayingModel) Result() NowPlayingResult { return m.result }
@@ -154,12 +173,25 @@ func (m NowPlayingModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width = msg.Width
 		m.height = msg.Height
 		return m, nil
+	case spinner.TickMsg:
+		if m.started {
+			return m, nil
+		}
+		var cmd tea.Cmd
+		m.spinner, cmd = m.spinner.Update(msg)
+		return m, cmd
 	case NowPlayingExitMsg:
 		m.result = NowPlayingResult{Action: NowPlayingNone}
 		return m, tea.Quit
 	case NowPlayingUpdateMsg:
 		if msg.Toast != "" {
 			m.toast = msg.Toast
+		}
+		if st := strings.TrimSpace(msg.StatusText); st != "" {
+			m.statusText = st
+		}
+		if prov := strings.TrimSpace(msg.Provider); prov != "" {
+			m.opts.Provider = prov
 		}
 		if msg.ToastOnly {
 			return m, nil
@@ -193,9 +225,23 @@ func (m NowPlayingModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch msg.String() {
 		case "ctrl+c", "q", "esc", "h":
 			m.result = NowPlayingResult{Action: NowPlayingStop}
+			if m.opts.OnUserExit != nil {
+				act := m.result.Action
+				return m, func() tea.Msg {
+					m.opts.OnUserExit(act)
+					return nil
+				}
+			}
 			return m, tea.Quit
 		case "n":
 			m.result = NowPlayingResult{Action: NowPlayingNext}
+			if m.opts.OnUserExit != nil {
+				act := m.result.Action
+				return m, func() tea.Msg {
+					m.opts.OnUserExit(act)
+					return nil
+				}
+			}
 			return m, tea.Quit
 		case " ", "p":
 			m.paused = !m.paused
@@ -246,7 +292,11 @@ func (m NowPlayingModel) View() string {
 
 	statusBadge := m.styles.BadgeNew.Render("▶ PLAYING")
 	if !m.started {
-		statusBadge = m.styles.Warning.Render("⏳ BUFFERING")
+		lbl := strings.TrimSpace(m.statusText)
+		if lbl == "" {
+			lbl = "BUFFERING..."
+		}
+		statusBadge = m.styles.Warning.Render(m.spinner.View() + " " + lbl)
 	} else if m.paused {
 		statusBadge = m.styles.Accent.Render("⏸ PAUSED")
 	}

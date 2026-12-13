@@ -946,6 +946,30 @@ var promptSelect = DynamicSelect
 // Tests may replace this the same way as promptSelect.
 var promptSelectOrdered = DynamicSelectPreserveOrder
 
+var (
+	interactivePromptGuardMu sync.RWMutex
+	interactivePromptGuard   func(run func())
+)
+
+// SetInteractivePromptGuard registers an optional wrapper (e.g. Bubble Tea ReleaseTerminal/RestoreTerminal)
+// around blocking interactive prompts invoked while another TUI program owns the terminal.
+func SetInteractivePromptGuard(fn func(run func())) {
+	interactivePromptGuardMu.Lock()
+	interactivePromptGuard = fn
+	interactivePromptGuardMu.Unlock()
+}
+
+func runWithInteractivePromptGuard(fn func()) {
+	interactivePromptGuardMu.RLock()
+	guard := interactivePromptGuard
+	interactivePromptGuardMu.RUnlock()
+	if guard != nil {
+		guard(fn)
+		return
+	}
+	fn()
+}
+
 func DynamicSelectWithRefresh(options []SelectionOption, refreshConfig *SelectionRefreshConfig) (SelectionOption, error) {
 	return dynamicSelectInternal(options, refreshConfig, false)
 }
@@ -1008,7 +1032,13 @@ func dynamicSelectInternal(options []SelectionOption, refreshConfig *SelectionRe
 		}(append([]SelectionOption(nil), options...))
 	}
 
-	finalModel, err := p.Run()
+	var (
+		finalModel tea.Model
+		err        error
+	)
+	runWithInteractivePromptGuard(func() {
+		finalModel, err = p.Run()
+	})
 	close(stopRefresh)
 
 	// Bubbletea may leave the terminal in raw mode; always reset cursor state.

@@ -266,9 +266,46 @@ type PlaybackRequest struct {
 	Untracked bool
 }
 
+// ViewSnapshot captures lightweight dashboard navigation state (without buffers or backend handles)
+// so returning via Post-Playback "Back" restores the previous Library or Watch search page cleanly.
+type ViewSnapshot struct {
+	ActiveTab      Tab
+	LibCatIdx      int
+	LibCursor      int
+	LibFilter      string
+	SearchQuery    string
+	SearchProvider bool
+	SearchResults  []AnimeItem
+	TableCursor    int
+	SubEpisodes    []EpisodeItem
+	DubEpisodes    []EpisodeItem
+	SubCursor      int
+	DubCursor      int
+	BrowseFocus    BrowseFocus
+	SelectedAnime  *AnimeItem
+}
+
+// BackLabel returns a concise label describing the page ViewSnapshot returns to.
+func (s *ViewSnapshot) BackLabel() string {
+	if s == nil {
+		return ""
+	}
+	if s.ActiveTab == TabLibrary {
+		return "Library"
+	}
+	if s.ActiveTab == TabBrowse {
+		if q := strings.TrimSpace(s.SearchQuery); q != "" {
+			return fmt.Sprintf("Search: %s", truncateRunes(q, 24))
+		}
+		return "Watch"
+	}
+	return ""
+}
+
 // ActionResult is returned by Run() when the user launches playback or a host flow.
 type ActionResult struct {
-	Kind     ActionKind
-	Playback *PlaybackRequest
-	Anime    *AnimeItem
+	Kind       ActionKind
+	Playback   *PlaybackRequest
+	Anime      *AnimeItem
+	ReturnView *ViewSnapshot
 }

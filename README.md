@@ -38,8 +38,8 @@
       <br/><sub><b>🔍 Watch & Episodes</b> — Default startup homepage with Sub/Dub lists & InfoBox</sub>
     </td>
     <td align="center" width="50%">
-      <img src="./assets/screenshots/library.png" alt="Watchlist Tab with Synopsis and Related Anime" />
-      <br/><sub><b>📚 Watchlist & Related Anime</b> — Tracker sync, live scores, synopsis & sequels</sub>
+      <img src="./assets/screenshots/library.png" alt="Library Tab with Synopsis and Related Anime" />
+      <br/><sub><b>📚 Library & Related Anime</b> — Tracker sync, live scores, synopsis & sequels</sub>
     </td>
   </tr>
   <tr>
@@ -64,7 +64,7 @@
 | :--- | :--- |
 | 🖥️ **Three UI Modes** | **Multi-Pane Dashboard** (`kaidy` default), **Rofi `-show-icons` Cover Grid** (`kaidy -rofi`), and **Classic Fuzzy List** (`kaidy -classic`) over one shared engine |
 | 🧭 **Interactive Setup Wizard** | First-boot **Setup Wizard** (`kaidy -setup` / <kbd>Shift</kbd>+<kbd>S</kbd>) configures tracker login (`AniList + MyAnimeList` / single / Local Only), player, theme, UI scale, Discord RPC, cover privacy & optional app icon |
-| 🛡️ **Privacy-First Defaults** | Opens on **Watch** by default so your personal **Watchlist** isn't exposed on launch, **Hide Mature / 18+ Content** & **Hide R-17+/18+ Covers** (`v` to reveal) are **ON by default**, and **Private / No-History Mode** (`kaidy -nh`) disables tracker sync, history & DRP |
+| 🛡️ **Privacy-First Defaults** | Opens on **Watch** by default so your personal **Library** isn't exposed on launch, **Hide Mature / 18+ Content** & **Hide R-17+/18+ Covers** (`v` to reveal) are **ON by default**, and **Private / No-History Mode** (`kaidy -nh`) disables tracker sync, history & DRP |
 | 🖼️ **Auto-Detected Cover Art** | Picks **Kitty Graphics**, **Sixel**, **Überzug++** (X11, Hyprland, Sway, Wayfire), **2×2 Quadrant TrueColor**, or **ASCII** automatically *(use **Konsole**, **Kitty**, **Ghostty**, **WezTerm**, or **Foot** for pixel-sharp HD covers)* |
 | 🔍 **Rich Metadata & Editing** | Action Menu (<kbd>Enter</kbd> / Click — Watch, Alt Audio, Pick Ep, Edit, `+1` Progress, Quick Status, Related, Download, Browser), **Full Entry Editor** (`E` / `u`), **Related Anime Browser** (`R`), live **Anime Title Language** (`english` / `romaji`), Age Ratings, and configurable Synopsis Source (**AniList** or **MyAnimeList**) |
 | 🔁 **Smart Post-Playback Prompt** | Closing the player window at any point never quits Kaidy unexpectedly — prompts for **Next Episode**, **Resume / Replay**, **Related Anime** (on final episode), or **Back to Homepage** |
@@ -203,7 +203,7 @@ nix run github:v4vytsc-bit/kaidy
 
 | Key | Action |
 | :--- | :--- |
-| <kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd> | Switch tabs (`Watch` · `Watchlist` · `Downloads` · `Settings`) — works even while typing |
+| <kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd> | Switch tabs (`Watch` · `Library` · `Downloads` · `Settings`) — works even while typing |
 | <kbd>Ctrl</kbd>+<kbd>D</kbd> | Jump straight to the **Downloads** tab |
 | <kbd>?</kbd> | Toggle interactive keyboard shortcut overlay |
 | <kbd>Esc</kbd> | Close modal / help · Blur search input · Step back |
@@ -224,7 +224,7 @@ nix run github:v4vytsc-bit/kaidy
 </details>
 
 <details>
-<summary><strong>📚 Watchlist Tab Shortcuts</strong></summary>
+<summary><strong>📚 Library Tab Shortcuts</strong></summary>
 
 | Key | Action |
 | :--- | :--- |
