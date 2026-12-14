@@ -1878,3 +1878,75 @@ func TestSourcesEditorEasyWebsiteTestingFlow(t *testing.T) {
 		t.Fatalf("expected clear failure screen with R: reason and URL, got:\n%s", failView)
 	}
 }
+
+func runPlaybackSessionCmds(cmd tea.Cmd) {
+	if cmd == nil {
+		return
+	}
+	msg := cmd()
+	if batch, ok := msg.(tea.BatchMsg); ok {
+		for _, sub := range batch {
+			runPlaybackSessionCmds(sub)
+		}
+	}
+}
+
+func TestPlaybackSessionModelNextKeyAndCustomBinding(t *testing.T) {
+	var actions []NowPlayingAction
+	sm := NewPlaybackSessionModel(NowPlayingOptions{
+		Title:         "Girls Beyond the Wasteland",
+		Episode:       2,
+		TotalEpisodes: 12,
+		OnUserExit:    func(a NowPlayingAction) { actions = append(actions, a) },
+	})
+
+	next, cmd := sm.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("n")})
+	sm = next.(PlaybackSessionModel)
+	if sm.stage != playbackStageTransition || !strings.Contains(sm.View(), "Loading next episode...") {
+		t.Fatalf("expected transition view with next episode notice on 'n', got stage=%v:\n%s", sm.stage, sm.View())
+	}
+	runPlaybackSessionCmds(cmd)
+	if len(actions) != 1 || actions[0] != NowPlayingNext {
+		t.Fatalf("expected OnUserExit(NowPlayingNext) on 'n', got %v", actions)
+	}
+
+	// On the final episode, 'n' shows "Loading related anime...".
+	smLast := NewPlaybackSessionModel(NowPlayingOptions{
+		Title:         "Girls Beyond the Wasteland",
+		Episode:       12,
+		TotalEpisodes: 12,
+		OnUserExit:    func(a NowPlayingAction) {},
+	})
+	nextLast, _ := smLast.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("n")})
+	smLast = nextLast.(PlaybackSessionModel)
+	if smLast.stage != playbackStageTransition || !strings.Contains(smLast.View(), "Loading related anime...") {
+		t.Fatalf("expected transition view with related anime notice on final episode 'n', got stage=%v:\n%s", smLast.stage, smLast.View())
+	}
+
+	// Custom NowPlayNext binding ignores 'n' and triggers transition + NowPlayingNext on custom key 'x'.
+	actions = nil
+	keys := DefaultKeyBindings()
+	keys.NowPlayNext = "x"
+	smCustom := NewPlaybackSessionModel(NowPlayingOptions{
+		Title:         "Girls Beyond the Wasteland",
+		Episode:       2,
+		TotalEpisodes: 12,
+		Keys:          keys,
+		OnUserExit:    func(a NowPlayingAction) { actions = append(actions, a) },
+	})
+	nextIgnored, _ := smCustom.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("n")})
+	smCustom = nextIgnored.(PlaybackSessionModel)
+	if smCustom.stage != playbackStageNowPlaying || len(actions) != 0 {
+		t.Fatalf("expected 'n' not to trigger transition when NowPlayNext is 'x', got stage=%v actions=%v", smCustom.stage, actions)
+	}
+
+	nextCustom, cmdCustom := smCustom.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
+	smCustom = nextCustom.(PlaybackSessionModel)
+	if smCustom.stage != playbackStageTransition || !strings.Contains(smCustom.View(), "Loading next episode...") {
+		t.Fatalf("expected transition view on custom key 'x', got stage=%v:\n%s", smCustom.stage, smCustom.View())
+	}
+	runPlaybackSessionCmds(cmdCustom)
+	if len(actions) != 1 || actions[0] != NowPlayingNext {
+		t.Fatalf("expected OnUserExit(NowPlayingNext) on custom key 'x', got %v", actions)
+	}
+}

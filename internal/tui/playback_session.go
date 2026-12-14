@@ -157,13 +157,26 @@ func (m PlaybackSessionModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch m.stage {
 	case playbackStageNowPlaying:
 		if keyMsg, ok := msg.(tea.KeyMsg); ok {
-			switch keyMsg.String() {
-			case "ctrl+c", "q", "esc", "h", "n":
+			key := keyMsg.String()
+			nextKey := strings.TrimSpace(m.np.opts.Keys.NowPlayNext)
+			if nextKey == "" {
+				nextKey = "n"
+			}
+			switch {
+			case key == "ctrl+c" || key == "q" || key == "esc" || key == "h":
 				m.stage = playbackStageTransition
-				if keyMsg.String() == "n" {
-					m.notice = "Loading next episode..."
+				m.notice = "Stopping player..."
+				npNext, cmd := m.np.Update(keyMsg)
+				if npM, ok := npNext.(NowPlayingModel); ok {
+					m.np = npM
+				}
+				return m, tea.Batch(cmd, m.spinner.Tick)
+			case key == nextKey:
+				m.stage = playbackStageTransition
+				if m.np.totalEps > 0 && m.np.episode >= m.np.totalEps {
+					m.notice = "Loading related anime..."
 				} else {
-					m.notice = "Stopping player..."
+					m.notice = "Loading next episode..."
 				}
 				npNext, cmd := m.np.Update(keyMsg)
 				if npM, ok := npNext.(NowPlayingModel); ok {

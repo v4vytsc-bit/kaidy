@@ -1184,6 +1184,50 @@ sessionLoop:
 				promptErr error
 			)
 
+			syncEpisodeCompletion := func(epNum, durSec int, isLastEpisode bool) {
+				if anime.Ep.IsCompleted {
+					return
+				}
+				anime.Ep.IsCompleted = true
+				if !internal.IsPrivateSession() && anime.AnilistId > 0 {
+					_ = internal.LocalUpdateAnime(databaseFile, anime.AnilistId, anime.ProviderId, epNum, 0, internal.ConvertSecondsToMinutes(durSec), internal.GetAnimeName(anime), internal.CurrentAnimeProviderName(&anime))
+				}
+				if !internal.IsPrivateSession() && !anime.Rewatching && !anime.SkipRemoteSync && anime.AnilistId > 0 {
+					internal.ApplyLocalProgressToUserList(&user, anime.AnilistId, epNum, anime.TotalEpisodes)
+					refreshList := func(syncErr error) {
+						if syncErr == nil && user.ListSync != nil {
+							go func(cfg internal.KaidyConfig, uCopy internal.User) {
+								_ = internal.RefreshUserAnimeList(&cfg, &uCopy)
+							}(userKaidyConfig, internal.User{
+								Token:    user.Token,
+								Username: user.Username,
+								Id:       user.Id,
+								ListSync: user.ListSync,
+							})
+						}
+					}
+					if isLastEpisode {
+						syncErr := internal.UpdateAnimeProgressOrdered(user.Token, anime.AnilistId, epNum, 20*time.Second)
+						refreshList(syncErr)
+					} else {
+						internal.QueueAnimeProgress(user.Token, anime.AnilistId, epNum, refreshList)
+					}
+				}
+				if isLastEpisode {
+					if !anime.Rewatching && userKaidyConfig.ScoreOnCompletion {
+						if updatedAnime, fetchErr := internal.GetAnimeDataByID(anime.AnilistId, user.Token); fetchErr == nil {
+							anime.IsAiring = updatedAnime.IsAiring
+						}
+						if !anime.IsAiring {
+							internal.HandleLastEpisodeCompletion(&userKaidyConfig, &anime, user.Token)
+						}
+					}
+					if !internal.IsPrivateSession() && anime.AnilistId > 0 {
+						internal.LocalDeleteAnime(databaseFile, anime.AnilistId, anime.ProviderId)
+					}
+				}
+			}
+
 			finalizeEpisodeCleanup := func() bool {
 				internal.ExitMPV(anime.Ep.Player.SocketPath)
 				internal.ResetMPVPlaylistState()
@@ -1204,43 +1248,13 @@ sessionLoop:
 					}
 				}
 
+				if userWantedNext.Load() {
+					endReason.Completed = true
+				}
+
 				isLastEpisode := anime.TotalEpisodes > 0 && anime.Ep.Number >= anime.TotalEpisodes
 				if endReason.Completed {
-					anime.Ep.IsCompleted = true
-					if !internal.IsPrivateSession() && anime.AnilistId > 0 {
-						_ = internal.LocalUpdateAnime(databaseFile, anime.AnilistId, anime.ProviderId, anime.Ep.Number, 0, internal.ConvertSecondsToMinutes(endReason.DurationSec), internal.GetAnimeName(anime), internal.CurrentAnimeProviderName(&anime))
-					}
-					if !anime.Rewatching && !anime.SkipRemoteSync && anime.AnilistId > 0 {
-						internal.ApplyLocalProgressToUserList(&user, anime.AnilistId, anime.Ep.Number, anime.TotalEpisodes)
-						if isLastEpisode {
-							_ = internal.UpdateAnimeProgressOrdered(user.Token, anime.AnilistId, anime.Ep.Number, 20*time.Second)
-						} else {
-							internal.QueueAnimeProgress(user.Token, anime.AnilistId, anime.Ep.Number, nil)
-						}
-						if !internal.IsPrivateSession() && user.ListSync != nil {
-							go func(cfg internal.KaidyConfig, uCopy internal.User) {
-								_ = internal.RefreshUserAnimeList(&cfg, &uCopy)
-							}(userKaidyConfig, internal.User{
-								Token:    user.Token,
-								Username: user.Username,
-								Id:       user.Id,
-								ListSync: user.ListSync,
-							})
-						}
-					}
-					if isLastEpisode {
-						if !anime.Rewatching && userKaidyConfig.ScoreOnCompletion {
-							if updatedAnime, fetchErr := internal.GetAnimeDataByID(anime.AnilistId, user.Token); fetchErr == nil {
-								anime.IsAiring = updatedAnime.IsAiring
-							}
-							if !anime.IsAiring {
-								internal.HandleLastEpisodeCompletion(&userKaidyConfig, &anime, user.Token)
-							}
-						}
-						if !internal.IsPrivateSession() && anime.AnilistId > 0 {
-							internal.LocalDeleteAnime(databaseFile, anime.AnilistId, anime.ProviderId)
-						}
-					}
+					syncEpisodeCompletion(anime.Ep.Number, endReason.DurationSec, isLastEpisode)
 				} else if !internal.IsPrivateSession() && anime.AnilistId > 0 && endReason.WatchedSec > 0 {
 					_ = internal.LocalUpdateAnime(databaseFile, anime.AnilistId, anime.ProviderId, anime.Ep.Number, endReason.WatchedSec, internal.ConvertSecondsToMinutes(endReason.DurationSec), internal.GetAnimeName(anime), internal.CurrentAnimeProviderName(&anime))
 				}
@@ -1375,6 +1389,9 @@ sessionLoop:
 
 			switch postRes.Action {
 			case tui.PostPlayNext:
+				if !anime.Ep.IsCompleted {
+					syncEpisodeCompletion(anime.Ep.Number, endReason.DurationSec, false)
+				}
 				anime.Ep.Number++
 				anime.Ep.Started = false
 				anime.Ep.IsCompleted = false
@@ -1384,18 +1401,6 @@ sessionLoop:
 				anime.Ep.Player.SocketPath = ""
 
 				anime.Ep.Links = nil
-				if !internal.ConsumePrefetchedNextEpisode(&anime) {
-					links, _, lErr := internal.GetEpisodeURLForPlayback(userKaidyConfig, anime.ProviderId, anime.Ep.Number)
-					if lErr != nil || len(links) == 0 {
-						internal.Log(fmt.Sprintf("Failed to load next episode %d links: %v", anime.Ep.Number, lErr))
-						internal.KaidyOut(fmt.Sprintf("Could not load Episode %d links; returning to homepage.", anime.Ep.Number))
-						if !internal.IsPrivateSession() {
-							databaseAnimes = internal.LocalGetAllAnime(databaseFile)
-						}
-						break episodeLoop
-					}
-					anime.Ep.Links = links
-				}
 				if !internal.IsPrivateSession() && anime.AnilistId > 0 {
 					_ = internal.LocalUpdateAnime(databaseFile, anime.AnilistId, anime.ProviderId, anime.Ep.Number, 0, 0, internal.GetAnimeName(anime), internal.CurrentAnimeProviderName(&anime))
 				}
@@ -1414,16 +1419,6 @@ sessionLoop:
 				anime.Ep.Duration = 0
 				anime.Ep.Player.SocketPath = ""
 				anime.Ep.Links = nil
-				links, _, lErr := internal.GetEpisodeURLForPlayback(userKaidyConfig, anime.ProviderId, anime.Ep.Number)
-				if lErr != nil || len(links) == 0 {
-					internal.Log(fmt.Sprintf("Failed to load replay episode %d links: %v", anime.Ep.Number, lErr))
-					internal.KaidyOut(fmt.Sprintf("Could not reload Episode %d links; returning to homepage.", anime.Ep.Number))
-					if !internal.IsPrivateSession() {
-						databaseAnimes = internal.LocalGetAllAnime(databaseFile)
-					}
-					break episodeLoop
-				}
-				anime.Ep.Links = links
 				continue episodeLoop
 
 			case tui.PostPlayRelated:
