@@ -230,7 +230,9 @@ func KaidyOut(data interface{}) {
 		userKaidyConfig = &KaidyConfig{}
 	}
 	if !userKaidyConfig.RofiSelection {
-		fmt.Println(fmt.Sprintf("%v", data))
+		msg := fmt.Sprintf("%v", data)
+		recordPromptBanner(msg)
+		fmt.Println(msg)
 	} else {
 		switch runtime.GOOS {
 		case "windows":
@@ -432,17 +434,10 @@ updateOptionLoop:
 						currentProgress = strconv.Itoa(selectedAnilistAnime.Progress)
 					}
 
-					var progress string
-					if userKaidyConfig.RofiSelection {
-						progress, err = GetUserInputFromRofi(fmt.Sprintf("Current progress: %s - Enter new progress (episode number)", currentProgress))
-						if err != nil {
-							Log(fmt.Sprintf("Failed to get progress input: %v", err))
-							ExitKaidy(fmt.Errorf("Failed to get progress input"))
-						}
-					} else {
-						KaidyOut(fmt.Sprintf("Current progress: %s", currentProgress))
-						KaidyOut("Enter new progress (episode number):")
-						fmt.Scanln(&progress)
+					progress, err := promptText(userKaidyConfig, fmt.Sprintf("Current progress: %s\nEnter new progress (episode number):", currentProgress), false)
+					if err != nil {
+						Log(fmt.Sprintf("Failed to get progress input: %v", err))
+						ExitKaidy(fmt.Errorf("Failed to get progress input"))
 					}
 
 					progressNum, err := parseNonNegativeIntInput(progress, "progress")
@@ -1203,19 +1198,12 @@ func SetupKaidy(userKaidyConfig *KaidyConfig, anime *Anime, user *User, database
 			}
 		} else if anime.TotalEpisodes < anime.Ep.Number { // Handle weird cases
 			Log(fmt.Sprintf("Weird case: anime.TotalEpisodes < anime.Ep.Number: %v < %v", anime.TotalEpisodes, anime.Ep.Number))
-			var answer string
-			if userKaidyConfig.RofiSelection {
-				userInput, err := GetUserInputFromRofi("Would like to start the anime from beginning? (y/n)")
-				if err != nil {
-					Log("Error getting user input: " + err.Error())
-					ExitKaidy(fmt.Errorf("Error getting user input: " + err.Error()))
-				}
-				answer = userInput
-			} else {
-				fmt.Printf("Would like to start the anime from beginning? (y/n)\n")
-				fmt.Scanln(&answer)
-			}
-			if isAffirmativeAnswer(answer) {
+			SetNextPromptHeader("Episode Range", fmt.Sprintf("%s has %d total episodes. Start from Episode 1?", GetAnimeName(*anime), anime.TotalEpisodes))
+			selected, err := promptSelectOrdered([]SelectionOption{
+				{Key: "yes", Label: "Yes, start from Episode 1"},
+				{Key: "no", Label: fmt.Sprintf("No, start from Episode %d", anime.TotalEpisodes)},
+			})
+			if err == nil && selected.Key == "yes" {
 				anime.Ep.Number = 1
 			} else {
 				anime.Ep.Number = anime.TotalEpisodes
@@ -1255,7 +1243,7 @@ func handleUnreleasedAnime(userKaidyConfig *KaidyConfig, user *User, anime *Anim
 		title = strconv.Itoa(entry.Media.ID)
 	}
 
-	KaidyOut(fmt.Sprintf("%s is not released yet.", title))
+	SetNextPromptHeader("Unreleased Anime", fmt.Sprintf("%s is not released yet.", title))
 	options := []SelectionOption{}
 	if UsesRemoteTracking(userKaidyConfig) {
 		options = append(options, SelectionOption{Key: "planning", Label: "Add to Plan to Watch"})
@@ -1782,7 +1770,7 @@ func HandleLastEpisodeCompletion(userKaidyConfig *KaidyConfig, anime *Anime, use
 	canWriteRemote := ShouldWriteRemoteTracking(userKaidyConfig, anime)
 
 	if userKaidyConfig.ScoreOnCompletion && !anime.IsAiring && canWriteRemote {
-		KaidyOut("You've completed this anime! Would you like to rate it?")
+		SetNextPromptHeader("Series Completed", fmt.Sprintf("You've completed %s! Would you like to rate it?", GetAnimeName(*anime)))
 
 		scoreOptions := []SelectionOption{
 			{Key: "yes", Label: "Yes, rate this anime"},
@@ -1879,7 +1867,7 @@ func handleSequelCheck(userKaidyConfig *KaidyConfig, anime *Anime, userToken str
 }
 
 func selectSequel(userKaidyConfig *KaidyConfig, sequels []SequelInfo) (*SequelInfo, bool) {
-	KaidyOut("Multiple sequels found.")
+	SetNextPromptHeader("Multiple Sequels Found", "Choose a sequel to inspect or skip.")
 	options := make([]SelectionOption, 0, len(sequels)+1)
 	for i := range sequels {
 		title := sequelDisplayTitle(userKaidyConfig, &sequels[i])
@@ -1937,11 +1925,11 @@ func promptSequelAction(userKaidyConfig *KaidyConfig, sequel *SequelInfo, userTo
 		sequelStatus, isInList = FindSequelInAnimeList(userAnimeList, sequel.ID)
 	}
 
+	sequelHeader := fmt.Sprintf("Sequel found: %s", sequelTitle)
 	if isInList {
-		KaidyOut(fmt.Sprintf("Sequel found: %s (%s)", sequelTitle, sequelStatus))
-	} else {
-		KaidyOut(fmt.Sprintf("Sequel found: %s", sequelTitle))
+		sequelHeader = fmt.Sprintf("Sequel found: %s (%s)", sequelTitle, sequelStatus)
 	}
+	SetNextPromptHeader("Sequel Available", sequelHeader)
 
 	options := []SelectionOption{}
 	if sequel.Status != "NOT_YET_RELEASED" {

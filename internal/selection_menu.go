@@ -17,9 +17,11 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/v4vytsc-bit/kaidy/internal/theme"
+	"golang.org/x/term"
 )
 
-// Model represents the application state for the selection prompt
+// Model represents the application state for the themed Bubble Tea selection modal.
 type Model struct {
 	filter         string
 	filterActive   bool // when VimKeys is on: true after "/" enters search mode
@@ -32,6 +34,10 @@ type Model struct {
 	addNewOption   bool
 	isHomeMenu     bool // If true, ESC quits; if false, ESC goes back
 	preserveOrder  bool // skip alphabetical sort (action menus with a fixed priority)
+	title          string
+	subtitle       string
+	styles         theme.Styles
+	stylesLoaded   bool
 }
 
 type optionsRefreshedMsg struct {
@@ -49,42 +55,144 @@ type PreviewSelectionRefreshConfig struct {
 }
 
 var (
-	// Style definitions
-	titleStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#7CB9E8")). // Light blue
-			Bold(true)
-
-	filterLabelStyle = lipgloss.NewStyle().
-				Foreground(lipgloss.Color("#FF69B4")). // Hot pink
-				Bold(true)
-
-	filterTextStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#98FB98")) // Pale green
-
-	selectedItemStyle = lipgloss.NewStyle().
-				Foreground(lipgloss.Color("#FFFFFF")). // White text
-				Background(lipgloss.Color("#4A90E2")). // Softer blue background
-				Bold(true).
-				Padding(0, 1).
-				Border(lipgloss.NormalBorder(), false, false, false, true). // Left border only
-				BorderForeground(lipgloss.Color("#FFFFFF"))                 // White border
-
-	regularItemStyle = lipgloss.NewStyle().
-				Foreground(lipgloss.Color("#E6E6FA")). // Light lavender
-				Padding(0, 1)
-
-	noMatchesStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#FF6B6B")). // Coral red
-			Italic(true)
-
-	quitHintStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#FFD700")) // Gold
-
-	newEpisodeItemStyle = lipgloss.NewStyle().
-				Foreground(lipgloss.Color("#4CAF50")) // Green
-
 	rofiNewEpisodeColor = "#4CAF50"
+
+	promptHeaderMu       sync.Mutex
+	pendingPromptTitle   string
+	pendingPromptSub     string
+	pendingPromptExpires time.Time
+	lastBannerText       string
+	lastBannerExpires    time.Time
 )
+
+// SetNextPromptHeader sets the title and subtitle shown by the next selection modal.
+func SetNextPromptHeader(title, subtitle string) {
+	promptHeaderMu.Lock()
+	pendingPromptTitle = strings.TrimSpace(title)
+	pendingPromptSub = strings.TrimSpace(subtitle)
+	pendingPromptExpires = time.Now().Add(5 * time.Second)
+	promptHeaderMu.Unlock()
+}
+
+func recordPromptBanner(msg string) {
+	msg = strings.TrimSpace(msg)
+	if msg == "" {
+		return
+	}
+	promptHeaderMu.Lock()
+	lastBannerText = msg
+	lastBannerExpires = time.Now().Add(3 * time.Second)
+	promptHeaderMu.Unlock()
+}
+
+func consumeNextPromptHeader() (string, string) {
+	promptHeaderMu.Lock()
+	defer promptHeaderMu.Unlock()
+	now := time.Now()
+	title := ""
+	sub := ""
+	if pendingPromptTitle != "" || pendingPromptSub != "" {
+		if now.Before(pendingPromptExpires) {
+			title = pendingPromptTitle
+			sub = pendingPromptSub
+		}
+		pendingPromptTitle = ""
+		pendingPromptSub = ""
+		pendingPromptExpires = time.Time{}
+	}
+	if sub == "" && lastBannerText != "" && now.Before(lastBannerExpires) {
+		sub = lastBannerText
+	}
+	lastBannerText = ""
+	lastBannerExpires = time.Time{}
+	if title == "" {
+		title = "Select"
+	}
+	return title, sub
+}
+
+func loadActiveThemeStyles() theme.Styles {
+	configDir := ""
+	if strings.TrimSpace(GlobalConfigPath) != "" {
+		configDir = filepath.Dir(os.ExpandEnv(GlobalConfigPath))
+	}
+	themeName, uiScale := "", ""
+	if cfg := GetGlobalConfig(); cfg != nil {
+		themeName = cfg.Theme
+		uiScale = cfg.UIScale
+	}
+	return theme.LoadScaled(configDir, themeName, uiScale)
+}
+
+func (m *Model) activeStyles() theme.Styles {
+	if !m.stylesLoaded {
+		m.styles = loadActiveThemeStyles()
+		m.stylesLoaded = true
+	}
+	return m.styles
+}
+
+func truncateModalCells(s string, maxCells int) string {
+	if maxCells <= 0 {
+		return ""
+	}
+	if lipgloss.Width(s) <= maxCells {
+		return s
+	}
+	if maxCells == 1 {
+		return "…"
+	}
+	var b strings.Builder
+	w := 0
+	for _, r := range s {
+		rw := lipgloss.Width(string(r))
+		if w+rw+1 > maxCells {
+			break
+		}
+		b.WriteRune(r)
+		w += rw
+	}
+	b.WriteRune('…')
+	return b.String()
+}
+
+func wrapPlainLines(text string, width, maxLines int) []string {
+	text = strings.TrimSpace(ansiStrip.ReplaceAllString(text, ""))
+	if text == "" || width <= 0 {
+		return nil
+	}
+	var lines []string
+	for _, para := range strings.Split(text, "\n") {
+		para = strings.TrimSpace(para)
+		if para == "" {
+			continue
+		}
+		words := strings.Fields(para)
+		cur := ""
+		for _, w := range words {
+			if cur == "" {
+				cur = truncateModalCells(w, width)
+				continue
+			}
+			cand := cur + " " + w
+			if lipgloss.Width(cand) <= width {
+				cur = cand
+			} else {
+				lines = append(lines, cur)
+				cur = truncateModalCells(w, width)
+			}
+		}
+		if cur != "" {
+			lines = append(lines, cur)
+		}
+	}
+	if maxLines > 0 && len(lines) > maxLines {
+		trimmed := append([]string(nil), lines[:maxLines]...)
+		trimmed[maxLines-1] = truncateModalCells(trimmed[maxLines-1]+" …", width)
+		return trimmed
+	}
+	return lines
+}
 
 // Init initializes the model
 func (m Model) Init() tea.Cmd {
@@ -145,6 +253,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case optionsRefreshedMsg:
 		m.replaceOptions(msg.options)
 		return m, nil
+	case tea.MouseMsg:
+		return m, m.handleMouse(msg)
 	case tea.KeyMsg:
 		key := msg.String()
 
@@ -286,69 +396,197 @@ func (m *Model) replaceOptions(options []SelectionOption) {
 	}
 }
 
-// View renders the UI and only shows as many options as fit in the terminal
-func (m Model) View() string {
-	var b strings.Builder
-
-	// Display the search prompt and filter with colors
-	if VimKeysEnabled(nil) {
-		if m.filterActive {
-			b.WriteString(titleStyle.Render("Search") + " (type query · arrows move · Enter: select · Esc: normal):\n")
-			b.WriteString(filterLabelStyle.Render("/") +
-				filterTextStyle.Render(m.filter+"▌") + "\n\n")
-		} else {
-			b.WriteString(titleStyle.Render("Select") + " (hjkl/arrows · / search · Enter · Esc):\n")
-			if m.filter != "" {
-				b.WriteString(filterLabelStyle.Render("Filter: ") +
-					filterTextStyle.Render(m.filter) + "\n\n")
-			} else {
-				b.WriteString(quitHintStyle.Render("Press / to search") + "\n\n")
-			}
-		}
-	} else {
-		b.WriteString(titleStyle.Render("Search") + " (Press " +
-			quitHintStyle.Render("Ctrl+C") + " to quit):\n")
-		b.WriteString(filterLabelStyle.Render("Filter: ") +
-			filterTextStyle.Render(m.filter) + "\n\n")
-	}
-
-	if len(m.filteredKeys) == 0 {
-		b.WriteString(noMatchesStyle.Render("No matches found.") + "\n")
-	} else {
-		visibleItems := m.visibleItemsCount()
-		start := m.scrollOffset
-		end := start + visibleItems
-		if end > len(m.filteredKeys) {
-			end = len(m.filteredKeys)
-		}
-
-		// Render the options within the visible range
-		for i := start; i < end; i++ {
-			label := m.filteredKeys[i].Label
-
-			if i == m.selected {
-				if m.filteredKeys[i].HasNewEpisodes {
-					b.WriteString(newEpisodeItemStyle.Render(" [NEW]") + selectedItemStyle.Render(label) + "\n")
-				} else {
-					b.WriteString(selectedItemStyle.Render(label) + "\n")
-				}
-			} else if m.filteredKeys[i].HasNewEpisodes {
-				b.WriteString(newEpisodeItemStyle.Render(" [NEW]") + regularItemStyle.Render(label) + "\n")
-			} else {
-				b.WriteString(regularItemStyle.Render(label) + "\n")
-			}
-		}
-	}
-
-	return b.String()
+type modalLayoutInfo struct {
+	width          int
+	height         int
+	boxW           int
+	innerW         int
+	subLines       []string
+	listLineOffset int // index inside rendered content lines where option start row sits
+	start          int
+	end            int
 }
 
-// visibleItemsCount calculates how many options fit in the terminal
+func (m *Model) layoutInfo() modalLayoutInfo {
+	w := m.terminalWidth
+	if w <= 0 {
+		w = 100
+	}
+	h := m.terminalHeight
+	if h <= 0 {
+		h = 30
+	}
+	boxW := 78
+	if w-6 < boxW {
+		boxW = w - 6
+	}
+	if boxW < 42 {
+		boxW = 42
+	}
+	innerW := boxW - 6
+	if innerW < 20 {
+		innerW = 20
+	}
+
+	maxSub := 4
+	if h >= 28 {
+		maxSub = 6
+	}
+	subLines := wrapPlainLines(m.subtitle, innerW, maxSub)
+
+	// Header(1) + subLines + blank(1 when subLines) + Filter(1) + blank(1)
+	listOffset := 1 + len(subLines) + 2
+	if len(subLines) > 0 {
+		listOffset++
+	}
+
+	visible := m.visibleItemsCount()
+	if m.terminalHeight <= 0 {
+		visible = 12
+	}
+	start := m.scrollOffset
+	if start < 0 {
+		start = 0
+	}
+	end := start + visible
+	if end > len(m.filteredKeys) {
+		end = len(m.filteredKeys)
+	}
+
+	return modalLayoutInfo{
+		width:          w,
+		height:         h,
+		boxW:           boxW,
+		innerW:         innerW,
+		subLines:       subLines,
+		listLineOffset: listOffset,
+		start:          start,
+		end:            end,
+	}
+}
+
+func (m *Model) renderBoxContent(styles theme.Styles, layout modalLayoutInfo) (string, int) {
+	titleText := strings.TrimSpace(m.title)
+	if titleText == "" {
+		titleText = "Select"
+	}
+	header := "KAIDY · " + titleText
+	lines := []string{
+		styles.PaneTitle.Render(truncateModalCells(header, layout.innerW)),
+	}
+	if len(layout.subLines) > 0 {
+		for _, sl := range layout.subLines {
+			lines = append(lines, styles.Muted.Render(sl))
+		}
+		lines = append(lines, "")
+	}
+
+	if VimKeysEnabled(nil) {
+		if m.filterActive {
+			lines = append(lines, styles.Accent.Render("/ "+truncateModalCells(m.filter+"▌", layout.innerW-2)))
+		} else if m.filter != "" {
+			lines = append(lines, styles.Muted.Render("Filter: ")+styles.Foreground.Render(truncateModalCells(m.filter, layout.innerW-8)))
+		} else {
+			lines = append(lines, styles.Muted.Render("Press / to filter"))
+		}
+	} else {
+		if m.filter != "" {
+			lines = append(lines, styles.Accent.Render("Filter: ")+styles.Foreground.Render(truncateModalCells(m.filter+"▌", layout.innerW-8)))
+		} else {
+			lines = append(lines, styles.Muted.Render("Type to filter options..."))
+		}
+	}
+	lines = append(lines, "")
+
+	rowsShown := 0
+	if len(m.filteredKeys) == 0 {
+		lines = append(lines, styles.Warning.Render("No matches found."))
+		rowsShown = 1
+	} else {
+		for i := layout.start; i < layout.end; i++ {
+			opt := m.filteredKeys[i]
+			prefix := " "
+			if i == m.selected {
+				prefix = "▸"
+			}
+			newTag := ""
+			if opt.HasNewEpisodes {
+				newTag = "[NEW] "
+			}
+			labelText := truncateModalCells(fmt.Sprintf("%s %s%s", prefix, newTag, opt.Label), layout.innerW)
+			switch {
+			case i == m.selected:
+				lines = append(lines, styles.TableSelected.Width(layout.innerW).Render(labelText))
+			case opt.HasNewEpisodes:
+				lines = append(lines, styles.BadgeNew.Width(layout.innerW).Render(labelText))
+			default:
+				lines = append(lines, styles.Foreground.Width(layout.innerW).Render(labelText))
+			}
+			rowsShown++
+		}
+	}
+
+	footerParts := []string{}
+	if len(m.filteredKeys) > rowsShown && rowsShown > 0 {
+		footerParts = append(footerParts, fmt.Sprintf("%d–%d of %d", layout.start+1, layout.end, len(m.filteredKeys)))
+	}
+	if VimKeysEnabled(nil) {
+		footerParts = append(footerParts, "↑/↓ or j/k: move", "/: filter", "Enter/Click: select", "Esc: back")
+	} else {
+		footerParts = append(footerParts, "↑/↓ or scroll: move", "Enter/Click: select", "Esc: back")
+	}
+	lines = append(lines, "", styles.Muted.Render(truncateModalCells(strings.Join(footerParts, "  •  "), layout.innerW)))
+
+	box := styles.ModalBox.Width(layout.boxW).Render(strings.Join(lines, "\n"))
+	return box, lipgloss.Height(box)
+}
+
+func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
+	if msg.Action != tea.MouseActionPress {
+		return nil
+	}
+	switch msg.Button {
+	case tea.MouseButtonWheelUp:
+		m.moveSelectionUp()
+		return nil
+	case tea.MouseButtonWheelDown:
+		m.moveSelectionDown()
+		return nil
+	case tea.MouseButtonLeft:
+		styles := m.activeStyles()
+		layout := m.layoutInfo()
+		_, boxH := m.renderBoxContent(styles, layout)
+		topY := max(0, (layout.height-boxH)/2)
+		frameTop := styles.ModalBox.GetBorderTopSize() + styles.ModalBox.GetPaddingTop()
+		firstOptionY := topY + frameTop + layout.listLineOffset
+		rel := msg.Y - firstOptionY
+		if rel >= 0 && layout.start+rel < layout.end {
+			m.selected = layout.start + rel
+			return m.confirmSelection()
+		}
+	}
+	return nil
+}
+
+// View renders Kaidy's centered, theme-matched modal selection prompt.
+func (m Model) View() string {
+	styles := (&m).activeStyles()
+	layout := (&m).layoutInfo()
+	box, _ := (&m).renderBoxContent(styles, layout)
+	return lipgloss.Place(layout.width, layout.height, lipgloss.Center, lipgloss.Center, box)
+}
+
+// visibleItemsCount calculates how many options fit inside the modal box.
 func (m Model) visibleItemsCount() int {
-	// Leave space for the filter and other UI elements
-	count := m.terminalHeight - 4 // Adjust this number based on your terminal layout
+	if m.terminalHeight <= 0 {
+		return 1
+	}
+	count := m.terminalHeight - 14
 	if count < 1 {
 		return 1
+	}
+	if count > 14 {
+		return 14
 	}
 	return count
 }
@@ -997,15 +1235,27 @@ func dynamicSelectInternal(options []SelectionOption, refreshConfig *SelectionRe
 		}
 	}
 
+	title, subtitle := consumeNextPromptHeader()
 	model := &Model{
-		allOptions:    cleanOptions,
-		isHomeMenu:    isHomeMenu,
-		addNewOption:  hasAddNew,
-		preserveOrder: preserveOrder,
+		allOptions:     cleanOptions,
+		isHomeMenu:     isHomeMenu,
+		addNewOption:   hasAddNew,
+		preserveOrder:  preserveOrder,
+		title:          title,
+		subtitle:       subtitle,
+		styles:         loadActiveThemeStyles(),
+		stylesLoaded:   true,
+		terminalWidth:  100,
+		terminalHeight: 30,
 	}
 	model.filterOptions()
 
-	p := tea.NewProgram(model)
+	var p *tea.Program
+	if term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())) {
+		p = tea.NewProgram(model, tea.WithAltScreen(), tea.WithMouseCellMotion())
+	} else {
+		p = tea.NewProgram(model)
+	}
 	stopRefresh := make(chan struct{})
 
 	if refreshConfig != nil && refreshConfig.Updates != nil {

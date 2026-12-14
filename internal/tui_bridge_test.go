@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/v4vytsc-bit/kaidy/internal/tui"
 )
@@ -602,5 +605,156 @@ func TestSearchTrackedHidesUnreleasedWhileRelatedKeepsThem(t *testing.T) {
 	}
 	if len(det.Related) != 1 || det.Related[0].AnilistID != 990001 || det.Related[0].Status != "NOT_YET_RELEASED" {
 		t.Fatalf("expected NOT_YET_RELEASED sequel preserved in Related Anime, got %+v", det.Related)
+	}
+}
+
+func TestPreparePlaybackFromTUIWritesCorrectHistoryColumns(t *testing.T) {
+	storageDir := t.TempDir()
+	cfg := KaidyConfig{
+		StoragePath:       storageDir,
+		AnimeNameLanguage: "english",
+		SubOrDub:          "sub",
+	}
+	var db []Anime
+	var out Anime
+
+	err := PreparePlaybackFromTUI(&cfg, &tui.PlaybackRequest{
+		Anime: tui.AnimeItem{
+			AnilistID:     154587,
+			Title:         "Frieren",
+			EnglishTitle:  "Frieren",
+			TotalEpisodes: 28,
+			ProviderID:    "frieren-123",
+			ProviderName:  "anipm",
+		},
+		Episode: tui.EpisodeItem{Number: 4, Mode: "sub"},
+	}, &out, nil, &db)
+	if err != nil {
+		t.Fatalf("PreparePlaybackFromTUI failed: %v", err)
+	}
+
+	historyPath := filepath.Join(storageDir, "kaidy_history.txt")
+	entries := LocalGetAllAnime(historyPath)
+	if len(entries) != 1 {
+		t.Fatalf("expected 1 history entry, got %d", len(entries))
+	}
+	if entries[0].ProviderName != "anipm" {
+		t.Fatalf("expected ProviderName 'anipm' (not anime title), got %q", entries[0].ProviderName)
+	}
+	if entries[0].Title.English != "Frieren" {
+		t.Fatalf("expected anime title 'Frieren' (not provider name), got %q", entries[0].Title.English)
+	}
+}
+
+func TestUpdateProgressSyncsListSyncAndStatus(t *testing.T) {
+	oldUpdater := progressUpdater
+	progressUpdater = func(string, int, int) error { return nil }
+	defer func() { progressUpdater = oldUpdater }()
+
+	initial := AnimeList{
+		Planning: []Entry{
+			{
+				Status:   "PLANNING",
+				Progress: 0,
+				Media: Media{
+					ID:       77,
+					Episodes: 12,
+					Title:    AnimeTitle{English: "Test Show", Romaji: "Test Show"},
+				},
+			},
+		},
+	}
+	user := User{
+		Token:     "tok",
+		AnimeList: initial,
+		ListSync:  NewAnimeListSync(initial),
+	}
+	cfg := KaidyConfig{TrackingRemote: TrackingRemoteNone}
+	bridge := NewTUIBridge(&cfg, "", &user, nil, "1.1.13")
+	defer bridge.Close()
+
+	item := tui.AnimeItem{AnilistID: 77, TotalEpisodes: 12, IsTracked: true}
+	if err := bridge.UpdateProgress(context.Background(), item, 1); err != nil {
+		t.Fatalf("UpdateProgress ep 1 failed: %v", err)
+	}
+	FlushProgressQueue(2 * time.Second)
+
+	cur := user.ListSync.Current()
+	if len(cur.Watching) != 1 || cur.Watching[0].Progress != 1 || cur.Watching[0].Status != "CURRENT" {
+		t.Fatalf("expected entry moved from PLANNING to Watching ep 1, got %+v", cur)
+	}
+
+	if err := bridge.UpdateProgress(context.Background(), item, 12); err != nil {
+		t.Fatalf("UpdateProgress ep 12 failed: %v", err)
+	}
+	FlushProgressQueue(2 * time.Second)
+
+	cur = user.ListSync.Current()
+	if len(cur.Completed) != 1 || cur.Completed[0].Progress != 12 || cur.Completed[0].Status != "COMPLETED" {
+		t.Fatalf("expected entry moved to Completed at 12/12, got %+v", cur)
+	}
+}
+
+func TestContinueLastEnrichesFromUserList(t *testing.T) {
+	storageDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(storageDir, "kaidy_id"), []byte("154587\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	list := AnimeList{
+		Watching: []Entry{
+			{
+				Progress:   3,
+				CoverImage: "https://img.example/frieren.jpg",
+				Media: Media{
+					ID:       154587,
+					MalID:    52991,
+					Episodes: 28,
+					Title:    AnimeTitle{English: "Frieren: Beyond Journey's End", Romaji: "Sousou no Frieren"},
+					Genres:   []string{"Adventure", "Fantasy"},
+				},
+			},
+		},
+	}
+	user := User{AnimeList: list, ListSync: NewAnimeListSync(list)}
+	db := []Anime{
+		{
+			AnilistId:    154587,
+			ProviderId:   "frieren-123",
+			ProviderName: "anipm",
+			Title:        AnimeTitle{English: "anipm"}, // simulate previously swapped column
+			Ep:           Episode{Number: 4, Player: playingVideo{PlaybackTime: 185}},
+		},
+	}
+	cfg := KaidyConfig{StoragePath: storageDir, AnimeNameLanguage: "english"}
+	bridge := NewTUIBridge(&cfg, "", &user, &db, "1.1.13")
+	defer bridge.Close()
+
+	item, ep, ok := bridge.ContinueLast()
+	if !ok || item == nil || ep != 4 {
+		t.Fatalf("expected ContinueLast ep 4, got ok=%v ep=%d item=%+v", ok, ep, item)
+	}
+	if item.Title != "Frieren: Beyond Journey's End" || item.TotalEpisodes != 28 || item.ResumeSeconds != 185 || item.MalID != 52991 {
+		t.Fatalf("expected enriched metadata from AnimeList, got %+v", item)
+	}
+}
+
+func TestSaveSettingsUpdatesDownloadManagerTarget(t *testing.T) {
+	cfgDir := t.TempDir()
+	cfgPath := filepath.Join(cfgDir, "kaidy.conf")
+	cfg := PopulateConfig(map[string]string{
+		"DownloadDir": "/tmp/kaidy-dl-1",
+	})
+	bridge := NewTUIBridge(&cfg, cfgPath, nil, nil, "1.1.13")
+	defer bridge.Close()
+
+	s := bridge.LoadSettings()
+	s.DownloadDir = "/tmp/kaidy-dl-2"
+	s.DownloadToWorkingDirectory = true
+	if err := bridge.SaveSettings(s); err != nil {
+		t.Fatalf("SaveSettings failed: %v", err)
+	}
+	gotDir, gotCWD := bridge.DownloadManager().OutputConfig()
+	if gotDir != "/tmp/kaidy-dl-2" || !gotCWD {
+		t.Fatalf("expected DownloadManager updated live to (/tmp/kaidy-dl-2, true), got (%q, %v)", gotDir, gotCWD)
 	}
 }

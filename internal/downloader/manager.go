@@ -156,6 +156,21 @@ func (m *Manager) Close() {
 	m.wg.Wait()
 }
 
+// UpdateOutputConfig updates the download destination directory and CWD flag for future jobs.
+func (m *Manager) UpdateOutputConfig(baseDir string, toCWD bool) {
+	m.mu.Lock()
+	m.baseDir = baseDir
+	m.toCWD = toCWD
+	m.mu.Unlock()
+}
+
+// OutputConfig returns the configured download directory and CWD flag.
+func (m *Manager) OutputConfig() (string, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.baseDir, m.toCWD
+}
+
 // Enqueue adds an episode to the download queue and returns its job ID.
 func (m *Manager) Enqueue(req JobRequest) int {
 	if req.EpisodeLabel == "" {

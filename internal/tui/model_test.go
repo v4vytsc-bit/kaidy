@@ -1950,3 +1950,63 @@ func TestPlaybackSessionModelNextKeyAndCustomBinding(t *testing.T) {
 		t.Fatalf("expected OnUserExit(NowPlayingNext) on custom key 'x', got %v", actions)
 	}
 }
+
+func TestProgressUpdatedClearsLoadingAndClampsDownloadEp(t *testing.T) {
+	b := newTestMockBackend(t)
+	m := NewModel(b)
+	m.activeTab = TabLibrary
+	m.libCatIdx = 0 // Watching: Frieren Progress=10, TotalEpisodes=28
+
+	// Simulate finishing +1 progress while loading=true.
+	m.loading = true
+	m.loadMsg = "Updating..."
+	upd, _ := m.Update(progressUpdatedMsg{title: "Frieren", newProgress: 11})
+	m = upd.(Model)
+	if m.loading || m.loadMsg != "" || !strings.Contains(m.statusMsg, "Ep 11") {
+		t.Fatalf("expected loading cleared & status updated after progressUpdatedMsg, got loading=%v msg=%q", m.loading, m.statusMsg)
+	}
+
+	// Download on completed 28/28 entry clamps next episode to 28 (never 29).
+	m.libCatIdx = 2 // Completed
+	m.libCursor = 0
+	if cur, ok := m.currentLibraryItem(); ok && cur.TotalEpisodes > 0 && cur.Progress == cur.TotalEpisodes {
+		_, dlCmd := sendKey(m, "d")
+		_ = dlCmd
+		snaps := b.DownloadManager().Snapshots()
+		if len(snaps) == 0 || snaps[len(snaps)-1].EpisodeLabel != itoa(cur.TotalEpisodes) {
+			t.Fatalf("expected download episode clamped to %d, got %+v", cur.TotalEpisodes, snaps)
+		}
+	}
+
+	// Private mode blocks '+' progress mutation cleanly.
+	b.privateMode = true
+	m.libCatIdx = 0
+	m.libCursor = 0
+	m, _ = sendKey(m, "+")
+	if m.loading || !strings.Contains(m.statusMsg, "Private session") {
+		t.Fatalf("expected private mode notice without loading on '+', got loading=%v status=%q", m.loading, m.statusMsg)
+	}
+
+	// Sources editor blocks background tab mouse clicks.
+	m.activeTab = TabSettings
+	m.sourcesEditor = newSourcesEditorModal(b.LoadSources())
+	updModal, _ := m.Update(tea.MouseMsg{X: 10, Y: 0, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = updModal.(Model)
+	if m.activeTab != TabSettings {
+		t.Fatalf("expected open sourcesEditor modal to block background tab click")
+	}
+	m.sourcesEditor = nil
+
+	// Settings rows include Tracker Account & Sync and Run Setup Wizard, and omit Vim Keys (Classic Menus) and C classic shortcut.
+	sView := m.renderSettingsTab()
+	if strings.Contains(sView, "C Classic") || strings.Contains(sView, "Vim Keys (Classic Menus)") {
+		t.Fatalf("expected classic UI references removed from Settings tab:\n%s", sView)
+	}
+	_ = settingRowIndex(t, "Tracker Account & Sync...")
+	_ = settingRowIndex(t, "Run Setup Wizard...")
+
+	_, cmdQuit := sendKey(m, "C")
+	if cmdQuit != nil {
+		t.Fatalf("expected 'C' key no longer exits into classic TUI")
+	}
+}

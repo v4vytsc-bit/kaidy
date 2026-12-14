@@ -390,7 +390,7 @@ sessionLoop:
 	for {
 		anime = internal.Anime{}
 		anime.Ep.ContinueLast = pendingContinueLast
-		useDashboard := pendingDirectQuery == "" && pendingRelated == nil && !userKaidyConfig.RofiSelection && !userKaidyConfig.ClassicTUI && !pendingContinueLast && !pendingAddNew && !pendingCurrent
+		useDashboard := pendingDirectQuery == "" && pendingRelated == nil && !userKaidyConfig.RofiSelection && !userKaidyConfig.ClassicTUI
 
 		if pendingRelated != nil {
 			lastPlayView = nil
@@ -428,9 +428,36 @@ sessionLoop:
 			bridge := internal.NewTUIBridge(&userKaidyConfig, configFilePath, &user, &databaseAnimes, resolvedVersion())
 			launchClassic := false
 			selectedPlay := false
+			if pendingContinueLast {
+				pendingContinueLast = false
+				if item, ep, ok := bridge.ContinueLast(); ok && item != nil {
+					mode := "sub"
+					if strings.EqualFold(strings.TrimSpace(userKaidyConfig.SubOrDub), "dub") {
+						mode = "dub"
+					}
+					if prepErr := internal.PreparePlaybackFromTUI(&userKaidyConfig, &tui.PlaybackRequest{
+						Anime:   *item,
+						Episode: tui.EpisodeItem{Number: ep, Label: strconv.Itoa(ep), Mode: mode},
+						Resume:  true,
+					}, &anime, &user, &databaseAnimes); prepErr == nil {
+						selectedPlay = true
+					} else {
+						internal.Log("Continue last playback prep aborted: " + prepErr.Error())
+					}
+				}
+			}
+			if !selectedPlay {
+				if pendingCurrent {
+					pendingCurrent = false
+					bridge.SetStartTab("library")
+				} else if pendingAddNew {
+					pendingAddNew = false
+					bridge.SetStartTab("watch")
+				}
+			}
 			returnSnap := pendingReturnView
 			pendingReturnView = nil
-			for {
+			for !selectedPlay {
 				action, runErr := tui.RunWithSnapshot(bridge, returnSnap)
 				returnSnap = nil
 				if runErr != nil {

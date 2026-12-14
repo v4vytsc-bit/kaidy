@@ -858,10 +858,7 @@ func HandlePendingUpdatePrompt(config *KaidyConfig, currentVersion string) bool 
 		// Pango-colored notes in -mesg; one Rofi UI, no notify spam.
 		selected, err = RofiSelectWithMessage(options, false, prompt, message)
 	} else {
-		header := lipgloss.NewStyle().Foreground(lipgloss.Color("#FFD166")).Bold(true)
-		fmt.Println(header.Render(prompt))
-		fmt.Println(message)
-		fmt.Println()
+		SetNextPromptHeader(prompt, message)
 		selected, err = promptSelectOrdered(options)
 	}
 	if err != nil {

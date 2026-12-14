@@ -97,7 +97,7 @@ func EnsureTrackingConfigured(config *KaidyConfig) error {
 		{Key: "anilist+myanimelist", Label: "anilist + myanimelist"},
 	}
 
-	KaidyOut("Choose tracking mode. Local history stays enabled in every mode.")
+	SetNextPromptHeader("Tracker Setup", "Choose tracking mode. Local history stays enabled in every mode.")
 	selected, err := DynamicSelect(options)
 	if err != nil {
 		return err
@@ -850,6 +850,7 @@ func LoadTokenForConfiguredTracking(config *KaidyConfig, user *User) error {
 }
 
 func ChangeTrackingToken(config *KaidyConfig, user *User) {
+	SetNextPromptHeader("Tracker Login / Token", "Reconnect your anime tracker account")
 	switch normalizeRemoteTracker(config.TrackingRemote) {
 	case TrackingRemoteAniList:
 		ChangeToken(config, user)
@@ -1535,6 +1536,7 @@ func ChangeTracker(config *KaidyConfig, user *User) {
 		{Key: TrackingRemoteBoth, Label: "anilist + myanimelist"},
 	}
 
+	SetNextPromptHeader("Tracker Account", "Choose your tracking mode (local history stays enabled in every mode)")
 	selected, err := DynamicSelect(options)
 	if err != nil || selected.Key == "-1" || selected.Key == "-2" {
 		return
@@ -1545,10 +1547,14 @@ func ChangeTracker(config *KaidyConfig, user *User) {
 	config.TrackingConfigured = true
 	normalizeTrackingConfig(config)
 	if err := persistTrackingConfig(config); err != nil {
-		ExitKaidy(err)
+		Log("Failed to save tracking config: " + err.Error())
+		KaidyOut("Failed to save tracking settings: " + err.Error())
+		return
 	}
 	if err := EnsureConfiguredTrackersReady(config, user); err != nil {
-		ExitKaidy(err)
+		Log("Failed to configure trackers: " + err.Error())
+		KaidyOut("Failed to connect tracker: " + err.Error())
+		return
 	}
 
 	if trackersCanCrossSync(config) {
@@ -1558,7 +1564,7 @@ func ChangeTracker(config *KaidyConfig, user *User) {
 			{Key: "anilist_to_mal", Label: "Replace MyAnimeList with AniList"},
 			{Key: "mal_to_anilist", Label: "Replace AniList with MyAnimeList"},
 		}
-		KaidyOut("Optional tracker sync action:")
+		SetNextPromptHeader("Sync Trackers", "Choose how to sync AniList and MyAnimeList")
 		syncSelection, syncErr := DynamicSelect(syncOptions)
 		if syncErr == nil {
 			switch syncSelection.Key {
@@ -1570,13 +1576,15 @@ func ChangeTracker(config *KaidyConfig, user *User) {
 				err = ReplaceAniListWithMyAnimeList(config)
 			}
 			if err != nil {
-				ExitKaidy(err)
+				Log("Tracker sync error: " + err.Error())
+				KaidyOut("Tracker sync error: " + err.Error())
 			}
 		}
 	}
 
 	if err := RefreshUserAnimeList(config, user); err != nil {
-		ExitKaidy(err)
+		Log("Failed to refresh anime list after tracker change: " + err.Error())
+		return
 	}
 	KaidyOut(fmt.Sprintf("Tracker changed to %s.", selected.Label))
 }
@@ -1640,7 +1648,7 @@ func UpsertEntryInAnimeList(list *AnimeList, updated Entry) {
 		return
 	}
 	removeByID := func(slice []Entry) []Entry {
-		out := slice[:0]
+		out := make([]Entry, 0, len(slice))
 		for _, e := range slice {
 			if e.Media.ID != updated.Media.ID {
 				out = append(out, e)

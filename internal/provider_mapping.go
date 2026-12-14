@@ -829,6 +829,7 @@ func RemapProviderForAnime(userKaidyConfig *KaidyConfig, user *User, databaseAni
 
 		var selected SelectionOption
 		var err error
+		SetNextPromptHeader("Remap Streaming Provider", "Select the anime whose provider mapping you want to change")
 		if userKaidyConfig.RofiSelection && userKaidyConfig.ImagePreview {
 			preview := buildCategoryPreviewOptions(user.AnimeList, "ALL")
 			selected, err = DynamicSelectPreview(preview, false)
@@ -868,6 +869,7 @@ func RemapProviderForAnime(userKaidyConfig *KaidyConfig, user *User, databaseAni
 		}
 	}
 
+	SetNextPromptHeader("Remap Streaming Provider", fmt.Sprintf("Pick the matching provider entry for %s", query))
 	outcome, mappingErr := resolveAnimeProviderMapping(userKaidyConfig, &anime, query, anilistEntry, true)
 	if mappingErr != nil {
 		Log(fmt.Sprintf("Provider remap failed: %v", mappingErr))

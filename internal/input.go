@@ -7,6 +7,12 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/charmbracelet/bubbles/textinput"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/v4vytsc-bit/kaidy/internal/theme"
+	"golang.org/x/term"
 )
 
 func readTrimmedStdinLine() (string, error) {
@@ -18,12 +24,127 @@ func readTrimmedStdinLine() (string, error) {
 	return strings.TrimSpace(input), nil
 }
 
+type themedTextPromptModel struct {
+	title      string
+	subtitle   string
+	allowEmpty bool
+	input      textinput.Model
+	styles     theme.Styles
+	notice     string
+	value      string
+	cancelled  bool
+	width      int
+	height     int
+}
+
+func newThemedTextPromptModel(title, subtitle, placeholder string, allowEmpty bool) themedTextPromptModel {
+	ti := textinput.New()
+	ti.Placeholder = placeholder
+	ti.Focus()
+	ti.CharLimit = 512
+	ti.Width = 58
+	if strings.TrimSpace(title) == "" {
+		title = "Input"
+	}
+	return themedTextPromptModel{
+		title:      title,
+		subtitle:   strings.TrimSpace(subtitle),
+		allowEmpty: allowEmpty,
+		input:      ti,
+		styles:     loadActiveThemeStyles(),
+		width:      100,
+		height:     30,
+	}
+}
+
+func (m themedTextPromptModel) Init() tea.Cmd { return textinput.Blink }
+
+func (m themedTextPromptModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width = msg.Width
+		m.height = msg.Height
+		return m, nil
+	case tea.KeyMsg:
+		switch msg.String() {
+		case "ctrl+c", "esc":
+			m.cancelled = true
+			return m, tea.Quit
+		case "enter":
+			val := strings.TrimSpace(m.input.Value())
+			if val == "" && !m.allowEmpty {
+				m.notice = "Input cannot be empty."
+				return m, nil
+			}
+			m.value = val
+			return m, tea.Quit
+		}
+	}
+	m.notice = ""
+	var cmd tea.Cmd
+	m.input, cmd = m.input.Update(msg)
+	return m, cmd
+}
+
+func (m themedTextPromptModel) View() string {
+	w, h := m.width, m.height
+	if w <= 0 {
+		w = 100
+	}
+	if h <= 0 {
+		h = 30
+	}
+	boxW := min(74, max(44, w-6))
+	innerW := max(20, boxW-6)
+	m.input.Width = max(16, innerW-4)
+
+	lines := []string{
+		m.styles.PaneTitle.Render(truncateModalCells("KAIDY · "+m.title, innerW)),
+	}
+	if m.subtitle != "" {
+		for _, sl := range wrapPlainLines(m.subtitle, innerW, 5) {
+			lines = append(lines, m.styles.Foreground.Render(sl))
+		}
+	}
+	lines = append(lines, "", m.input.View())
+	if m.notice != "" {
+		lines = append(lines, "", m.styles.Warning.Render(m.notice))
+	}
+	lines = append(lines, "", m.styles.Muted.Render(truncateModalCells("Enter: submit  •  Esc / Ctrl+C: cancel", innerW)))
+	box := m.styles.ModalBox.Width(boxW).Render(strings.Join(lines, "\n"))
+	return lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, box)
+}
+
+func runThemedTextPrompt(title, subtitle, placeholder string, allowEmpty bool) (string, error) {
+	m := newThemedTextPromptModel(title, subtitle, placeholder, allowEmpty)
+	var finalModel tea.Model
+	var err error
+	runWithInteractivePromptGuard(func() {
+		p := tea.NewProgram(m, tea.WithAltScreen())
+		finalModel, err = p.Run()
+	})
+	if err != nil {
+		return "", err
+	}
+	res, ok := finalModel.(themedTextPromptModel)
+	if !ok {
+		return "", fmt.Errorf("unexpected text prompt model")
+	}
+	if res.cancelled {
+		return "", fmt.Errorf("input cancelled")
+	}
+	return res.value, nil
+}
+
 func promptText(config *KaidyConfig, prompt string, allowEmpty bool) (string, error) {
 	var input string
 	var err error
-	if config != nil && config.RofiSelection {
+	switch {
+	case config != nil && config.RofiSelection:
 		input, err = GetUserInputFromRofi(prompt)
-	} else {
+	case term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())):
+		input, err = runThemedTextPrompt("Input", prompt, "Type here...", allowEmpty)
+	default:
 		KaidyOut(prompt)
 		input, err = readTrimmedStdinLine()
 	}

@@ -125,6 +125,9 @@ func (m Model) executeActionOption(item AnimeItem, optID string) (tea.Model, tea
 		return m, nil
 	case "download":
 		nextEp := item.Progress + 1
+		if item.TotalEpisodes > 0 && nextEp > item.TotalEpisodes {
+			nextEp = item.TotalEpisodes
+		}
 		if nextEp < 1 {
 			nextEp = 1
 		}
@@ -284,7 +287,7 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	}
 
 	// Modal clicks
-	if m.discordEditor != nil {
+	if m.discordEditor != nil || m.sourcesEditor != nil || m.keybindingsEditor != nil {
 		return m, nil
 	}
 	if m.actionModal != nil {

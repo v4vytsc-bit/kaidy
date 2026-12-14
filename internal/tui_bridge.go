@@ -48,6 +48,7 @@ type TUIBridge struct {
 
 	detailsMu    sync.RWMutex
 	detailsCache map[string]tui.AnimeItem
+	userMu       sync.RWMutex
 }
 
 // SetStartTab selects the initial dashboard tab (e.g. "library").
@@ -131,7 +132,9 @@ func (b *TUIBridge) forwardLibraryUpdates() {
 			if !ok {
 				return
 			}
+			b.userMu.Lock()
 			b.user.AnimeList = list
+			b.userMu.Unlock()
 			snap := b.snapshotFromAnimeList(list)
 			select {
 			case b.libCh <- snap:
@@ -145,9 +148,12 @@ func (b *TUIBridge) LoadLibrary() tui.LibrarySnapshot {
 	if b.user == nil {
 		return tui.LibrarySnapshot{}
 	}
+	b.userMu.RLock()
 	list := b.user.AnimeList
-	if b.user.ListSync != nil {
-		list = b.user.ListSync.Current()
+	syncPtr := b.user.ListSync
+	b.userMu.RUnlock()
+	if syncPtr != nil {
+		list = syncPtr.Current()
 	}
 	return b.snapshotFromAnimeList(list)
 }
@@ -1224,28 +1230,61 @@ func (b *TUIBridge) UpdateProgress(ctx context.Context, item tui.AnimeItem, newP
 	if item.AnilistID <= 0 {
 		return fmt.Errorf("untracked anime cannot sync remote progress")
 	}
+	if newProgress < 0 {
+		newProgress = 0
+	}
+	if item.TotalEpisodes > 0 && newProgress > item.TotalEpisodes {
+		newProgress = item.TotalEpisodes
+	}
+
 	token := ""
 	if b.user != nil {
 		token = b.user.Token
 	}
-	QueueAnimeProgressExact(token, item.AnilistID, newProgress, nil)
 
-	// Update in-memory list immediately so UI reflects the change.
-	if b.user != nil {
-		updateEntryInSlice := func(entries []Entry) {
-			for i := range entries {
-				if entries[i].Media.ID == item.AnilistID {
-					entries[i].Progress = newProgress
-				}
+	var onResult func(error)
+	if !IsPrivateSession() && UsesRemoteTracking(b.config) && b.user != nil && b.user.ListSync != nil {
+		cfgCopy := *b.config
+		userCopy := User{
+			Token:    b.user.Token,
+			Username: b.user.Username,
+			Id:       b.user.Id,
+			ListSync: b.user.ListSync,
+		}
+		onResult = func(syncErr error) {
+			if syncErr == nil {
+				_ = RefreshUserAnimeList(&cfgCopy, &userCopy)
 			}
 		}
-		updateEntryInSlice(b.user.AnimeList.Watching)
-		updateEntryInSlice(b.user.AnimeList.Planning)
-		updateEntryInSlice(b.user.AnimeList.Rewatching)
-		updateEntryInSlice(b.user.AnimeList.Paused)
+	}
+	QueueAnimeProgressExact(token, item.AnilistID, newProgress, onResult)
+
+	// Update in-memory list and ListSync cache immediately so UI reflects the change.
+	if b.user != nil {
+		b.userMu.Lock()
+		list := b.user.AnimeList
+		if b.user.ListSync != nil {
+			list = b.user.ListSync.Current()
+		}
+		existing, err := FindAnimeByAnilistID(list, strconv.Itoa(item.AnilistID))
+		if err == nil && existing != nil {
+			updated := *existing
+			updated.Progress = newProgress
+			if item.TotalEpisodes > 0 && newProgress >= item.TotalEpisodes && strings.ToUpper(strings.TrimSpace(updated.Status)) != "COMPLETED" {
+				updated.Status = "COMPLETED"
+			} else if strings.ToUpper(strings.TrimSpace(updated.Status)) == "PLANNING" && newProgress > 0 {
+				updated.Status = "CURRENT"
+			}
+			UpsertEntryInAnimeList(&list, updated)
+			b.user.AnimeList = list
+			if b.user.ListSync != nil {
+				b.user.ListSync.Replace(list, false)
+			}
+		}
+		b.userMu.Unlock()
 		if b.libCh != nil {
 			select {
-			case b.libCh <- b.snapshotFromAnimeList(b.user.AnimeList):
+			case b.libCh <- b.snapshotFromAnimeList(list):
 			default:
 			}
 		}
@@ -1313,13 +1352,17 @@ func (b *TUIBridge) SaveTrackerEntry(ctx context.Context, upd tui.TrackerEntryUp
 	}
 
 	if b.user != nil {
-		UpsertEntryInAnimeList(&b.user.AnimeList, entry)
+		b.userMu.Lock()
+		list := b.user.AnimeList
+		UpsertEntryInAnimeList(&list, entry)
+		b.user.AnimeList = list
 		if b.user.ListSync != nil {
-			b.user.ListSync.Replace(b.user.AnimeList, false)
+			b.user.ListSync.Replace(list, false)
 		}
+		b.userMu.Unlock()
 		if b.libCh != nil {
 			select {
-			case b.libCh <- b.snapshotFromAnimeList(b.user.AnimeList):
+			case b.libCh <- b.snapshotFromAnimeList(list):
 			default:
 			}
 		}
@@ -1356,20 +1399,44 @@ func (b *TUIBridge) ContinueLast() (*tui.AnimeItem, int, bool) {
 	}
 	if b.databaseAnimes != nil {
 		if saved := LocalFindAnime(*b.databaseAnimes, id, ""); saved != nil {
-			item := tui.AnimeItem{
-				ID:           fmt.Sprintf("al:%d", saved.AnilistId),
-				AnilistID:    saved.AnilistId,
-				MalID:        saved.MalId,
-				ProviderID:   saved.ProviderId,
-				ProviderName: saved.ProviderName,
-				Title:        GetAnimeName(*saved),
-				EnglishTitle: saved.Title.English,
-				RomajiTitle:  saved.Title.Romaji,
-				IsTracked:    true,
-			}
 			ep := saved.Ep.Number
 			if ep < 1 {
 				ep = 1
+			}
+			item := tui.AnimeItem{
+				ID:            fmt.Sprintf("al:%d", saved.AnilistId),
+				AnilistID:     saved.AnilistId,
+				MalID:         saved.MalId,
+				ProviderID:    saved.ProviderId,
+				ProviderName:  saved.ProviderName,
+				Title:         GetAnimeName(*saved),
+				EnglishTitle:  saved.Title.English,
+				RomajiTitle:   saved.Title.Romaji,
+				ResumeEpisode: ep,
+				ResumeSeconds: saved.Ep.Player.PlaybackTime,
+				IsTracked:     true,
+			}
+			if b.user != nil {
+				b.userMu.RLock()
+				list := b.user.AnimeList
+				syncPtr := b.user.ListSync
+				b.userMu.RUnlock()
+				if syncPtr != nil {
+					list = syncPtr.Current()
+				}
+				if entry, findErr := FindAnimeByAnilistID(list, strconv.Itoa(saved.AnilistId)); findErr == nil && entry != nil {
+					if prefTitle := mediaDisplayTitle(entry.Media, b.config); prefTitle != "" {
+						item.Title = prefTitle
+					}
+					item.EnglishTitle = entry.Media.Title.English
+					item.RomajiTitle = entry.Media.Title.Romaji
+					item.MalID = entry.Media.MalID
+					item.TotalEpisodes = entry.Media.Episodes
+					item.CoverURL = entry.CoverImage
+					item.Genres = append([]string(nil), entry.Media.Genres...)
+					item.IsAdult = entry.Media.IsAdult
+					item.Progress = entry.Progress
+				}
 			}
 			return &item, ep, true
 		}
@@ -1468,6 +1535,9 @@ func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 		b.config.ProviderOrderMode = NormalizeProviderOrderMode(s.ProviderOrderMode)
 	}
 	SetGlobalConfig(b.config)
+	if b.dlManager != nil {
+		b.dlManager.UpdateOutputConfig(b.config.DownloadDir, b.config.DownloadToWorkingDirectory)
+	}
 
 	if metaSourceChanged || nameLangChanged {
 		b.detailsMu.Lock()
@@ -1825,7 +1895,7 @@ func PreparePlaybackFromTUI(config *KaidyConfig, req *tui.PlaybackRequest, anime
 	// Persist local history mapping.
 	if !IsPrivateSession() && anime.AnilistId > 0 {
 		historyFile := filepath.Join(os.ExpandEnv(config.StoragePath), "kaidy_history.txt")
-		_ = LocalUpdateAnime(historyFile, anime.AnilistId, anime.ProviderId, anime.Ep.Number, anime.Ep.Player.PlaybackTime, anime.Ep.Duration, anime.ProviderName, GetAnimeName(*anime))
+		_ = LocalUpdateAnime(historyFile, anime.AnilistId, anime.ProviderId, anime.Ep.Number, anime.Ep.Player.PlaybackTime, ConvertSecondsToMinutes(anime.Ep.Duration), GetAnimeName(*anime), CurrentAnimeProviderName(anime))
 	}
 
 	return nil

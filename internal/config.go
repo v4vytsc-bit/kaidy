@@ -673,9 +673,13 @@ func ChangeToken(config *KaidyConfig, user *User) {
 		fmt.Println("Falling back to manual token entry...")
 
 		// Simple CLI fallback
-		fmt.Println("Please visit: https://anilist.co/api/v2/oauth/authorize?client_id=20686&response_type=token&redirect_uri=http://localhost:8000/oauth/callback")
-		fmt.Print("Copy and paste your access token here: ")
-		fmt.Scanln(&user.Token)
+		oauthURL := "https://anilist.co/api/v2/oauth/authorize?client_id=20686&response_type=token&redirect_uri=http://localhost:8000/oauth/callback"
+		fmt.Println("Please visit:", oauthURL)
+		tokenInput, tokErr := promptText(GetGlobalConfig(), "Paste your AniList access token from:\n"+oauthURL, false)
+		if tokErr != nil {
+			ExitKaidy(fmt.Errorf("no token provided: %w", tokErr))
+		}
+		user.Token = strings.TrimSpace(tokenInput)
 
 		if user.Token == "" {
 			ExitKaidy(fmt.Errorf("no token provided"))

@@ -678,10 +678,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case progressUpdatedMsg:
+		m.loading = false
+		m.loadMsg = ""
 		if msg.err != nil {
 			m.setStatus("Progress update failed: "+msg.err.Error(), true)
 			return m, nil
 		}
+		m.library = m.backend.LoadLibrary()
+		m.syncLibrarySelection()
 		m.setStatus(fmt.Sprintf("Updated %s -> Ep %d", msg.title, msg.newProgress), false)
 		return m, nil
 
@@ -1080,6 +1084,9 @@ func (m Model) handleLibraryKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		nextEp := item.Progress + 1
+		if item.TotalEpisodes > 0 && nextEp > item.TotalEpisodes {
+			nextEp = item.TotalEpisodes
+		}
 		if nextEp < 1 {
 			nextEp = 1
 		}
@@ -1093,14 +1100,26 @@ func (m Model) handleLibraryKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if !ok {
 			return m, nil
 		}
+		if m.backend.PrivateMode() {
+			m.setStatus("Private session (-nh): tracker progress updates are disabled", false)
+			return m, nil
+		}
+		if !item.IsTracked {
+			m.setStatus("Not a tracked entry — press Edit to add to tracker", false)
+			return m, nil
+		}
 		nextProg := item.Progress + 1
 		if item.TotalEpisodes > 0 && nextProg > item.TotalEpisodes {
 			nextProg = item.TotalEpisodes
 		}
-		return m, func() tea.Msg {
-			err := m.backend.UpdateProgress(context.Background(), item, nextProg)
+		m.loading = true
+		m.loadMsg = fmt.Sprintf("Updating %s to Ep %d...", item.DisplayTitle(), nextProg)
+		return m, tea.Batch(m.spinner.Tick, func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+			defer cancel()
+			err := m.backend.UpdateProgress(ctx, item, nextProg)
 			return progressUpdatedMsg{title: item.DisplayTitle(), newProgress: nextProg, err: err}
-		}
+		})
 	case key == "c":
 		item, ep, ok := m.backend.ContinueLast()
 		if !ok || item == nil {
@@ -1713,12 +1732,18 @@ var settingsRows = []settingRow{
 		apply:       func(s *SettingsState) { s.StartMenuIcon = !s.StartMenuIcon },
 	},
 	{
-		label:       "Vim Keys (Classic Menus)",
+		label:       "Tracker Account & Sync...",
 		category:    "Controls & System",
-		description: "Enables j/k/h/l and / navigation bindings inside classic fuzzy selection menus.",
-		hint:        "Enter / ← / → to toggle ON/OFF",
-		value:       func(s SettingsState) string { return boolBadge(s.VimKeys) },
-		apply:       func(s *SettingsState) { s.VimKeys = !s.VimKeys },
+		description: "Switch tracking mode (AniList, MyAnimeList, Both, or Local) and run two-way list sync.",
+		hint:        "Enter or T to open Tracker selector",
+		value:       func(s SettingsState) string { return fmt.Sprintf("[%s] →", defaultString(s.TrackingRemote, "Local")) },
+	},
+	{
+		label:       "Run Setup Wizard...",
+		category:    "Controls & System",
+		description: "Re-open Kaidy's interactive setup wizard for tracking, theme, player, and privacy defaults.",
+		hint:        "Enter or S to launch Setup Wizard",
+		value:       func(s SettingsState) string { return "[Open] →" },
 	},
 	{
 		label:       "Hide Mature Content",
@@ -1794,6 +1819,7 @@ func (m Model) finishSettingsChange(label, prevMeta, prevLang, prevScale string,
 	if nextLang := normalizeSettingsAnimeNameLanguage(m.settings.AnimeNameLanguage); nextLang != prevLang {
 		m.applyAnimeNameLanguage(nextLang)
 	}
+	m.library = m.backend.LoadLibrary()
 	m.syncLibrarySelection()
 	if err := m.backend.SaveSettings(m.settings); err != nil {
 		m.setStatus("Failed to save setting: "+err.Error(), true)
@@ -1905,6 +1931,18 @@ func (m Model) handleSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 					m.keybindingsEditor = newKeybindingsEditorModal(m.keys)
 				}
 				return m, nil
+			case "Tracker Account & Sync...":
+				if key == "enter" || key == " " || key == "right" {
+					m.result = ActionResult{Kind: ActionChangeTracker}
+					return m, tea.Quit
+				}
+				return m, nil
+			case "Run Setup Wizard...":
+				if key == "enter" || key == " " || key == "right" {
+					m.result = ActionResult{Kind: ActionRunSetup}
+					return m, tea.Quit
+				}
+				return m, nil
 			}
 			if row.textEdit {
 				if key == "enter" || key == " " {
@@ -1945,9 +1983,6 @@ func (m Model) handleSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	case "S":
 		m.result = ActionResult{Kind: ActionRunSetup}
-		return m, tea.Quit
-	case "C":
-		m.result = ActionResult{Kind: ActionSwitchClassic}
 		return m, tea.Quit
 	}
 	return m, nil
@@ -2360,7 +2395,7 @@ func (m Model) syncUeberzugOverlay() {
 	if m.ueberzug == nil {
 		return
 	}
-	modalOpen := m.showHelp || m.actionModal != nil || m.editModal != nil || m.relatedModal != nil || m.discordEditor != nil
+	modalOpen := m.showHelp || m.actionModal != nil || m.editModal != nil || m.relatedModal != nil || m.discordEditor != nil || m.sourcesEditor != nil || m.keybindingsEditor != nil
 	if m.proto != cover.ProtocolUeberzug || modalOpen || m.activeTab == TabDownloads || m.activeTab == TabSettings {
 		m.ueberzug.Clear()
 		return
@@ -2965,7 +3000,7 @@ func (m Model) renderSettingsTab() string {
 		m.styles.Muted.Render(truncateRunes("UI Scale: "+normalizeSettingsUIScale(m.settings.UIScale)+"  •  Covers: "+string(m.proto)+"  •  Zoom: Ctrl+= / Ctrl+-", innerRightW)),
 		m.styles.Muted.Render(truncateRunes("Theme File: "+themePath, innerRightW)),
 		"",
-		m.styles.Muted.Render(truncateRunes("Shortcuts: P Sources • K Keys • D DRP • T Tracker • S Setup • C Classic", innerRightW)),
+		m.styles.Muted.Render(truncateRunes("Shortcuts: P Sources • K Keys • D DRP • T Tracker • S Setup", innerRightW)),
 	)
 	if m.proto == cover.ProtocolHalfBlock {
 		inspector = append(inspector, m.styles.Muted.Render(truncateRunes("Cover Tip: For HD covers try Konsole, Kitty, Ghostty, WezTerm, or Foot.", innerRightW)))

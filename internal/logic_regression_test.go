@@ -3,6 +3,7 @@ package internal
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -570,5 +571,64 @@ func TestMapEntriesByMediaIDSkipsZeroIDs(t *testing.T) {
 	}
 	if entries[10].Progress != 2 {
 		t.Fatalf("expected media 10 to be retained, got %#v", entries[10])
+	}
+}
+
+func TestSelectionMenuThemedModalViewAndMouse(t *testing.T) {
+	model := &Model{
+		allOptions: []SelectionOption{
+			{Key: "a", Label: "Alpha Option"},
+			{Key: "b", Label: "Beta Option", HasNewEpisodes: true},
+		},
+		title:          "Tracker Account",
+		subtitle:       "Choose your tracking mode",
+		preserveOrder:  true,
+		terminalWidth:  100,
+		terminalHeight: 30,
+	}
+	model.filterOptions()
+
+	view := model.View()
+	if !strings.Contains(view, "KAIDY · Tracker Account") || !strings.Contains(view, "Choose your tracking mode") || !strings.Contains(view, "Alpha Option") || !strings.Contains(view, "[NEW] Beta Option") {
+		t.Fatalf("expected themed Kaidy modal view with title, subtitle & options, got:\n%s", view)
+	}
+	if strings.Contains(view, "Search (Press") {
+		t.Fatalf("old curd header must not appear in themed selection modal, got:\n%s", view)
+	}
+
+	// Mouse wheel down moves selection.
+	updated, _ := model.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown})
+	m2 := updated.(*Model)
+	if m2.selected != 1 {
+		t.Fatalf("expected wheel down to move selection to 1, got %d", m2.selected)
+	}
+}
+
+func TestThemedTextPromptInputAndCancel(t *testing.T) {
+	tm := newThemedTextPromptModel("Access Token", "Paste token here", "token...", false)
+
+	// Rejects empty input when allowEmpty is false.
+	updEmpty, cmdEmpty := tm.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	tmEmpty := updEmpty.(themedTextPromptModel)
+	if cmdEmpty != nil || !strings.Contains(tmEmpty.View(), "cannot be empty") {
+		t.Fatalf("expected empty submission warning without quit, got cmd=%v view:\n%s", cmdEmpty, tmEmpty.View())
+	}
+
+	// Accepts typed text on Enter.
+	var cur tea.Model = tmEmpty
+	for _, r := range "abc123" {
+		cur, _ = cur.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+	}
+	updDone, cmdDone := cur.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	tmDone := updDone.(themedTextPromptModel)
+	if cmdDone == nil || tmDone.cancelled || tmDone.value != "abc123" {
+		t.Fatalf("expected submitted value 'abc123', got cancelled=%v value=%q", tmDone.cancelled, tmDone.value)
+	}
+
+	// Esc cancels.
+	updCancel, cmdCancel := tm.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	tmCancel := updCancel.(themedTextPromptModel)
+	if cmdCancel == nil || !tmCancel.cancelled {
+		t.Fatalf("expected Esc to cancel text prompt, got cancelled=%v", tmCancel.cancelled)
 	}
 }
