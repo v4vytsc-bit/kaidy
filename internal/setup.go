@@ -47,7 +47,7 @@ func RunInteractiveSetupWizard(config *KaidyConfig, configPath string) (bool, bo
 		HideRestrictedCovers: HideRestrictedCoversEnabled(config),
 		DiscordPresence:      config.DiscordPresence,
 		DiscordDisableAdult:  DiscordDisableAdultEnabled(config),
-		StartMenuIcon:        desktop.IsInstalled(""),
+		StartMenuIcon:        config.StartMenuIcon || desktop.IsInstalled(""),
 	}
 
 	res, err := tui.RunSetupWizard(opts)
@@ -120,6 +120,7 @@ func RunInteractiveSetupWizard(config *KaidyConfig, configPath string) (bool, bo
 	config.HideRestrictedCovers = res.HideRestrictedCovers
 	config.DiscordPresence = res.DiscordPresence
 	config.DiscordDisableAdult = res.DiscordDisableAdult
+	config.StartMenuIcon = res.StartMenuIcon
 	SetGlobalConfig(config)
 
 	if targetPath != "" && !IsPrivateSession() {
@@ -143,6 +144,7 @@ func RunInteractiveSetupWizard(config *KaidyConfig, configPath string) (bool, bo
 		cfgMap["HideRestrictedCovers"] = strconv.FormatBool(config.HideRestrictedCovers)
 		cfgMap["DiscordPresence"] = strconv.FormatBool(config.DiscordPresence)
 		cfgMap["DiscordDisableAdult"] = strconv.FormatBool(config.DiscordDisableAdult)
+		cfgMap["StartMenuIcon"] = strconv.FormatBool(config.StartMenuIcon)
 		if err := SaveConfigToFile(targetPath, cfgMap); err != nil {
 			return true, false, fmt.Errorf("save setup config: %w", err)
 		}

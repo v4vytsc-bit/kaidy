@@ -87,10 +87,11 @@ type KaidyConfig struct {
 	Theme                      string   `config:"Theme"`
 	DownloadDir                string   `config:"DownloadDir"`
 	DownloadToWorkingDirectory bool     `config:"DownloadToWorkingDirectory"`
-	HideMatureContent          bool     `config:"HideMatureContent"`
-	HideRestrictedCovers       bool     `config:"HideRestrictedCovers"`
+	HideMatureContent            bool   `config:"HideMatureContent"`
+	HideRestrictedCovers         bool   `config:"HideRestrictedCovers"`
 	NoSaveCustomSourcesInPrivate bool   `config:"NoSaveCustomSourcesInPrivate"`
-	UIScale                    string   `config:"UIScale"`
+	StartMenuIcon                bool   `config:"StartMenuIcon"`
+	UIScale                      string `config:"UIScale"`
 }
 
 const (
@@ -165,6 +166,7 @@ func defaultConfigMap() map[string]string {
 		"HideMatureContent":          "true",
 		"HideRestrictedCovers":       "true",
 		"NoSaveCustomSourcesInPrivate": "true",
+		"StartMenuIcon":              "false",
 		"UIScale":                    "normal",
 	}
 }
@@ -203,6 +205,22 @@ func NoSaveCustomSourcesInPrivateEnabled(config *KaidyConfig) bool {
 		return true
 	}
 	return config.NoSaveCustomSourcesInPrivate
+}
+
+// PersistStartMenuIconSetting saves StartMenuIcon in configPath while keeping other settings intact.
+func PersistStartMenuIconSetting(configPath string, enabled bool) error {
+	if strings.TrimSpace(configPath) == "" || IsPrivateSession() {
+		return nil
+	}
+	cfgMap, err := LoadConfigFromFile(configPath)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return err
+		}
+		cfgMap = defaultConfigMap()
+	}
+	cfgMap["StartMenuIcon"] = strconv.FormatBool(enabled)
+	return SaveConfigToFile(configPath, cfgMap)
 }
 
 // VimKeysEnabled reports whether selection menus should use vim-style motions.

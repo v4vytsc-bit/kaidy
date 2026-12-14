@@ -392,3 +392,53 @@ func TestSaveConfigToFileAtomic(t *testing.T) {
 		}
 	}
 }
+
+func TestStartMenuIconPersistedInConfig(t *testing.T) {
+	origGlobal := GlobalConfigPath
+	t.Cleanup(func() { GlobalConfigPath = origGlobal })
+
+	if got := defaultConfigMap()["StartMenuIcon"]; got != "false" {
+		t.Fatalf("expected default StartMenuIcon='false', got %q", got)
+	}
+
+	tempDir := t.TempDir()
+	cfgPath := filepath.Join(tempDir, "kaidy.conf")
+	storagePath := filepath.Join(tempDir, "share")
+	if err := SaveConfigToFile(cfgPath, map[string]string{
+		"StoragePath":        storagePath,
+		"TrackingRemote":     TrackingRemoteAniList,
+		"TrackingConfigured": "true",
+		"Theme":              "nord",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := PersistStartMenuIconSetting(cfgPath, true); err != nil {
+		t.Fatalf("PersistStartMenuIconSetting(true): %v", err)
+	}
+	cfg, err := LoadConfig(cfgPath)
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if !cfg.StartMenuIcon || cfg.Theme != "nord" {
+		t.Fatalf("expected StartMenuIcon=true and preserved Theme='nord', got %+v", cfg)
+	}
+
+	if _, err := MigrateOnVersionUpgrade(cfgPath, &cfg, "1.1.15"); err != nil {
+		t.Fatalf("MigrateOnVersionUpgrade: %v", err)
+	}
+	if !cfg.StartMenuIcon {
+		t.Fatalf("expected StartMenuIcon preserved across version upgrade")
+	}
+
+	if err := PersistStartMenuIconSetting(cfgPath, false); err != nil {
+		t.Fatalf("PersistStartMenuIconSetting(false): %v", err)
+	}
+	cfgAfter, err := LoadConfig(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfgAfter.StartMenuIcon {
+		t.Fatalf("expected StartMenuIcon=false after removal")
+	}
+}

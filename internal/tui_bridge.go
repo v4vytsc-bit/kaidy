@@ -1472,7 +1472,7 @@ func (b *TUIBridge) LoadSettings() tui.SettingsState {
 		UIScale:                      NormalizeUIScale(b.config.UIScale),
 		DownloadDir:                b.config.DownloadDir,
 		DownloadToWorkingDirectory: b.config.DownloadToWorkingDirectory,
-		StartMenuIcon:              desktop.IsInstalled(""),
+		StartMenuIcon:              b.config.StartMenuIcon || desktop.IsInstalled(""),
 		PercentageToMarkComplete:   b.config.PercentageToMarkComplete,
 		MpvPlaybackStartTimeout:    b.config.MpvPlaybackStartTimeout,
 		MpvArgs:                    strings.Join(b.config.MpvArgs, " "),
@@ -1533,6 +1533,7 @@ func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 	b.config.SaveMpvSpeed = s.SaveMpvSpeed
 	b.config.ShowNewEpisodes = s.ShowNewEpisodes
 	b.config.CheckUpdates = s.CheckUpdates
+	b.config.StartMenuIcon = s.StartMenuIcon
 	if strings.TrimSpace(s.ProviderOrderMode) != "" {
 		b.config.ProviderOrderMode = NormalizeProviderOrderMode(s.ProviderOrderMode)
 	}
@@ -1616,6 +1617,7 @@ func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 	cfgMap["SaveMpvSpeed"] = strconv.FormatBool(b.config.SaveMpvSpeed)
 	cfgMap["ShowNewEpisodes"] = strconv.FormatBool(b.config.ShowNewEpisodes)
 	cfgMap["CheckUpdates"] = strconv.FormatBool(b.config.CheckUpdates)
+	cfgMap["StartMenuIcon"] = strconv.FormatBool(s.StartMenuIcon)
 	cfgMap["ProviderOrderMode"] = NormalizeProviderOrderMode(b.config.ProviderOrderMode)
 	return SaveConfigToFile(b.configPath, cfgMap)
 }

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/v4vytsc-bit/kaidy/internal/desktop"
 	"golang.org/x/term"
 )
 
@@ -955,10 +956,14 @@ func HandlePendingUpdatePrompt(config *KaidyConfig, currentVersion string) bool 
 	switch selected.Key {
 	case "update":
 		updateUserMessage(config, "Downloading and installing update…")
-		if err := UpdateKaidy(defaultUpdateRepo, "kaidy"); err != nil {
+		res, err := UpdateKaidyWithResult(defaultUpdateRepo, "kaidy", currentVersion)
+		if err != nil {
 			updateUserMessage(config, fmt.Sprintf("Update failed: %v", err))
 			Log(fmt.Sprintf("Update failed: %v", err))
 			return false
+		}
+		if res.Updated && res.ExecutablePath != "" && ((config != nil && config.StartMenuIcon) || desktop.IsInstalled("")) {
+			_ = exec.Command(res.ExecutablePath, "-install-icon").Run()
 		}
 		state.Available = false
 		state.RemindAfter = ""

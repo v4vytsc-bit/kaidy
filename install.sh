@@ -79,6 +79,16 @@ if ! command -v mpv >/dev/null 2>&1 && [[ ! -d "/Applications/IINA.app" ]]; then
   warn "mpv was not found. Install mpv (or IINA on macOS) so Kaidy can play episodes."
 fi
 
+# Auto-preserve existing Start Menu / App Launcher icon or StartMenuIcon=true setting across updates.
+CONF_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/kaidy/kaidy.conf"
+if [[ "$INSTALL_ICON" -eq 0 ]]; then
+  if [[ -f "${HOME}/.local/share/applications/kaidy.desktop" || -d "${HOME}/Applications/Kaidy.app" ]]; then
+    INSTALL_ICON=1
+  elif [[ -f "$CONF_FILE" ]] && grep -qiE '^StartMenuIcon[[:space:]]*=[[:space:]]*true([[:space:]]|$)' "$CONF_FILE"; then
+    INSTALL_ICON=1
+  fi
+fi
+
 if [[ "$INSTALL_ICON" -eq 1 ]]; then
   info "Creating App Launcher / Start Menu icon..."
   "${INSTALL_DIR}/${BIN_NAME}" -install-icon || warn "Could not create app launcher icon automatically."

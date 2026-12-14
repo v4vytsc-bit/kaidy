@@ -215,6 +215,9 @@ func main() {
 			fmt.Fprintf(os.Stderr, "Error installing Start Menu / App Launcher icon: %v\n", iconErr)
 			os.Exit(1)
 		}
+		if persistErr := internal.PersistStartMenuIconSetting(configFilePath, true); persistErr != nil {
+			internal.Log("Warning saving StartMenuIcon=true: " + persistErr.Error())
+		}
 		fmt.Printf("Installed Kaidy icon: %s\n", path)
 		os.Exit(0)
 	}
@@ -222,6 +225,9 @@ func main() {
 		if iconErr := desktop.Remove(""); iconErr != nil {
 			fmt.Fprintf(os.Stderr, "Error removing Start Menu / App Launcher icon: %v\n", iconErr)
 			os.Exit(1)
+		}
+		if persistErr := internal.PersistStartMenuIconSetting(configFilePath, false); persistErr != nil {
+			internal.Log("Warning saving StartMenuIcon=false: " + persistErr.Error())
 		}
 		fmt.Println("Removed Kaidy Start Menu / App Launcher icon.")
 		os.Exit(0)
@@ -275,7 +281,7 @@ func main() {
 			fmt.Printf("Installed Kaidy v%s is newer than the latest published release (v%s); skipping downgrade.\n", res.CurrentVersion, res.LatestVersion)
 		case res.Updated:
 			fmt.Printf("Updated Kaidy: v%s -> v%s (%s)\n", res.CurrentVersion, res.LatestVersion, res.AssetName)
-			if desktop.IsInstalled("") && res.ExecutablePath != "" {
+			if (userKaidyConfig.StartMenuIcon || desktop.IsInstalled("")) && res.ExecutablePath != "" {
 				_ = exec.Command(res.ExecutablePath, "-install-icon").Run()
 			}
 		default:
@@ -294,6 +300,14 @@ func main() {
 
 	if *noImagePreview || runtime.GOOS == "windows" {
 		userKaidyConfig.ImagePreview = false
+	}
+
+	if !helpRequested && !updateRequested && !internal.IsPrivateSession() && userKaidyConfig.StartMenuIcon && !desktop.IsInstalled("") {
+		if _, iconErr := desktop.Install(desktop.InstallOptions{
+			CustomIconDir: os.ExpandEnv(userKaidyConfig.StoragePath),
+		}); iconErr != nil {
+			internal.Log("Warning restoring Start Menu / App Launcher icon: " + iconErr.Error())
+		}
 	}
 
 	if *editConfig {
