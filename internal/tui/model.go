@@ -773,7 +773,14 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			} else {
 				m.settings = m.backend.LoadSettings()
 				m.library = m.backend.LoadLibrary()
-				m.setStatus("Saved streaming sources ("+m.sourcesEditor.state.OrderMode+")", false)
+				switch {
+				case m.backend.PrivateMode() && m.sourcesEditor.state.NoSaveCustomSourcesInPrivate:
+					m.setStatus("Applied sources for this -nh session only (not saved to disk)", false)
+				case m.backend.PrivateMode():
+					m.setStatus("Saved custom sources to disk (other -nh settings in memory only)", false)
+				default:
+					m.setStatus("Saved streaming sources ("+m.sourcesEditor.state.OrderMode+")", false)
+				}
 			}
 		}
 		if act.closeModal {
@@ -1453,6 +1460,14 @@ var settingsRows = []settingRow{
 			}
 			return fmt.Sprintf("[%s] →", mode)
 		},
+	},
+	{
+		label:       "Don't Save Custom Sources in -nh",
+		category:    "Sources",
+		description: "When ON, custom sources added or edited while running `kaidy -nh` apply only to that private session and are not saved to custom_sources.json.",
+		hint:        "Enter / ← / → to toggle ON/OFF",
+		value:       func(s SettingsState) string { return boolBadge(s.NoSaveCustomSourcesInPrivate) },
+		apply:       func(s *SettingsState) { s.NoSaveCustomSourcesInPrivate = !s.NoSaveCustomSourcesInPrivate },
 	},
 	{
 		label:       "Edit Keyboard Shortcuts...",

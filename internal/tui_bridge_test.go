@@ -758,3 +758,71 @@ func TestSaveSettingsUpdatesDownloadManagerTarget(t *testing.T) {
 		t.Fatalf("expected DownloadManager updated live to (/tmp/kaidy-dl-2, true), got (%q, %v)", gotDir, gotCWD)
 	}
 }
+
+func TestSaveSourcesPrivateModeSessionOnlyAndOptIn(t *testing.T) {
+	cfgDir := t.TempDir()
+	cfgPath := filepath.Join(cfgDir, "kaidy.conf")
+	cfg := PopulateConfig(map[string]string{})
+	if err := SaveConfigToFile(cfgPath, map[string]string{
+		"NoSaveCustomSourcesInPrivate": "true",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() {
+		SetPrivateSession(false)
+		CleanupPrivateSession()
+		RegisterCustomSources(nil)
+	})
+	SetPrivateSession(true)
+
+	bridge := NewTUIBridge(&cfg, cfgPath, nil, nil, "1.1.14")
+	defer bridge.Close()
+
+	st := bridge.LoadSources()
+	if !st.PrivateMode || !st.NoSaveCustomSourcesInPrivate {
+		t.Fatalf("expected PrivateMode=true and NoSaveCustomSourcesInPrivate=true by default, got %+v", st)
+	}
+
+	// Add a session-only custom source while NoSaveCustomSourcesInPrivate is ON.
+	st.Sources = append([]tui.SourceEntry{{
+		Name:    "nhsessionweb",
+		Enabled: true,
+		Custom:  true,
+		Type:    "web",
+		BaseURL: "https://private-session.example",
+		Healthy: true,
+	}}, st.Sources...)
+	if err := bridge.SaveSources(st); err != nil {
+		t.Fatalf("SaveSources in -nh session-only mode failed: %v", err)
+	}
+
+	// custom_sources.json must NOT be created on disk, and kaidy.conf must be untouched.
+	customFile := CustomSourcesFilePath(cfgDir)
+	if _, err := os.Stat(customFile); !os.IsNotExist(err) {
+		t.Fatalf("expected custom_sources.json NOT written in -nh mode when NoSaveCustomSourcesInPrivate=true, stat err=%v", err)
+	}
+
+	// Still registered in memory and returned by LoadSources during this session!
+	reloaded := bridge.LoadSources()
+	found := false
+	for _, src := range reloaded.Sources {
+		if src.Name == "nhsessionweb" && src.Custom {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected session-only custom source 'nhsessionweb' visible in memory during -nh session")
+	}
+
+	// Opt-in: toggle NoSaveCustomSourcesInPrivate=false -> custom_sources.json IS persisted.
+	reloaded.NoSaveCustomSourcesInPrivate = false
+	if err := bridge.SaveSources(reloaded); err != nil {
+		t.Fatalf("SaveSources opt-in disk save failed: %v", err)
+	}
+	onDisk, err := LoadCustomSources(cfgDir)
+	if err != nil || len(onDisk) != 1 || onDisk[0].Name != "nhsessionweb" {
+		t.Fatalf("expected custom_sources.json persisted when NoSaveCustomSourcesInPrivate=false, got err=%v data=%+v", err, onDisk)
+	}
+}

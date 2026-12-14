@@ -2010,3 +2010,39 @@ func TestProgressUpdatedClearsLoadingAndClampsDownloadEp(t *testing.T) {
 		t.Fatalf("expected 'C' key no longer exits into classic TUI")
 	}
 }
+
+func TestSourcesEditorPrivateStorageToggle(t *testing.T) {
+	b := newTestMockBackend(t)
+	b.privateMode = true
+	m := NewModel(b)
+	m.activeTab = TabSettings
+
+	// Verify Settings contains the new "Don't Save Custom Sources in -nh" option.
+	_ = settingRowIndex(t, "Don't Save Custom Sources in -nh")
+
+	st := b.LoadSources()
+	st.PrivateMode = true
+	st.NoSaveCustomSourcesInPrivate = true
+	m.sourcesEditor = newSourcesEditorModal(st)
+
+	viewOn := m.View()
+	if !strings.Contains(viewOn, "Don't store (session-only)") || !strings.Contains(viewOn, "[PRIVATE · -nh] Custom sources added here won't be saved to disk") {
+		t.Fatalf("expected private session-only custom source indicator in Sources Manager:\n%s", viewOn)
+	}
+
+	// Toggle with 'p' to opt in to storing on disk.
+	m, _ = sendKey(m, "p")
+	if m.sourcesEditor.state.NoSaveCustomSourcesInPrivate {
+		t.Fatalf("expected 'p' key to toggle NoSaveCustomSourcesInPrivate off")
+	}
+	viewOff := m.View()
+	if !strings.Contains(viewOff, "Store to disk") {
+		t.Fatalf("expected 'Store to disk' label after toggling 'p':\n%s", viewOff)
+	}
+
+	// Save shows non-error status in private mode.
+	m, _ = sendKey(m, "s")
+	if m.sourcesEditor != nil || m.statusErr {
+		t.Fatalf("expected Sources Manager to save and close cleanly in -nh mode, statusErr=%v msg=%q", m.statusErr, m.statusMsg)
+	}
+}

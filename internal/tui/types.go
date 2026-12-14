@@ -239,9 +239,10 @@ type SettingsState struct {
 	DiscordDisableAdult        bool
 	DiscordClientId            string
 	DiscordPreset              string
-	HideMatureContent          bool
-	HideRestrictedCovers       bool
-	UIScale                    string
+	HideMatureContent            bool
+	HideRestrictedCovers         bool
+	NoSaveCustomSourcesInPrivate bool
+	UIScale                      string
 	DownloadDir                string
 	DownloadToWorkingDirectory bool
 	StartMenuIcon              bool
@@ -295,8 +296,10 @@ type WebProbeResult struct {
 
 // SourcesState captures Smart/Manual ordering mode and the current ordered source list.
 type SourcesState struct {
-	OrderMode string // "auto" or "manual"
-	Sources   []SourceEntry
+	OrderMode                    string // "auto" or "manual"
+	Sources                      []SourceEntry
+	NoSaveCustomSourcesInPrivate bool
+	PrivateMode                  bool
 }
 
 // ActionKind identifies what host action the TUI exited to perform.

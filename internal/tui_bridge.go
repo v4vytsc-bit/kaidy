@@ -1466,9 +1466,10 @@ func (b *TUIBridge) LoadSettings() tui.SettingsState {
 		DiscordDisableAdult:        DiscordDisableAdultEnabled(b.config),
 		DiscordClientId:            b.config.DiscordClientId,
 		DiscordPreset:              tui.LoadDiscordRPCConfig(b.ThemeConfigDir()).Preset,
-		HideMatureContent:          HideMatureContentEnabled(b.config),
-		HideRestrictedCovers:       HideRestrictedCoversEnabled(b.config),
-		UIScale:                    NormalizeUIScale(b.config.UIScale),
+		HideMatureContent:            HideMatureContentEnabled(b.config),
+		HideRestrictedCovers:         HideRestrictedCoversEnabled(b.config),
+		NoSaveCustomSourcesInPrivate: NoSaveCustomSourcesInPrivateEnabled(b.config),
+		UIScale:                      NormalizeUIScale(b.config.UIScale),
 		DownloadDir:                b.config.DownloadDir,
 		DownloadToWorkingDirectory: b.config.DownloadToWorkingDirectory,
 		StartMenuIcon:              desktop.IsInstalled(""),
@@ -1515,6 +1516,7 @@ func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 	}
 	b.config.HideMatureContent = s.HideMatureContent
 	b.config.HideRestrictedCovers = s.HideRestrictedCovers
+	b.config.NoSaveCustomSourcesInPrivate = s.NoSaveCustomSourcesInPrivate
 	b.config.UIScale = NormalizeUIScale(s.UIScale)
 	b.config.DownloadToWorkingDirectory = s.DownloadToWorkingDirectory
 	if strings.TrimSpace(s.DownloadDir) != "" {
@@ -1597,6 +1599,7 @@ func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 	}
 	cfgMap["HideMatureContent"] = strconv.FormatBool(s.HideMatureContent)
 	cfgMap["HideRestrictedCovers"] = strconv.FormatBool(s.HideRestrictedCovers)
+	cfgMap["NoSaveCustomSourcesInPrivate"] = strconv.FormatBool(s.NoSaveCustomSourcesInPrivate)
 	cfgMap["UIScale"] = NormalizeUIScale(s.UIScale)
 	cfgMap["DownloadToWorkingDirectory"] = strconv.FormatBool(s.DownloadToWorkingDirectory)
 	cfgMap["DownloadDir"] = b.config.DownloadDir
@@ -1618,7 +1621,7 @@ func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 }
 
 func (b *TUIBridge) LoadSources() tui.SourcesState {
-	customList, _ := LoadCustomSources(b.ThemeConfigDir())
+	customList, _ := ActiveCustomSources(b.ThemeConfigDir())
 	customMap := make(map[string]CustomSourceConfig, len(customList))
 	for _, c := range customList {
 		customMap[c.Name] = c
@@ -1705,8 +1708,10 @@ func (b *TUIBridge) LoadSources() tui.SourcesState {
 	}
 
 	return tui.SourcesState{
-		OrderMode: orderMode,
-		Sources:   entries,
+		OrderMode:                    orderMode,
+		Sources:                      entries,
+		NoSaveCustomSourcesInPrivate: NoSaveCustomSourcesInPrivateEnabled(b.config),
+		PrivateMode:                  IsPrivateSession(),
 	}
 }
 
@@ -1735,10 +1740,7 @@ func (b *TUIBridge) SaveSources(s tui.SourcesState) error {
 		}
 	}
 
-	if err := SaveCustomSources(b.ThemeConfigDir(), customList); err != nil {
-		return err
-	}
-
+	b.config.NoSaveCustomSourcesInPrivate = s.NoSaveCustomSourcesInPrivate
 	orderMode := NormalizeProviderOrderMode(s.OrderMode)
 	b.config.ProviderOrderMode = orderMode
 	if len(enabledNames) > 0 {
@@ -1758,7 +1760,15 @@ func (b *TUIBridge) SaveSources(s tui.SourcesState) error {
 	SetGlobalConfig(b.config)
 
 	if IsPrivateSession() {
-		return fmt.Errorf("private session (-nh): source settings applied in memory only")
+		if s.NoSaveCustomSourcesInPrivate {
+			RegisterCustomSourcesForDir(b.ThemeConfigDir(), customList)
+			return nil
+		}
+		return SaveCustomSources(b.ThemeConfigDir(), customList)
+	}
+
+	if err := SaveCustomSources(b.ThemeConfigDir(), customList); err != nil {
+		return err
 	}
 	if b.configPath == "" {
 		return nil
@@ -1773,6 +1783,7 @@ func (b *TUIBridge) SaveSources(s tui.SourcesState) error {
 	cfgMap["ProviderOrderMode"] = b.config.ProviderOrderMode
 	cfgMap["Provider"] = b.config.Provider
 	cfgMap["DisabledProviders"] = b.config.DisabledProviders
+	cfgMap["NoSaveCustomSourcesInPrivate"] = strconv.FormatBool(b.config.NoSaveCustomSourcesInPrivate)
 	return SaveConfigToFile(b.configPath, cfgMap)
 }
 

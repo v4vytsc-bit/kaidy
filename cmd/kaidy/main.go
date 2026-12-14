@@ -46,8 +46,16 @@ func defaultKaidyConfigPath() string {
 func printVersionAndUpdateStatus() {
 	ver := resolvedVersion()
 	fmt.Printf("Kaidy version: %s\n", ver)
-	if latest := internal.CachedAvailableUpdate(defaultKaidyConfigPath(), ver); latest != "" {
-		fmt.Printf("Update available: v%s (run 'kaidy -u' to update)\n", latest)
+	status := internal.FetchLatestVersionSummary(defaultKaidyConfigPath(), ver, 3*time.Second)
+	switch {
+	case status.Latest == "":
+		fmt.Println("Latest version: unavailable (offline)")
+	case status.UpdateAvailable:
+		fmt.Printf("Latest version: v%s (update available — run 'kaidy -u' to update)\n", status.Latest)
+	case status.LocalAhead:
+		fmt.Printf("Latest version: v%s (installed version is ahead of latest release)\n", status.Latest)
+	default:
+		fmt.Printf("Latest version: v%s (up to date)\n", status.Latest)
 	}
 }
 

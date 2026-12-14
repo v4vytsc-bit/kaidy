@@ -43,6 +43,9 @@ func normalizeCustomSourceType(raw string) string {
 var (
 	customSourcesMu         sync.Mutex
 	registeredCustomSources []string
+	activeCustomSources     []CustomSourceConfig
+	activeCustomPath        string
+	activeCustomLoaded      bool
 )
 
 // NormalizeCustomSourceName converts a user-entered name into a valid provider identifier.
@@ -107,12 +110,12 @@ func LoadAndRegisterCustomSources(configDir string) error {
 	if err != nil {
 		return err
 	}
-	RegisterCustomSources(list)
+	RegisterCustomSourcesForDir(configDir, list)
 	return nil
 }
 
-// SaveCustomSources writes custom sources to custom_sources.json and live-updates the provider registry.
-func SaveCustomSources(configDir string, list []CustomSourceConfig) error {
+// CleanCustomSources normalizes and deduplicates a slice of CustomSourceConfig.
+func CleanCustomSources(list []CustomSourceConfig) []CustomSourceConfig {
 	clean := make([]CustomSourceConfig, 0, len(list))
 	seen := make(map[string]bool)
 	for _, src := range list {
@@ -129,6 +132,26 @@ func SaveCustomSources(configDir string, list []CustomSourceConfig) error {
 		src.SearchParam = strings.TrimSpace(src.SearchParam)
 		clean = append(clean, src)
 	}
+	return clean
+}
+
+// ActiveCustomSources returns active in-memory custom sources for configDir when loaded
+// (preserving session-only sources added during `-nh` mode), or loads from disk otherwise.
+func ActiveCustomSources(configDir string) ([]CustomSourceConfig, error) {
+	path := CustomSourcesFilePath(configDir)
+	customSourcesMu.Lock()
+	if activeCustomLoaded && (activeCustomPath == "" || activeCustomPath == path) {
+		out := append([]CustomSourceConfig(nil), activeCustomSources...)
+		customSourcesMu.Unlock()
+		return out, nil
+	}
+	customSourcesMu.Unlock()
+	return LoadCustomSources(configDir)
+}
+
+// SaveCustomSources writes custom sources to custom_sources.json and live-updates the provider registry.
+func SaveCustomSources(configDir string, list []CustomSourceConfig) error {
+	clean := CleanCustomSources(list)
 
 	path := CustomSourcesFilePath(configDir)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -145,12 +168,23 @@ func SaveCustomSources(configDir string, list []CustomSourceConfig) error {
 	if err := os.Rename(tmp, path); err != nil {
 		return err
 	}
-	RegisterCustomSources(clean)
+	RegisterCustomSourcesForDir(configDir, clean)
 	return nil
 }
 
 // RegisterCustomSources reconciles dynamic custom providers in the global provider registry.
 func RegisterCustomSources(list []CustomSourceConfig) {
+	RegisterCustomSourcesForDir("", list)
+}
+
+// RegisterCustomSourcesForDir reconciles dynamic custom providers in memory for configDir without touching disk.
+func RegisterCustomSourcesForDir(configDir string, list []CustomSourceConfig) {
+	clean := CleanCustomSources(list)
+	path := ""
+	if strings.TrimSpace(configDir) != "" {
+		path = CustomSourcesFilePath(configDir)
+	}
+
 	customSourcesMu.Lock()
 	defer customSourcesMu.Unlock()
 
@@ -158,11 +192,11 @@ func RegisterCustomSources(list []CustomSourceConfig) {
 		providers.Unregister(prev)
 	}
 	registeredCustomSources = nil
+	activeCustomSources = append([]CustomSourceConfig(nil), clean...)
+	activeCustomPath = path
+	activeCustomLoaded = true
 
-	for _, src := range list {
-		if src.Name == "" {
-			continue
-		}
+	for _, src := range clean {
 		cfg := src
 		providers.Register(providers.Meta{
 			Name:            cfg.Name,

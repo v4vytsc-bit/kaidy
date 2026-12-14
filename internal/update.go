@@ -166,6 +166,83 @@ func AvailableUpdateVersion(config *KaidyConfig, currentVersion string) string {
 	return normalizeReleaseVersion(state.LatestVersion)
 }
 
+// LatestVersionStatus summarizes the installed vs latest published Kaidy release.
+type LatestVersionStatus struct {
+	Current         string
+	Latest          string
+	UpdateAvailable bool
+	LocalAhead      bool
+	FromCache       bool
+	Err             error
+}
+
+// FetchLatestVersionSummary checks GitHub Releases (with timeout) for the latest
+// Kaidy version and falls back to the local cache if offline. Read-only.
+func FetchLatestVersionSummary(configFilePath, currentVersion string, timeout time.Duration) LatestVersionStatus {
+	if timeout <= 0 {
+		timeout = 3 * time.Second
+	}
+	res := LatestVersionStatus{
+		Current: normalizeReleaseVersion(currentVersion),
+	}
+
+	var transport http.RoundTripper
+	if sharedHTTPClient != nil {
+		transport = sharedHTTPClient.Transport
+	}
+	client := &http.Client{
+		Timeout:   timeout,
+		Transport: transport,
+	}
+
+	baseURL := strings.TrimRight(githubAPIBaseURL, "/")
+	endpoint := fmt.Sprintf("%s/repos/%s/releases/latest", baseURL, defaultUpdateRepo)
+	req, err := http.NewRequest(http.MethodGet, endpoint, nil)
+	if err == nil {
+		req.Header.Set("Accept", "application/vnd.github+json")
+		req.Header.Set("User-Agent", "kaidy-update-check")
+		var resp *http.Response
+		resp, err = client.Do(req)
+		if err == nil {
+			defer resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				var rel githubReleaseAPI
+				if decErr := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&rel); decErr == nil {
+					if norm := normalizeReleaseVersion(rel.TagName); norm != "" {
+						res.Latest = norm
+						res.UpdateAvailable = isUpdateNewer(norm, currentVersion)
+						res.LocalAhead = isUpdateNewer(currentVersion, norm)
+						return res
+					}
+					err = fmt.Errorf("latest release has empty tag")
+				} else {
+					err = decErr
+				}
+			} else {
+				err = fmt.Errorf("github releases API status %d", resp.StatusCode)
+			}
+		}
+	}
+	res.Err = err
+
+	storagePath := GetStoragePath()
+	if strings.TrimSpace(configFilePath) != "" {
+		if cfgMap, cfgErr := LoadConfigFromFile(configFilePath); cfgErr == nil {
+			if raw, ok := cfgMap["StoragePath"]; ok && strings.TrimSpace(raw) != "" {
+				storagePath = raw
+			}
+		}
+	}
+	state := loadUpdatePendingState(storagePath)
+	if norm := normalizeReleaseVersion(state.LatestVersion); norm != "" {
+		res.Latest = norm
+		res.FromCache = true
+		res.UpdateAvailable = isUpdateNewer(norm, currentVersion)
+		res.LocalAhead = isUpdateNewer(currentVersion, norm)
+	}
+	return res
+}
+
 // CachedAvailableUpdate reads existing config/state without creating config files or hitting GitHub.
 func CachedAvailableUpdate(configFilePath, currentVersion string) string {
 	cfg := KaidyConfig{CheckUpdates: true, StoragePath: GetStoragePath()}

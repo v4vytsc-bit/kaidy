@@ -630,3 +630,55 @@ func TestAvailableUpdateVersionAndLiveSubscription(t *testing.T) {
 	unsub()
 	notifyUpdateAvailable("1.2.1") // must not block or panic after unsub
 }
+
+func TestFetchLatestVersionSummary(t *testing.T) {
+	storage := t.TempDir()
+	cfgPath := filepath.Join(t.TempDir(), "kaidy.conf")
+	_ = SaveConfigToFile(cfgPath, map[string]string{
+		"StoragePath": storage,
+	})
+
+	tag := "v1.1.15"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"tag_name": tag,
+			"name":     "Kaidy " + tag,
+		})
+	}))
+	defer srv.Close()
+
+	prevBase := githubAPIBaseURL
+	githubAPIBaseURL = srv.URL
+	t.Cleanup(func() { githubAPIBaseURL = prevBase })
+
+	// Newer release available.
+	st := FetchLatestVersionSummary(cfgPath, "1.1.14", 2*time.Second)
+	if st.Latest != "1.1.15" || !st.UpdateAvailable || st.LocalAhead || st.FromCache {
+		t.Fatalf("expected UpdateAvailable for 1.1.14 vs 1.1.15, got %+v", st)
+	}
+
+	// Up to date.
+	stEq := FetchLatestVersionSummary(cfgPath, "1.1.15", 2*time.Second)
+	if stEq.Latest != "1.1.15" || stEq.UpdateAvailable || stEq.LocalAhead {
+		t.Fatalf("expected up to date for 1.1.15 vs 1.1.15, got %+v", stEq)
+	}
+
+	// Installed ahead of release.
+	tag = "v1.1.14"
+	stAhead := FetchLatestVersionSummary(cfgPath, "1.1.15", 2*time.Second)
+	if stAhead.Latest != "1.1.14" || stAhead.UpdateAvailable || !stAhead.LocalAhead {
+		t.Fatalf("expected LocalAhead for 1.1.15 vs 1.1.14, got %+v", stAhead)
+	}
+
+	// Offline fallback to cached update_pending.json.
+	_ = saveUpdatePendingState(storage, updatePendingState{
+		Available:     true,
+		LatestVersion: "1.1.16",
+	})
+	srv.Close()
+	stCache := FetchLatestVersionSummary(cfgPath, "1.1.14", time.Second)
+	if stCache.Latest != "1.1.16" || !stCache.FromCache || !stCache.UpdateAvailable {
+		t.Fatalf("expected cache fallback '1.1.16' when offline, got %+v", stCache)
+	}
+}

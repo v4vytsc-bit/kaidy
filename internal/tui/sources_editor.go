@@ -44,8 +44,10 @@ type sourcesEditorModal struct {
 
 func newSourcesEditorModal(st SourcesState) *sourcesEditorModal {
 	cp := SourcesState{
-		OrderMode: st.OrderMode,
-		Sources:   append([]SourceEntry(nil), st.Sources...),
+		OrderMode:                    st.OrderMode,
+		Sources:                      append([]SourceEntry(nil), st.Sources...),
+		NoSaveCustomSourcesInPrivate: st.NoSaveCustomSourcesInPrivate,
+		PrivateMode:                  st.PrivateMode,
 	}
 	if cp.OrderMode != "manual" {
 		cp.OrderMode = "auto"
@@ -430,6 +432,14 @@ func (s *sourcesEditorModal) handleKey(msg tea.KeyMsg) sourcesEditorAction {
 			s.state.OrderMode = "auto"
 		}
 		s.notice = ""
+	case "p":
+		s.state.NoSaveCustomSourcesInPrivate = !s.state.NoSaveCustomSourcesInPrivate
+		if s.state.NoSaveCustomSourcesInPrivate {
+			s.notice = "-nh mode: custom sources stay session-only (not saved to disk) — press s to save"
+		} else {
+			s.notice = "-nh mode: custom sources will also be saved to disk — press s to save"
+		}
+		s.noticeErr = false
 	case " ", "enter":
 		if s.cursor >= 0 && s.cursor < len(s.state.Sources) {
 			s.state.Sources[s.cursor].Enabled = !s.state.Sources[s.cursor].Enabled
@@ -566,6 +576,9 @@ func (s *sourcesEditorModal) render(styles theme.Styles, spinnerView string, wid
 			styles.Foreground.Render("Website URL: ") + s.webURL.View(),
 			"",
 		}
+		if s.state.PrivateMode && s.state.NoSaveCustomSourcesInPrivate {
+			lines = append(lines, styles.Warning.Render(truncateDisplayWidth("[PRIVATE · -nh] Custom sources added here won't be saved to disk", innerW)), "")
+		}
 		if s.notice != "" {
 			st := styles.Success
 			if s.noticeErr {
@@ -596,6 +609,9 @@ func (s *sourcesEditorModal) render(styles theme.Styles, spinnerView string, wid
 			styles.Foreground.Render("Referrer: ") + s.addRef.View(),
 			"",
 		}
+		if s.state.PrivateMode && s.state.NoSaveCustomSourcesInPrivate {
+			lines = append(lines, styles.Warning.Render(truncateDisplayWidth("[PRIVATE · -nh] Custom sources added here won't be saved to disk", innerW)), "")
+		}
 		if s.notice != "" {
 			st := styles.Success
 			if s.noticeErr {
@@ -612,12 +628,20 @@ func (s *sourcesEditorModal) render(styles theme.Styles, spinnerView string, wid
 	if s.state.OrderMode == "manual" {
 		modeLabel = "Manual (Custom Order)"
 	}
+	privateStorageLabel := "Store to disk"
+	if s.state.NoSaveCustomSourcesInPrivate {
+		privateStorageLabel = "Don't store (session-only)"
+	}
 
 	lines := []string{
 		styles.PaneTitle.Render(truncateDisplayWidth("Streaming Sources — Smart Auto / Manual / Custom", innerW)),
 		styles.Accent.Render(truncateDisplayWidth(fmt.Sprintf("Order Mode: ◀  %s  ▶   (m or ←/→ to switch)", modeLabel), innerW)),
-		"",
+		styles.Foreground.Render(truncateDisplayWidth(fmt.Sprintf("Private (-nh) Custom Sources: ◀  %s  ▶   (p to toggle)", privateStorageLabel), innerW)),
 	}
+	if s.state.PrivateMode && s.state.NoSaveCustomSourcesInPrivate {
+		lines = append(lines, styles.Warning.Render(truncateDisplayWidth("[PRIVATE · -nh] Custom sources added here won't be saved to disk", innerW)))
+	}
+	lines = append(lines, "")
 
 	vis := height - 15
 	if vis < 5 {
@@ -663,7 +687,7 @@ func (s *sourcesEditorModal) render(styles theme.Styles, spinnerView string, wid
 	}
 
 	footer1 := "Space: toggle  •  w: add website (easy)  •  a: add custom  •  x: delete custom"
-	footer2 := "[/] or J/K: move order  •  m: Auto/Manual  •  r: reset stats  •  s: save & Esc"
+	footer2 := "[/] or J/K: order  •  m: Auto/Manual  •  p: -nh storage  •  r: reset stats  •  s: save"
 	lines = append(lines,
 		"",
 		styles.Muted.Render(truncateDisplayWidth(footer1, innerW)),

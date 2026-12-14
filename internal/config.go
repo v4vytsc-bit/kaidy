@@ -89,6 +89,7 @@ type KaidyConfig struct {
 	DownloadToWorkingDirectory bool     `config:"DownloadToWorkingDirectory"`
 	HideMatureContent          bool     `config:"HideMatureContent"`
 	HideRestrictedCovers       bool     `config:"HideRestrictedCovers"`
+	NoSaveCustomSourcesInPrivate bool   `config:"NoSaveCustomSourcesInPrivate"`
 	UIScale                    string   `config:"UIScale"`
 }
 
@@ -163,6 +164,7 @@ func defaultConfigMap() map[string]string {
 		"DownloadToWorkingDirectory": "false",
 		"HideMatureContent":          "true",
 		"HideRestrictedCovers":       "true",
+		"NoSaveCustomSourcesInPrivate": "true",
 		"UIScale":                    "normal",
 	}
 }
@@ -192,6 +194,15 @@ func HideRestrictedCoversEnabled(config *KaidyConfig) bool {
 		return true
 	}
 	return config.HideRestrictedCovers
+}
+
+// NoSaveCustomSourcesInPrivateEnabled reports whether custom sources entered during a
+// `-nh` private session should stay in memory only instead of saving to disk (defaults to true).
+func NoSaveCustomSourcesInPrivateEnabled(config *KaidyConfig) bool {
+	if config == nil {
+		return true
+	}
+	return config.NoSaveCustomSourcesInPrivate
 }
 
 // VimKeysEnabled reports whether selection menus should use vim-style motions.
