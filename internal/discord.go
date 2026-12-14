@@ -23,9 +23,7 @@ func LoginClient(clientId string) error {
 	if discordClient != nil && isLoggedIn {
 		return nil // Already logged in
 	}
-	if strings.TrimSpace(clientId) == "" {
-		clientId = tui.DefaultDiscordClientID
-	}
+	clientId = tui.ResolveDiscordClientID(clientId)
 
 	discordClient = client.NewClient(clientId)
 

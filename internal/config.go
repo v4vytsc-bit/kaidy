@@ -139,7 +139,7 @@ func defaultConfigMap() map[string]string {
 		"AlternateScreen":            "true",
 		"DiscordPresence":            "true",
 		"DiscordDisableAdult":        "true",
-		"DiscordClientId":            "1287457464148820089",
+		"DiscordClientId":            "1581917325005688874",
 		"VimKeys":                    "false",
 		"CheckUpdates":               "true",
 		"MpvEpisodePlaylist":         "true",

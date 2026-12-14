@@ -10,13 +10,23 @@ import (
 
 const (
 	// DefaultDiscordClientID is Kaidy's default Discord Rich Presence Application ID.
-	DefaultDiscordClientID = "1287457464148820089"
-	defaultDiscordCover    = "https://anilist.co/img/icons/icon.svg"
-	maxDiscordFieldRunes   = 128
-	maxDiscordAssetURL     = 256
-	maxDiscordButtonURL    = 512
-	maxDiscordButtonLabel  = 32
+	DefaultDiscordClientID        = "1581917325005688874"
+	legacyUpstreamDiscordClientID = "1287457464148820089"
+	defaultDiscordCover           = "https://anilist.co/img/icons/icon.svg"
+	maxDiscordFieldRunes          = 128
+	maxDiscordAssetURL            = 256
+	maxDiscordButtonURL           = 512
+	maxDiscordButtonLabel         = 32
 )
+
+// ResolveDiscordClientID returns DefaultDiscordClientID when raw is empty or matches the retired upstream default.
+func ResolveDiscordClientID(raw string) string {
+	cid := strings.TrimSpace(raw)
+	if cid == "" || cid == legacyUpstreamDiscordClientID {
+		return DefaultDiscordClientID
+	}
+	return cid
+}
 
 // DiscordCustomButton represents a custom button slot on the Discord Rich Presence card.
 type DiscordCustomButton struct {

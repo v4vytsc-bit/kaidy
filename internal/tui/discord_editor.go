@@ -304,7 +304,7 @@ func newDiscordEditorModal(settings SettingsState, rpc DiscordRPCConfig) *discor
 	ti := textinput.New()
 	ti.CharLimit = 180
 	ti.Width = 34
-	cid := strings.TrimSpace(settings.DiscordClientId)
+	cid := ResolveDiscordClientID(settings.DiscordClientId)
 	return &discordEditorModal{
 		rpc:          NormalizeDiscordRPCConfig(rpc),
 		enabled:      settings.DiscordPresence,
@@ -362,10 +362,7 @@ func (e *discordEditorModal) handleKey(msg tea.KeyMsg) (closed bool, res discord
 	case "esc", "q":
 		return true, discordEditorResult{Saved: false}, nil
 	case "s", "ctrl+s":
-		cid := strings.TrimSpace(e.clientID)
-		if cid == "" {
-			cid = DefaultDiscordClientID
-		}
+		cid := ResolveDiscordClientID(e.clientID)
 		return true, discordEditorResult{
 			Saved:        true,
 			Enabled:      e.enabled,
