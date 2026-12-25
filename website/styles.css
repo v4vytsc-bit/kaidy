@@ -187,19 +187,20 @@ code, kbd {
 .preview-dot { width: 14px; height: 14px; border-radius: 50%; background: var(--accent); border: 2px solid var(--border); }
 .theme-cmd-copy { display: inline-flex; align-items: center; gap: 0.5rem; }
 
-.theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0.65rem; }
+.theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 0.65rem; }
 .swatch {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 0.4rem;
+  white-space: nowrap;
   background: var(--sw-bg);
   color: var(--sw-fg);
   border: 2px solid var(--sw-accent);
   border-radius: 10px;
-  padding: 0.65rem 0.8rem;
+  padding: 0.62rem 0.78rem;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.84rem;
+  font-size: 0.82rem;
   font-weight: 700;
   cursor: pointer;
   transition: transform 0.12s ease, box-shadow 0.15s ease;
