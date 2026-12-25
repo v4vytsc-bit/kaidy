@@ -2919,7 +2919,7 @@ func (m Model) renderDownloadsTab() string {
 		dest = "(Current Working Directory)"
 	}
 	rightContent := lipgloss.JoinVertical(lipgloss.Center,
-		m.styles.Download.Render(cover.SakuraASCII()),
+		m.styles.Download.Render(cover.KaidyJapaneseASCII()),
 		"",
 		m.styles.PaneTitle.Render("Save Location"),
 		m.styles.Muted.Render(truncateRunes(dest, rightW-6)),
