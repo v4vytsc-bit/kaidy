@@ -170,6 +170,22 @@ func NewModel(b Backend) Model {
 	return NewModelWithSnapshot(b, nil)
 }
 
+func applyInputTheme(in *textinput.Model, styles theme.Styles) {
+	in.PromptStyle = styles.Accent
+	in.TextStyle = styles.Foreground
+	in.PlaceholderStyle = styles.Muted
+	in.Cursor.Style = styles.Accent
+}
+
+func newThemedProgress(styles theme.Styles, width int) progress.Model {
+	if width <= 0 {
+		width = 40
+	}
+	p := progress.New(progress.WithGradient(styles.Palette.BorderActive, styles.Palette.DownloadAccent))
+	p.Width = width
+	return p
+}
+
 // NewModelWithSnapshot builds the dashboard model backed by b and optionally restores
 // lightweight navigation state from snap (returning from playback via "Back").
 func NewModelWithSnapshot(b Backend, snap *ViewSnapshot) Model {
@@ -187,23 +203,26 @@ func NewModelWithSnapshot(b Backend, snap *ViewSnapshot) Model {
 	searchIn.Placeholder = "Search anime title... (Enter to search, Esc to navigate)"
 	searchIn.CharLimit = 180
 	searchIn.Width = 50
+	applyInputTheme(&searchIn, styles)
 
 	libFilter := textinput.New()
 	libFilter.Placeholder = "Filter library..."
 	libFilter.CharLimit = 80
 	libFilter.Width = 30
+	applyInputTheme(&libFilter, styles)
 
-	prog := progress.New(progress.WithDefaultGradient())
-	prog.Width = 40
+	prog := newThemedProgress(styles, 40)
 
 	setIn := textinput.New()
 	setIn.CharLimit = 240
 	setIn.Width = 28
+	applyInputTheme(&setIn, styles)
 
 	setFilter := textinput.New()
 	setFilter.Placeholder = "Filter settings..."
 	setFilter.CharLimit = 80
 	setFilter.Width = 24
+	applyInputTheme(&setFilter, styles)
 
 	keys := LoadKeyBindings(b.ThemeConfigDir())
 
@@ -1830,6 +1849,11 @@ func (m Model) finishSettingsChange(label, prevMeta, prevLang, prevScale string,
 	m.libInfo.SetHideRestrictedCovers(m.settings.HideRestrictedCovers)
 	m.browseInfo.SetHideRestrictedCovers(m.settings.HideRestrictedCovers)
 	m.spinner.Style = m.styles.Spinner
+	applyInputTheme(&m.searchInput, m.styles)
+	applyInputTheme(&m.libFilter, m.styles)
+	applyInputTheme(&m.settingsInput, m.styles)
+	applyInputTheme(&m.settingsFilter, m.styles)
+	m.dlProgress = newThemedProgress(m.styles, m.dlProgress.Width)
 	m.resizeComponents()
 	m.ensureActiveTabVisible()
 	var cmds []tea.Cmd

@@ -1,24 +1,25 @@
+// 1:1 palette sync with internal/theme/theme.go (all 18 built-in presets)
 const THEMES = [
   // Dark (9)
-  { id: 'kaizen', mode: 'dark', bg: '#0f101a', surface: '#171826', s2: '#1f2133', border: '#2c2f48', text: '#e6e8f4', muted: '#9aa0bc', accent: '#9b6dff', accent2: '#ff6699', accentFg: '#ffffff', code: '#12131f', glow: 'radial-gradient(circle at 18% 0%, #241b4b 0%, #0f101a 52%)' },
-  { id: 'nord', mode: 'dark', bg: '#242933', surface: '#2e3440', s2: '#3b4252', border: '#434c5e', text: '#eceff4', muted: '#a3bece', accent: '#88c0d0', accent2: '#81a1c1', accentFg: '#1f2430', code: '#1e222a' },
-  { id: 'catppuccin', mode: 'dark', bg: '#181825', surface: '#1e1e2e', s2: '#313244', border: '#45475a', text: '#cdd6f4', muted: '#a6adc8', accent: '#cba6f7', accent2: '#89b4fa', accentFg: '#11111b', code: '#11111b' },
-  { id: 'tokyo-night', mode: 'dark', bg: '#16161e', surface: '#1a1b26', s2: '#24283b', border: '#414868', text: '#c0caf5', muted: '#9aa5ce', accent: '#7aa2f7', accent2: '#bb9af7', accentFg: '#15161e', code: '#13131a' },
-  { id: 'dracula', mode: 'dark', bg: '#1f2029', surface: '#282a36', s2: '#343746', border: '#44475a', text: '#f8f8f2', muted: '#a7b2d6', accent: '#bd93f9', accent2: '#ff79c6', accentFg: '#1f2029', code: '#191a21' },
-  { id: 'gruvbox', mode: 'dark', bg: '#1d2021', surface: '#282828', s2: '#3c3836', border: '#504945', text: '#ebdbb2', muted: '#a89984', accent: '#fe8019', accent2: '#fabd2f', accentFg: '#1d2021', code: '#181a1b' },
+  { id: 'kaizen', mode: 'dark', bg: '#11121a', surface: '#171826', s2: '#1f2133', border: '#44475a', text: '#f8f8f2', muted: '#7a8099', accent: '#9b6dff', accent2: '#ff6699', accentFg: '#11121a', code: '#0e0f17', glow: 'radial-gradient(circle at 18% 0%, #241b4b 0%, #11121a 52%)' },
+  { id: 'nord', mode: 'dark', bg: '#242933', surface: '#2e3440', s2: '#3b4252', border: '#4c566a', text: '#eceff4', muted: '#7b88a1', accent: '#88c0d0', accent2: '#8fbcbb', accentFg: '#2e3440', code: '#1e222a' },
+  { id: 'catppuccin', mode: 'dark', bg: '#181825', surface: '#1e1e2e', s2: '#313244', border: '#45475a', text: '#cdd6f4', muted: '#7f849c', accent: '#cba6f7', accent2: '#f5c2e7', accentFg: '#1e1e2e', code: '#11111b' },
+  { id: 'tokyo-night', mode: 'dark', bg: '#16161e', surface: '#1a1b26', s2: '#24283b', border: '#414868', text: '#c0caf5', muted: '#787c99', accent: '#7aa2f7', accent2: '#bb9af7', accentFg: '#1a1b26', code: '#13131a' },
+  { id: 'dracula', mode: 'dark', bg: '#1f2029', surface: '#282a36', s2: '#343746', border: '#44475a', text: '#f8f8f2', muted: '#6272a4', accent: '#bd93f9', accent2: '#ff79c6', accentFg: '#282a36', code: '#191a21' },
+  { id: 'gruvbox', mode: 'dark', bg: '#1d2021', surface: '#282828', s2: '#3c3836', border: '#504945', text: '#ebdbb2', muted: '#928374', accent: '#fe8019', accent2: '#fabd2f', accentFg: '#282828', code: '#181a1b' },
   { id: 'rose-pine', mode: 'dark', bg: '#191724', surface: '#1f1d2e', s2: '#26233a', border: '#403d52', text: '#e0def4', muted: '#908caa', accent: '#c4a7e7', accent2: '#ebbcba', accentFg: '#191724', code: '#14121f' },
-  { id: 'kanagawa', mode: 'dark', bg: '#16161d', surface: '#1f1f28', s2: '#2a2a37', border: '#363646', text: '#dcd7ba', muted: '#938aa9', accent: '#7e9cd8', accent2: '#957fb8', accentFg: '#16161d', code: '#131318' },
-  { id: 'monokai', mode: 'dark', bg: '#221f22', surface: '#2d2a2e', s2: '#383539', border: '#4d4a4f', text: '#fcfcfa', muted: '#939293', accent: '#ffd866', accent2: '#ff6188', accentFg: '#221f22', code: '#1b191b' },
+  { id: 'kanagawa', mode: 'dark', bg: '#16161d', surface: '#1f1f28', s2: '#2a2a37', border: '#363646', text: '#dcd7ba', muted: '#727169', accent: '#7e9cd8', accent2: '#957fb8', accentFg: '#1f1f28', code: '#131318' },
+  { id: 'monokai', mode: 'dark', bg: '#221f22', surface: '#2d2a2e', s2: '#383539', border: '#403e41', text: '#fcfcfa', muted: '#939293', accent: '#ffd866', accent2: '#ff6188', accentFg: '#2d2a2e', code: '#1b191b' },
   // Light (9)
-  { id: 'mint', mode: 'light', bg: '#f0fdfa', surface: '#ffffff', s2: '#d7ece7', border: '#b2d8d0', text: '#1e3a34', muted: '#4d6f67', accent: '#0d9488', accent2: '#059669', accentFg: '#f0fdfa', code: '#e3f5f1' },
-  { id: 'latte', mode: 'light', bg: '#eff1f5', surface: '#ffffff', s2: '#ccd0da', border: '#bcc0cc', text: '#4c4f69', muted: '#6c6f85', accent: '#1e66f5', accent2: '#ea76cb', accentFg: '#eff1f5', code: '#e6e9ef' },
-  { id: 'daylight', mode: 'light', bg: '#f8fafc', surface: '#ffffff', s2: '#e5e7eb', border: '#cbd5e1', text: '#1f2937', muted: '#526071', accent: '#2563eb', accent2: '#db2777', accentFg: '#f8fafc', code: '#eef2f6' },
-  { id: 'paper', mode: 'light', bg: '#fdf6ec', surface: '#fffbf5', s2: '#eadfce', border: '#d6c7b0', text: '#433422', muted: '#7a6650', accent: '#b45309', accent2: '#c2410c', accentFg: '#fdf6ec', code: '#f3e9da' },
-  { id: 'sakura', mode: 'light', bg: '#fff5f9', surface: '#ffffff', s2: '#f5e1ea', border: '#e5c7d4', text: '#4a2c3a', muted: '#7f5e6d', accent: '#db2777', accent2: '#9333ea', accentFg: '#fff5f9', code: '#fae8f0' },
-  { id: 'lavender', mode: 'light', bg: '#f5f3ff', surface: '#ffffff', s2: '#e5e0f7', border: '#d4cef0', text: '#2e2a4a', muted: '#615c82', accent: '#7c3aed', accent2: '#2563eb', accentFg: '#f5f3ff', code: '#ece8fa' },
-  { id: 'nord-light', mode: 'light', bg: '#eceff4', surface: '#f8fafc', s2: '#e5e9f0', border: '#cdd5e0', text: '#2e3440', muted: '#536079', accent: '#5e81ac', accent2: '#88c0d0', accentFg: '#eceff4', code: '#e0e6ef' },
-  { id: 'solarized-light', mode: 'light', bg: '#fdf6e3', surface: '#fefbf0', s2: '#eee8d5', border: '#d3cbb7', text: '#586e75', muted: '#7b8b8e', accent: '#268bd2', accent2: '#2aa198', accentFg: '#fdf6e3', code: '#f3ebd4' },
-  { id: 'peach', mode: 'light', bg: '#fff7f2', surface: '#ffffff', s2: '#f7e4da', border: '#ebd2c5', text: '#43281c', muted: '#7d5b4b', accent: '#ea580c', accent2: '#e11d48', accentFg: '#fff7f2', code: '#faebe2' },
+  { id: 'mint', mode: 'light', bg: '#f0fdfa', surface: '#ffffff', s2: '#d7ece7', border: '#c2dcd6', text: '#1e3a34', muted: '#5b7a72', accent: '#0d9488', accent2: '#059669', accentFg: '#f0fdfa', code: '#e3f5f1' },
+  { id: 'latte', mode: 'light', bg: '#eff1f5', surface: '#ffffff', s2: '#ccd0da', border: '#bcc0cc', text: '#4c4f69', muted: '#7c7f93', accent: '#1e66f5', accent2: '#ea76cb', accentFg: '#eff1f5', code: '#e6e9ef' },
+  { id: 'daylight', mode: 'light', bg: '#f9fafb', surface: '#ffffff', s2: '#e5e7eb', border: '#d1d5db', text: '#1f2937', muted: '#6b7280', accent: '#2563eb', accent2: '#db2777', accentFg: '#f9fafb', code: '#eef2f6' },
+  { id: 'paper', mode: 'light', bg: '#fdf6ec', surface: '#fffbf5', s2: '#eadfce', border: '#d6c7b0', text: '#433422', muted: '#8a7660', accent: '#b45309', accent2: '#c2410c', accentFg: '#fdf6ec', code: '#f3e9da' },
+  { id: 'sakura', mode: 'light', bg: '#fff5f9', surface: '#ffffff', s2: '#f5e1ea', border: '#e5c7d4', text: '#4a2c3a', muted: '#8d6e7b', accent: '#db2777', accent2: '#ec4899', accentFg: '#fff5f9', code: '#fae8f0' },
+  { id: 'lavender', mode: 'light', bg: '#f5f3ff', surface: '#ffffff', s2: '#e5e0f7', border: '#d4cef0', text: '#2e2a4a', muted: '#6d688f', accent: '#7c3aed', accent2: '#a855f7', accentFg: '#f5f3ff', code: '#ece8fa' },
+  { id: 'nord-light', mode: 'light', bg: '#eceff4', surface: '#f8fafc', s2: '#e5e9f0', border: '#d8dee9', text: '#2e3440', muted: '#616e88', accent: '#5e81ac', accent2: '#88c0d0', accentFg: '#eceff4', code: '#e0e6ef' },
+  { id: 'solarized-light', mode: 'light', bg: '#fdf6e3', surface: '#fefbf0', s2: '#eee8d5', border: '#d3cbb7', text: '#586e75', muted: '#93a1a1', accent: '#268bd2', accent2: '#d33682', accentFg: '#fdf6e3', code: '#f3ebd4' },
+  { id: 'peach', mode: 'light', bg: '#fff7f2', surface: '#ffffff', s2: '#f7e4da', border: '#ebd2c5', text: '#43281c', muted: '#8c6a5a', accent: '#ea580c', accent2: '#e11d48', accentFg: '#fff7f2', code: '#faebe2' },
 ];
 
 const INSTALL_COMMANDS = {
@@ -84,8 +85,8 @@ function applyTheme(t) {
   root.setProperty('--accent-2', t.accent2);
   root.setProperty('--accent-fg', t.accentFg);
   root.setProperty('--code-bg', t.code);
-  root.setProperty('--header-bg', t.mode === 'light' ? 'rgba(255,255,255,0.85)' : 'rgba(15,16,26,0.85)');
-  root.setProperty('--shadow', t.mode === 'light' ? 'rgba(15,23,42,0.12)' : 'rgba(155,109,255,0.22)');
+  root.setProperty('--header-bg', t.surface + 'e0');
+  root.setProperty('--shadow', t.mode === 'light' ? 'rgba(15,23,42,0.12)' : 'rgba(0,0,0,0.42)');
   root.setProperty('--hero-glow', t.glow || t.bg);
 
   activeThemePill.textContent = t.id;
@@ -98,7 +99,12 @@ function applyTheme(t) {
   document.querySelectorAll('.swatch').forEach((el) => {
     el.classList.toggle('selected', el.dataset.themeId === t.id);
   });
-  try { localStorage.setItem('kaidy-site-theme', t.id); } catch {}
+  try {
+    localStorage.setItem('kaidy-site-theme', t.id);
+    const u = new URL(window.location.href);
+    u.searchParams.set('theme', t.id);
+    window.history.replaceState(null, '', u.pathname + u.search + u.hash);
+  } catch {}
 }
 
 function renderThemes() {
@@ -132,9 +138,11 @@ quickModeBtn.addEventListener('click', () => {
 });
 
 (() => {
+  let paramTheme = '';
+  try { paramTheme = (new URLSearchParams(window.location.search).get('theme') || '').trim().toLowerCase(); } catch {}
   let saved = '';
   try { saved = localStorage.getItem('kaidy-site-theme') || ''; } catch {}
-  const match = THEMES.find((t) => t.id === saved);
+  const match = THEMES.find((t) => t.id === paramTheme) || THEMES.find((t) => t.id === saved);
   if (match) {
     applyTheme(match);
   } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) {

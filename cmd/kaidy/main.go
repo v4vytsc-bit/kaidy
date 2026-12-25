@@ -116,6 +116,7 @@ func main() {
 			}
 		}
 	}
+	userKaidyConfig.Theme = theme.NormalizePreset(userKaidyConfig.Theme)
 	internal.SetGlobalConfig(&userKaidyConfig)
 
 	if !helpRequested && !updateRequested && !internal.IsPrivateSession() {
@@ -148,7 +149,7 @@ func main() {
 	flag.BoolVar(&userKaidyConfig.CheckUpdates, "check-updates", userKaidyConfig.CheckUpdates, "Check for kaidy updates in the background when idle (true/false)")
 	flag.BoolVar(&userKaidyConfig.ShowNewEpisodes, "show-new-episodes", userKaidyConfig.ShowNewEpisodes, "Show new episode indicators in currently watching list (true/false)")
 	flag.BoolVar(&userKaidyConfig.ClassicTUI, "classic", userKaidyConfig.ClassicTUI, "Use classic compact fuzzy-list TUI instead of the multi-pane dashboard")
-	flag.StringVar(&userKaidyConfig.Theme, "theme", userKaidyConfig.Theme, "Dashboard color theme preset (kaizen, catppuccin, tokyo-night, nord, dracula)")
+	flag.StringVar(&userKaidyConfig.Theme, "theme", userKaidyConfig.Theme, "Dashboard color theme preset ("+strings.Join(theme.PresetNames(), ", ")+")")
 	flag.StringVar(&userKaidyConfig.ImageProtocol, "image-protocol", userKaidyConfig.ImageProtocol, "Inline cover image protocol (auto, kitty, sixel, ueberzug, halfblock, ascii, off)")
 	flag.StringVar(&userKaidyConfig.MetadataSource, "metadata-source", userKaidyConfig.MetadataSource, "Metadata & synopsis source (auto, anilist, myanimelist)")
 	flag.StringVar(&userKaidyConfig.DownloadDir, "download-dir", userKaidyConfig.DownloadDir, "Directory for downloaded anime episodes")
@@ -262,6 +263,7 @@ func main() {
 	if *updateScript {
 		userKaidyConfig.RofiSelection = false
 	}
+	userKaidyConfig.Theme = theme.NormalizePreset(userKaidyConfig.Theme)
 	internal.SetGlobalConfig(&userKaidyConfig)
 	if !helpRequested && !updateRequested && internal.IsPrivateSession() {
 		internal.PromptPrivateTrackerConsent(filepath.Dir(defaultKaidyConfigPath()))
@@ -348,6 +350,7 @@ func main() {
 		fmt.Println("Error configuring tracking:", err)
 		return
 	}
+	userKaidyConfig.Theme = theme.NormalizePreset(userKaidyConfig.Theme)
 	internal.SetGlobalConfig(&userKaidyConfig)
 	internal.InitSmartSources(os.ExpandEnv(userKaidyConfig.StoragePath))
 
