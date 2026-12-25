@@ -31,6 +31,7 @@ type sourcesEditorModal struct {
 	addType    string
 	addTarget  textinput.Model
 	addRef     textinput.Model
+	addToken   textinput.Model
 	easyWeb    bool
 	webURL     textinput.Model
 	testing    bool
@@ -68,6 +69,7 @@ func newSourcesEditorModal(st SourcesState) *sourcesEditorModal {
 		addType:   "consumet",
 		addTarget: makeInput("https://your-consumet-host/anime/gogoanime", 220),
 		addRef:    makeInput("optional referrer URL", 180),
+		addToken:  makeInput("optional env var name (e.g. MY_SOURCE_TOKEN)", 64),
 		webURL:    webIn,
 	}
 }
@@ -76,6 +78,7 @@ func (s *sourcesEditorModal) syncAddFocus() {
 	s.addName.Blur()
 	s.addTarget.Blur()
 	s.addRef.Blur()
+	s.addToken.Blur()
 	s.webURL.Blur()
 	if s.easyWeb {
 		s.webURL.Focus()
@@ -88,6 +91,8 @@ func (s *sourcesEditorModal) syncAddFocus() {
 		s.addTarget.Focus()
 	case 3:
 		s.addRef.Focus()
+	case 4:
+		s.addToken.Focus()
 	}
 }
 
@@ -328,11 +333,19 @@ func (s *sourcesEditorModal) handleKey(msg tea.KeyMsg) sourcesEditorAction {
 			s.notice = ""
 			return sourcesEditorAction{}
 		case "tab", "down":
-			s.addField = (s.addField + 1) % 4
+			fieldCount := 4
+			if s.addType == "consumet" {
+				fieldCount = 5
+			}
+			s.addField = (s.addField + 1) % fieldCount
 			s.syncAddFocus()
 			return sourcesEditorAction{}
 		case "shift+tab", "up":
-			s.addField = (s.addField + 3) % 4
+			fieldCount := 4
+			if s.addType == "consumet" {
+				fieldCount = 5
+			}
+			s.addField = (s.addField + fieldCount - 1) % fieldCount
 			s.syncAddFocus()
 			return sourcesEditorAction{}
 		case "left", "right", " ":
@@ -354,7 +367,11 @@ func (s *sourcesEditorModal) handleKey(msg tea.KeyMsg) sourcesEditorAction {
 				return sourcesEditorAction{}
 			}
 		case "enter":
-			if s.addField < 3 {
+			maxField := 3
+			if s.addType == "consumet" {
+				maxField = 4
+			}
+			if s.addField < maxField {
 				s.addField++
 				s.syncAddFocus()
 				return sourcesEditorAction{}
@@ -377,12 +394,17 @@ func (s *sourcesEditorModal) handleKey(msg tea.KeyMsg) sourcesEditorAction {
 					return sourcesEditorAction{}
 				}
 			}
+			tokenEnv := ""
+			if s.addType == "consumet" {
+				tokenEnv = strings.TrimSpace(s.addToken.Value())
+			}
 			entry := SourceEntry{
 				Name:     name,
 				Enabled:  true,
 				Custom:   true,
 				Type:     s.addType,
 				Referrer: strings.TrimSpace(s.addRef.Value()),
+				TokenEnv: tokenEnv,
 				Healthy:  true,
 			}
 			if s.addType == "command" {
@@ -405,6 +427,8 @@ func (s *sourcesEditorModal) handleKey(msg tea.KeyMsg) sourcesEditorAction {
 			s.addTarget, cmd = s.addTarget.Update(msg)
 		case 3:
 			s.addRef, cmd = s.addRef.Update(msg)
+		case 4:
+			s.addToken, cmd = s.addToken.Update(msg)
 		}
 		_ = cmd
 		return sourcesEditorAction{}
@@ -607,8 +631,11 @@ func (s *sourcesEditorModal) render(styles theme.Styles, spinnerView string, wid
 			styles.Foreground.Render("Type:     ") + styles.Accent.Render(fmt.Sprintf("◀ %s ▶ (Space to switch)", s.addType)),
 			styles.Foreground.Render("Endpoint: ") + s.addTarget.View(),
 			styles.Foreground.Render("Referrer: ") + s.addRef.View(),
-			"",
 		}
+		if s.addType == "consumet" {
+			lines = append(lines, styles.Foreground.Render("TokenEnv: ") + s.addToken.View())
+		}
+		lines = append(lines, "")
 		if s.state.PrivateMode && s.state.NoSaveCustomSourcesInPrivate {
 			lines = append(lines, styles.Warning.Render(truncateDisplayWidth("[PRIVATE · -nh] Custom sources added here won't be saved to disk", innerW)), "")
 		}

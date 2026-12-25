@@ -46,6 +46,7 @@ type WebProbeResult struct {
 type webAnimeLink struct {
 	Title string
 	URL   string
+	Cover string
 }
 
 type webEpisodeLink struct {
@@ -69,6 +70,12 @@ var (
 	reAttrType      = regexp.MustCompile(`(?i)\btype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))`)
 	reAttrDataEp    = regexp.MustCompile(`(?i)\bdata-(?:number|ep|episode)\s*=\s*(?:"([0-9]+)"|'([0-9]+)'|([0-9]+))`)
 	reAttrTitle     = regexp.MustCompile(`(?i)\b(?:title|aria-label)\s*=\s*(?:"([^"]*)"|'([^']*)')`)
+	reAttrAlt       = regexp.MustCompile(`(?i)\balt\s*=\s*(?:"([^"]+)"|'([^']+)')`)
+	reAttrImgSrc    = regexp.MustCompile(`(?i)\b(?:data-src|data-lazy-src|data-original|src)\s*=\s*(?:"([^"]+)"|'([^']+)')`)
+	reImgTag        = regexp.MustCompile(`(?is)<img\b([^>]*)>`)
+	reBadgeOnly     = regexp.MustCompile(`(?i)^(?:\d{3,4}p|hd|fhd|uhd|4k|sd|cc|sub|dub|raw|new|hot|ep\.?\s*\d+|\d+:\d+|\s|[/|+·\-•])+$`)
+	reNonContent    = regexp.MustCompile(`(?i)\b(?:category\s+hero(?:\s+background)?|hero\s+(?:background|banner|image)|background\s+(?:image|art)|site\s+logo|placeholder\s+(?:image|poster))\s*$`)
+	reCodeArtifact  = regexp.MustCompile(`(?i)(?:function\s*\(|=>\s*\{|document\.|window\.|var\s+\w+\s*=|const\s+\w+\s*=|let\s+\w+\s*=)`)
 	reEpInURL       = regexp.MustCompile(`(?i)(?:episode[-_/=]?|ep[-_/=])([0-9]{1,4})(?:\b|[/?#._-])`)
 	reEpInText      = regexp.MustCompile(`(?i)(?:\bepisode\b|\bep\.?)\s*#?\s*([0-9]{1,4})\b`)
 	reDirectMedia   = regexp.MustCompile(`(?i)https?://[^"'\s<>\\]+\.(?:m3u8|mp4)(?:\?[^"'\s<>\\]*)?`)
@@ -305,20 +312,90 @@ func discoverSearchForm(baseURL, htmlBody string) (searchPath, searchParam strin
 	return "/search", "keyword"
 }
 
+func normalizeCatalogTitleKey(title string) string {
+	s := strings.ToLower(strings.TrimSpace(title))
+	s = strings.Join(strings.Fields(s), " ")
+	return s
+}
+
+func isLowSignalCardTitle(title string) bool {
+	t := strings.TrimSpace(title)
+	if len([]rune(t)) < 2 || len([]rune(t)) > 140 {
+		return true
+	}
+	if reBadgeOnly.MatchString(t) || reNonContent.MatchString(t) || reCodeArtifact.MatchString(t) {
+		return true
+	}
+	lower := strings.ToLower(t)
+	switch lower {
+	case "home", "search", "login", "register", "next", "prev", "more", "view all", "sign in", "sign up", "menu":
+		return true
+	}
+	return false
+}
+
+func extractCardCoverURL(base *url.URL, inner string) string {
+	for _, im := range reImgTag.FindAllStringSubmatch(inner, 4) {
+		raw := strings.TrimSpace(firstAttrMatch(reAttrImgSrc, im[1]))
+		if raw == "" || strings.HasPrefix(strings.ToLower(raw), "data:") {
+			continue
+		}
+		if resolved, ok := resolveSameHostURL(base, raw); ok {
+			return resolved
+		}
+		if u, err := url.Parse(raw); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
+			return u.String()
+		}
+	}
+	return ""
+}
+
+func extractCardImgAlt(inner string) string {
+	for _, im := range reImgTag.FindAllStringSubmatch(inner, 4) {
+		if alt := cleanHTMLText(firstAttrMatch(reAttrAlt, im[1])); !isLowSignalCardTitle(alt) {
+			return alt
+		}
+	}
+	return ""
+}
+
+func dedupeWebAnimeLinks(items []webAnimeLink) []webAnimeLink {
+	if len(items) <= 1 {
+		return items
+	}
+	out := make([]webAnimeLink, 0, len(items))
+	idxByTitle := make(map[string]int, len(items))
+	for _, it := range items {
+		key := normalizeCatalogTitleKey(it.Title)
+		if key == "" {
+			continue
+		}
+		if prevIdx, exists := idxByTitle[key]; exists {
+			if out[prevIdx].Cover == "" && it.Cover != "" {
+				out[prevIdx].Cover = it.Cover
+			}
+			continue
+		}
+		idxByTitle[key] = len(out)
+		out = append(out, it)
+	}
+	return out
+}
+
 func extractAnimeCandidates(baseURL, htmlBody string) []webAnimeLink {
 	base, err := url.Parse(baseURL)
 	if err != nil {
 		return nil
 	}
-	seen := make(map[string]bool)
-	var preferred []webAnimeLink
-	var fallback []webAnimeLink
+	byURL := make(map[string]*webAnimeLink)
+	var prefOrder []string
+	var fallOrder []string
 
-	for _, m := range reAnchorTag.FindAllStringSubmatch(htmlBody, 400) {
+	for _, m := range reAnchorTag.FindAllStringSubmatch(htmlBody, 500) {
 		attrs, inner := m[1], m[2]
 		href := firstAttrMatch(reAttrHref, attrs)
 		absStr, ok := resolveSameHostURL(base, href)
-		if !ok || seen[absStr] {
+		if !ok {
 			continue
 		}
 		u, err := url.Parse(absStr)
@@ -332,39 +409,58 @@ func extractAnimeCandidates(baseURL, htmlBody string) []webAnimeLink {
 		if strings.HasPrefix(strings.ToLower(p), "/page/") {
 			continue
 		}
-		title := cleanHTMLText(inner)
-		if len([]rune(title)) < 2 {
-			title = firstAttrMatch(reAttrTitle, attrs)
-		}
-		if len([]rune(title)) < 2 || len([]rune(title)) > 140 {
-			continue
-		}
-		lowerTitle := strings.ToLower(title)
-		if lowerTitle == "home" || lowerTitle == "search" || lowerTitle == "login" || lowerTitle == "register" ||
-			lowerTitle == "next" || lowerTitle == "prev" || lowerTitle == "more" || lowerTitle == "view all" {
-			continue
-		}
-
-		// Skip bare single-episode links at catalog level when identifying anime entries,
-		// unless there are no series links.
 		isEpLink := reEpInURL.MatchString(p+"?"+u.RawQuery) && !reAnimePathHint.MatchString(p)
 		if isEpLink {
 			continue
 		}
 
-		seen[absStr] = true
-		item := webAnimeLink{Title: title, URL: absStr}
+		cover := extractCardCoverURL(base, inner)
+		title := cleanHTMLText(inner)
+		if isLowSignalCardTitle(title) {
+			title = extractCardImgAlt(inner)
+		}
+		if isLowSignalCardTitle(title) {
+			title = cleanHTMLText(firstAttrMatch(reAttrTitle, attrs))
+		}
+
+		// Split-card merge: if the same URL appears twice (e.g., poster anchor
+		// and title anchor), combine both fields instead of dropping the second.
+		if existing, seen := byURL[absStr]; seen {
+			if existing.Cover == "" && cover != "" {
+				existing.Cover = cover
+			}
+			if isLowSignalCardTitle(existing.Title) && !isLowSignalCardTitle(title) {
+				existing.Title = title
+			}
+			continue
+		}
+
+		entry := &webAnimeLink{Title: title, URL: absStr, Cover: cover}
+		byURL[absStr] = entry
 		if reAnimePathHint.MatchString(p) {
-			preferred = append(preferred, item)
+			prefOrder = append(prefOrder, absStr)
 		} else if len(strings.Split(strings.Trim(p, "/"), "/")) >= 1 && !strings.HasPrefix(p, "/css") && !strings.HasPrefix(p, "/js") {
-			fallback = append(fallback, item)
+			fallOrder = append(fallOrder, absStr)
 		}
 	}
 
+	collect := func(urls []string) []webAnimeLink {
+		out := make([]webAnimeLink, 0, len(urls))
+		for _, u := range urls {
+			it := byURL[u]
+			if it == nil || isLowSignalCardTitle(it.Title) {
+				continue
+			}
+			out = append(out, *it)
+		}
+		return dedupeWebAnimeLinks(out)
+	}
+
+	preferred := collect(prefOrder)
 	if len(preferred) >= webProbeRequiredAnime {
 		return preferred
 	}
-	return append(preferred, fallback...)
+	return dedupeWebAnimeLinks(append(preferred, collect(fallOrder)...))
 }
 
 func extractEpisodeLinks(baseURL, pageURL, htmlBody string) []webEpisodeLink {
@@ -669,12 +765,14 @@ func (p *customProvider) searchWeb(query string) ([]providers.SelectionOption, e
 		}
 	}
 
+	candidates = dedupeWebAnimeLinks(candidates)
 	opts := make([]providers.SelectionOption, 0, len(candidates))
 	for _, c := range candidates {
 		opts = append(opts, providers.SelectionOption{
-			Key:   c.URL,
-			Title: c.Title,
-			Label: c.Title,
+			Key:       c.URL,
+			Title:     c.Title,
+			Label:     c.Title,
+			Thumbnail: c.Cover,
 		})
 	}
 	return opts, nil

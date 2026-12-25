@@ -75,6 +75,7 @@ type KaidyConfig struct {
 	ManualProviderSearch       bool     `config:"ManualProviderSearch"`
 	TrackingLocal              bool     `config:"TrackingLocal"`
 	TrackingRemote             string   `config:"TrackingRemote"`
+	PrivateTrackingRemote      string   `config:"PrivateTrackingRemote"`
 	TrackingConfigured         bool     `config:"TrackingConfigured"`
 	MyAnimeListClientID        string   `config:"MyAnimeListClientID"`
 	MyAnimeListClientSecret    string   `config:"MyAnimeListClientSecret"`
@@ -151,6 +152,7 @@ func defaultConfigMap() map[string]string {
 		"ManualProviderSearch":       "false",
 		"TrackingLocal":              "true",
 		"TrackingRemote":             "anilist",
+		"PrivateTrackingRemote":      "",
 		"TrackingConfigured":         "false",
 		"MyAnimeListClientID":        "f76d4c827152327b60654285d221222c",
 		"MyAnimeListClientSecret":    "",
@@ -628,11 +630,16 @@ func authenticateWithBrowser(tokenPath string) (string, error) {
 	return token.AccessToken, nil
 }
 
-// loadToken loads the token from the token file
+// loadToken loads the token from the token file (decrypting AES-256-GCM envelopes transparently).
 func loadToken(tokenPath string) (*AnilistToken, error) {
-	data, err := os.ReadFile(tokenPath)
+	raw, err := os.ReadFile(tokenPath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read token file: %w", err)
+	}
+
+	data, _, err := decryptTokenBytes(tokenPath, raw)
+	if err != nil {
+		return nil, err
 	}
 
 	var token AnilistToken
@@ -643,19 +650,19 @@ func loadToken(tokenPath string) (*AnilistToken, error) {
 	return &token, nil
 }
 
-// saveToken saves the token to the token file
+// saveToken encrypts and atomically saves the token to the token file.
 func saveToken(tokenPath string, token *AnilistToken) error {
-	// Ensure directory exists
-	if err := os.MkdirAll(filepath.Dir(tokenPath), 0o755); err != nil {
-		return fmt.Errorf("failed to create directory: %w", err)
-	}
-
 	data, err := json.Marshal(token)
 	if err != nil {
 		return fmt.Errorf("failed to marshal token: %w", err)
 	}
 
-	return os.WriteFile(tokenPath, data, 0o600)
+	encrypted, err := encryptTokenBytes(tokenPath, data)
+	if err != nil {
+		return fmt.Errorf("failed to encrypt token: %w", err)
+	}
+
+	return writeFileAtomic(tokenPath, encrypted, 0o600)
 }
 
 // isTokenValid checks if the token is still valid
@@ -663,18 +670,26 @@ func isTokenValid(token *AnilistToken) bool {
 	return token != nil && token.AccessToken != "" && time.Now().Before(token.ExpiresAt)
 }
 
-// GetTokenFromFile loads the token from the token file (supports both old text format and new JSON format)
+// GetTokenFromFile loads the token from the token file (supports encrypted envelopes, plaintext JSON, and legacy plain text).
+// Plaintext JSON tokens are transparently migrated to encrypted storage on read.
 func GetTokenFromFile(tokenPath string) (string, error) {
-	data, err := os.ReadFile(tokenPath)
+	raw, err := os.ReadFile(tokenPath)
 	if err != nil {
 		return "", fmt.Errorf("failed to read token from file: %w", err)
+	}
+
+	data, wasEncrypted, err := decryptTokenBytes(tokenPath, raw)
+	if err != nil {
+		return "", err
 	}
 
 	// Try to parse as JSON first (new format)
 	var token AnilistToken
 	if err := json.Unmarshal(data, &token); err == nil {
-		// It's JSON format, check if token is valid
 		if isTokenValid(&token) {
+			if !wasEncrypted {
+				_ = saveToken(tokenPath, &token)
+			}
 			return token.AccessToken, nil
 		}
 		return "", fmt.Errorf("token has expired")

@@ -26,6 +26,8 @@ type mockBackend struct {
 	updateAvailable string
 	updateCh        chan string
 	probeFn         func(string) WebProbeResult
+	recSource       string
+	recItems        []AnimeItem
 	dlMgr           *downloader.Manager
 	themeDir        string
 }
@@ -58,6 +60,9 @@ func (b *mockBackend) AvailableUpdate() string                  { return b.updat
 func (b *mockBackend) UpdateNotices() <-chan string             { return b.updateCh }
 func (b *mockBackend) PrivateMode() bool                        { return b.privateMode }
 func (b *mockBackend) StartTab() string                         { return "" }
+func (b *mockBackend) Recommendations(_ context.Context) (string, []AnimeItem) {
+	return b.recSource, b.recItems
+}
 func (b *mockBackend) ContinueLast() (*AnimeItem, int, bool)    { return nil, 0, false }
 func (b *mockBackend) UpdateProgress(context.Context, AnimeItem, int) error {
 	return nil
@@ -1636,6 +1641,7 @@ func TestSourcesEditorAutoManualCustomAndReset(t *testing.T) {
 		m, _ = sendKey(m, string(r))
 	}
 	m, _ = sendKey(m, "enter") // -> referrer
+	m, _ = sendKey(m, "enter") // -> token_env (optional)
 	m, _ = sendKey(m, "enter") // commit custom source
 	if m.sourcesEditor.adding || m.sourcesEditor.state.Sources[0].Name != "mycustom" || !m.sourcesEditor.state.Sources[0].Custom {
 		t.Fatalf("expected custom source inserted at top, got %+v", m.sourcesEditor.state.Sources)

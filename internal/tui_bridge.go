@@ -1697,6 +1697,7 @@ func (b *TUIBridge) LoadSources() tui.SourcesState {
 			se.Referrer = c.Referrer
 			se.SearchPath = c.SearchPath
 			se.SearchParam = c.SearchParam
+			se.TokenEnv = c.TokenEnv
 		}
 		if st, ok := stats[name]; ok {
 			se.AvgLatencyMs = st.AvgLatencyMs
@@ -1732,6 +1733,7 @@ func (b *TUIBridge) SaveSources(s tui.SourcesState) error {
 				Referrer:    src.Referrer,
 				SearchPath:  src.SearchPath,
 				SearchParam: src.SearchParam,
+				TokenEnv:    src.TokenEnv,
 				Enabled:     src.Enabled,
 			})
 		}
@@ -1827,6 +1829,15 @@ func (b *TUIBridge) AvailableUpdate() string {
 }
 func (b *TUIBridge) UpdateNotices() <-chan string { return b.updateCh }
 func (b *TUIBridge) PrivateMode() bool            { return IsPrivateSession() }
+
+func (b *TUIBridge) Recommendations(ctx context.Context) (string, []tui.AnimeItem) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	rctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	return SourceHomepageRecommendations(rctx, b.LoadSources().Sources, sharedHTTPClient)
+}
 
 func animeFromTUIItem(item tui.AnimeItem) Anime {
 	return Anime{

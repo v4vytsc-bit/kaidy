@@ -263,6 +263,9 @@ func main() {
 		userKaidyConfig.RofiSelection = false
 	}
 	internal.SetGlobalConfig(&userKaidyConfig)
+	if !helpRequested && !updateRequested && internal.IsPrivateSession() {
+		internal.PromptPrivateTrackerConsent(filepath.Dir(defaultKaidyConfigPath()))
+	}
 
 	if *updateScript {
 		repo := "v4vytsc-bit/kaidy"

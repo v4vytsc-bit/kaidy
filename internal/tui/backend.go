@@ -15,6 +15,7 @@ type Backend interface {
 
 	SearchTracked(ctx context.Context, query string) ([]AnimeItem, error)
 	SearchProviders(ctx context.Context, query, mode string) ([]AnimeItem, error)
+	Recommendations(ctx context.Context) (string, []AnimeItem)
 	FetchEpisodes(ctx context.Context, item AnimeItem) (sub []EpisodeItem, dub []EpisodeItem, providerID, providerName string, err error)
 	FetchDetails(ctx context.Context, item AnimeItem) (AnimeItem, error)
 

@@ -52,6 +52,10 @@ type searchDoneMsg struct {
 	items     []AnimeItem
 	err       error
 }
+type recommendationsLoadedMsg struct {
+	source string
+	items  []AnimeItem
+}
 type episodesLoadedMsg struct {
 	animeID      string
 	sub          []EpisodeItem
@@ -481,12 +485,27 @@ func (m Model) Init() tea.Cmd {
 					cmds = append(cmds, cmd)
 				}
 			}
+		} else if len(m.searchResults) == 0 && strings.TrimSpace(m.searchInput.Value()) == "" {
+			if cmd := m.fetchRecommendationsCmd(); cmd != nil {
+				cmds = append(cmds, cmd)
+			}
 		}
 	}
 	if dm := m.backend.DownloadManager(); dm != nil && len(dm.Snapshots()) > 0 {
 		cmds = append(cmds, downloadTickCmd())
 	}
 	return tea.Batch(cmds...)
+}
+
+func (m *Model) fetchRecommendationsCmd() tea.Cmd {
+	if m.backend == nil {
+		return nil
+	}
+	b := m.backend
+	return func() tea.Msg {
+		source, items := b.Recommendations(context.Background())
+		return recommendationsLoadedMsg{source: source, items: items}
+	}
 }
 
 func waitForLibraryUpdate(ch <-chan LibrarySnapshot) tea.Cmd {
@@ -565,6 +584,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		return m, tea.Batch(cmds...)
+
+	case recommendationsLoadedMsg:
+		if len(m.searchResults) > 0 || strings.TrimSpace(m.searchInput.Value()) != "" || len(msg.items) == 0 {
+			return m, nil
+		}
+		m.searchResults = msg.items
+		m.tableCursor = 0
+		m.tableScroll = 0
+		first := m.searchResults[0]
+		m.selectedAnime = &first
+		m.browseInfo.SetAnime(&first)
+		m.statusMsg = fmt.Sprintf("Loaded %d titles from %s", len(msg.items), msg.source)
+		m.statusErr = false
+		return m, m.fetchCoverCmd(first.CoverURL, &m.browseInfo)
 
 	case searchDoneMsg:
 		m.loading = false

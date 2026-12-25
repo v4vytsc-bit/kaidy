@@ -26,6 +26,7 @@ type CustomSourceConfig struct {
 	Referrer    string `json:"referrer,omitempty"`
 	SearchPath  string `json:"search_path,omitempty"`
 	SearchParam string `json:"search_param,omitempty"`
+	TokenEnv    string `json:"token_env,omitempty"` // name of env var holding bearer token (never raw token)
 	Enabled     bool   `json:"enabled"`
 }
 
@@ -89,6 +90,7 @@ func LoadCustomSources(configDir string) ([]CustomSourceConfig, error) {
 		out[i].Referrer = strings.TrimSpace(out[i].Referrer)
 		out[i].SearchPath = strings.TrimSpace(out[i].SearchPath)
 		out[i].SearchParam = strings.TrimSpace(out[i].SearchParam)
+		out[i].TokenEnv = strings.TrimSpace(out[i].TokenEnv)
 	}
 	return out, nil
 }
@@ -130,6 +132,7 @@ func CleanCustomSources(list []CustomSourceConfig) []CustomSourceConfig {
 		src.Referrer = strings.TrimSpace(src.Referrer)
 		src.SearchPath = strings.TrimSpace(src.SearchPath)
 		src.SearchParam = strings.TrimSpace(src.SearchParam)
+		src.TokenEnv = strings.TrimSpace(src.TokenEnv)
 		clean = append(clean, src)
 	}
 	return clean
@@ -254,9 +257,28 @@ func (p *customProvider) GetEpisodeURLForMode(_ providers.PlaybackConfig, id str
 	}
 }
 
+func sameURLOrigin(a, b *url.URL) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	return strings.EqualFold(a.Scheme, b.Scheme) && strings.EqualFold(a.Host, b.Host)
+}
+
 func (p *customProvider) fetchJSON(rawURL string, out any) error {
-	if strings.TrimSpace(p.cfg.BaseURL) == "" {
+	baseRaw := strings.TrimSpace(p.cfg.BaseURL)
+	if baseRaw == "" {
 		return fmt.Errorf("custom source %q has empty base_url", p.cfg.Name)
+	}
+	baseURL, err := url.Parse(baseRaw)
+	if err != nil || baseURL.Host == "" || (baseURL.Scheme != "http" && baseURL.Scheme != "https") || baseURL.User != nil {
+		return fmt.Errorf("custom source %q has an invalid base_url", p.cfg.Name)
+	}
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.User != nil {
+		return fmt.Errorf("custom source %q has an invalid API URL", p.cfg.Name)
+	}
+	if !sameURLOrigin(baseURL, parsed) {
+		return fmt.Errorf("custom source %q refused cross-origin API URL %s", p.cfg.Name, parsed.Host)
 	}
 	client := p.httpClient
 	if client == nil {
@@ -267,6 +289,31 @@ func (p *customProvider) fetchJSON(rawURL string, out any) error {
 		return err
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) Kaidy/1.1")
+	if p.cfg.TokenEnv != "" {
+		if req.URL.Scheme != "https" || req.URL.Hostname() == "" || req.URL.User != nil {
+			return fmt.Errorf("custom source %q requires an HTTPS endpoint for bearer authentication", p.cfg.Name)
+		}
+		token := strings.TrimSpace(os.Getenv(p.cfg.TokenEnv))
+		if token == "" || strings.ContainsAny(token, " \t\r\n") {
+			return fmt.Errorf("custom source %q needs a valid API bearer token in %s", p.cfg.Name, p.cfg.TokenEnv)
+		}
+		checkRedirect := client.CheckRedirect
+		authClient := *client
+		authClient.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+			if next.URL.Scheme != "https" || !strings.EqualFold(next.URL.Host, req.URL.Host) || next.URL.User != nil {
+				return http.ErrUseLastResponse
+			}
+			if checkRedirect != nil {
+				return checkRedirect(next, via)
+			}
+			if len(via) >= 10 {
+				return http.ErrUseLastResponse
+			}
+			return nil
+		}
+		client = &authClient
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return err
@@ -275,9 +322,13 @@ func (p *customProvider) fetchJSON(rawURL string, out any) error {
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("HTTP %d from %s", resp.StatusCode, rawURL)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	const maxCustomJSONBytes = 4 << 20
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxCustomJSONBytes+1))
 	if err != nil {
 		return err
+	}
+	if len(body) > maxCustomJSONBytes {
+		return fmt.Errorf("custom source %q JSON response exceeded %d bytes", p.cfg.Name, maxCustomJSONBytes)
 	}
 	return json.Unmarshal(body, out)
 }

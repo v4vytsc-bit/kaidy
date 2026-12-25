@@ -267,6 +267,7 @@ type SourceEntry struct {
 	Referrer     string
 	SearchPath   string
 	SearchParam  string
+	TokenEnv     string
 	AvgLatencyMs int64
 	Successes    int
 	Failures     int
