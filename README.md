@@ -7,7 +7,7 @@
 **Fast, ad-free multi-pane terminal dashboard for anime, downloads & tracker sync**
 
 [![Latest Release](https://img.shields.io/github/v/release/v4vytsc-bit/kaidy?label=Release&color=9b6dff&style=flat-square)](https://github.com/v4vytsc-bit/kaidy/releases/latest)
-[![Version 1.1.19](https://img.shields.io/badge/Version-1.1.19-7aa2f7?style=flat-square)](https://github.com/v4vytsc-bit/kaidy/releases/latest)
+[![Version 1.1.20](https://img.shields.io/badge/Version-1.1.20-7aa2f7?style=flat-square)](https://github.com/v4vytsc-bit/kaidy/releases/latest)
 [![Go 1.23+](https://img.shields.io/badge/Go-1.23+-00ADD8?style=flat-square&logo=go&logoColor=white)](https://go.dev/)
 [![Platforms](https://img.shields.io/badge/Platforms-Linux%20%7C%20macOS%20%7C%20Windows-ff6699?style=flat-square)](#install)
 [![License: GPLv3](https://img.shields.io/badge/License-GPLv3-00d2d3?style=flat-square)](./LICENSE)

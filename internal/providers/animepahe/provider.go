@@ -203,26 +203,28 @@ func (p *Provider) refreshBypass() error {
 }
 
 func solveAnimepaheBrowserChallengeWithRod() (httpCookies []*http.Cookie, err error) {
+	var cookieErr error
 	if err := rod.Try(func() {
 		l := launcher.New().Headless(true)
 		defer l.Cleanup()
 		browser := rod.New().ControlURL(l.MustLaunch()).MustConnect()
-		defer browser.MustClose()
+		defer func() { _ = browser.Close() }()
 
 		page := browser.MustPage("https://animepahe.pw/")
 		page.MustWaitLoad()
 
 		for i := 0; i < 30; i++ {
-			info, err := page.Info()
-			if err == nil && info.Title != "DDoS-Guard" && info.Title != "Just a moment..." && info.Title != "" {
+			info, infoErr := page.Info()
+			if infoErr == nil && info.Title != "DDoS-Guard" && info.Title != "Just a moment..." && info.Title != "" {
 				break
 			}
 			time.Sleep(500 * time.Millisecond)
 		}
 
-		rodCookies, err := page.Cookies(nil)
-		if err != nil {
-			panic(err)
+		rodCookies, cErr := page.Cookies(nil)
+		if cErr != nil {
+			cookieErr = cErr
+			return
 		}
 		for _, cookie := range rodCookies {
 			httpCookies = append(httpCookies, &http.Cookie{
@@ -232,6 +234,9 @@ func solveAnimepaheBrowserChallengeWithRod() (httpCookies []*http.Cookie, err er
 		}
 	}); err != nil {
 		return nil, err
+	}
+	if cookieErr != nil {
+		return nil, cookieErr
 	}
 	return httpCookies, nil
 }
