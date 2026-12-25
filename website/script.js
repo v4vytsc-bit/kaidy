@@ -1,7 +1,7 @@
 // 1:1 palette sync with internal/theme/theme.go (all 18 built-in presets)
 const THEMES = [
   // Dark (9)
-  { id: 'kaizen', mode: 'dark', bg: '#11121a', surface: '#171826', s2: '#1f2133', border: '#44475a', text: '#f8f8f2', muted: '#7a8099', accent: '#9b6dff', accent2: '#ff6699', accentFg: '#11121a', code: '#0e0f17', glow: 'radial-gradient(circle at 18% 0%, #241b4b 0%, #11121a 52%)' },
+  { id: 'kaizen', mode: 'dark', bg: '#11121a', surface: '#171826', s2: '#1f2133', border: '#44475a', text: '#f8f8f2', muted: '#7a8099', accent: '#9b6dff', accent2: '#ff6699', accentFg: '#11121a', code: '#0e0f17', glow: 'radial-gradient(circle at 18% 0%, #241b4b 0%, transparent 55%)' },
   { id: 'nord', mode: 'dark', bg: '#242933', surface: '#2e3440', s2: '#3b4252', border: '#4c566a', text: '#eceff4', muted: '#7b88a1', accent: '#88c0d0', accent2: '#8fbcbb', accentFg: '#2e3440', code: '#1e222a' },
   { id: 'catppuccin', mode: 'dark', bg: '#181825', surface: '#1e1e2e', s2: '#313244', border: '#45475a', text: '#cdd6f4', muted: '#7f849c', accent: '#cba6f7', accent2: '#f5c2e7', accentFg: '#1e1e2e', code: '#11111b' },
   { id: 'tokyo-night', mode: 'dark', bg: '#16161e', surface: '#1a1b26', s2: '#24283b', border: '#414868', text: '#c0caf5', muted: '#787c99', accent: '#7aa2f7', accent2: '#bb9af7', accentFg: '#1a1b26', code: '#13131a' },
@@ -93,7 +93,7 @@ function applyTheme(t, persist = false) {
   root.setProperty('--code-bg', t.code);
   root.setProperty('--header-bg', t.surface + 'e0');
   root.setProperty('--shadow', t.mode === 'light' ? 'rgba(15,23,42,0.12)' : 'rgba(0,0,0,0.42)');
-  root.setProperty('--hero-glow', t.glow || t.bg);
+  root.setProperty('--hero-glow', t.glow || 'none');
   const metaTheme = document.getElementById('meta-theme-color');
   if (metaTheme) metaTheme.setAttribute('content', t.bg);
 

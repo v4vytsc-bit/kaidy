@@ -11,7 +11,7 @@
   --code-bg: #0e0f17;
   --header-bg: rgba(23, 24, 38, 0.88);
   --shadow: rgba(0, 0, 0, 0.42);
-  --hero-glow: radial-gradient(circle at 18% 0%, #241b4b 0%, var(--bg) 52%);
+  --hero-glow: radial-gradient(circle at 18% 0%, #241b4b 0%, transparent 55%);
   --font-display: "Space Grotesk", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -31,16 +31,18 @@
     --code-bg: #e3f5f1;
     --header-bg: rgba(255, 255, 255, 0.88);
     --shadow: rgba(15, 23, 42, 0.12);
-    --hero-glow: #f0fdfa;
+    --hero-glow: none;
   }
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-html { scroll-behavior: smooth; overflow-x: clip; }
+html { scroll-behavior: smooth; overflow-x: clip; background-color: var(--bg); }
 body {
   margin: 0;
   font-family: var(--font-sans);
-  background: var(--hero-glow, var(--bg));
+  background-color: var(--bg);
+  background-image: var(--hero-glow);
+  background-repeat: no-repeat;
   color: var(--text);
   line-height: 1.62;
   overflow-x: clip;
