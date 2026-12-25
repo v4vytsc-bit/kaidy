@@ -25,7 +25,7 @@ var version string // Will be set by ldflags during build
 
 func resolvedVersion() string {
 	if version == "" {
-		return "1.1.16"
+		return "1.1.17"
 	}
 
 	return version
