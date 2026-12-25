@@ -150,7 +150,7 @@ jobs:
           if-no-files-found: error
 
   package-macos:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     needs: build
     if: |
       github.ref == 'refs/heads/main' &&
