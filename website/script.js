@@ -88,6 +88,8 @@ function applyTheme(t) {
   root.setProperty('--header-bg', t.surface + 'e0');
   root.setProperty('--shadow', t.mode === 'light' ? 'rgba(15,23,42,0.12)' : 'rgba(0,0,0,0.42)');
   root.setProperty('--hero-glow', t.glow || t.bg);
+  const metaTheme = document.getElementById('meta-theme-color');
+  if (metaTheme) metaTheme.setAttribute('content', t.bg);
 
   activeThemePill.textContent = t.id;
   activeThemeName.textContent = t.id;
@@ -165,6 +167,10 @@ function detectVisitorOS() {
   const plat = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '').toLowerCase();
   const ua = (navigator.userAgent || '').toLowerCase();
   const src = `${plat} ${ua}`;
+  // Mobile OSes (Android contains "linux", iPad/iPhone contains "mac os"): don't mislabel as desktop Linux/macOS
+  if (src.includes('android') || src.includes('iphone') || src.includes('ipad') || src.includes('ipod')) {
+    return { key: 'linux', label: '' };
+  }
   if (src.includes('win')) return { key: 'win', label: 'Windows' };
   if (src.includes('mac') || src.includes('darwin')) return { key: 'macos', label: 'macOS' };
   if (src.includes('linux') || src.includes('x11') || src.includes('ubuntu') || src.includes('arch') || src.includes('fedora')) {
@@ -210,14 +216,25 @@ document.querySelectorAll('#install-tabs .tab').forEach((tab) => {
 })();
 
 async function copyText(btn, text) {
+  const old = btn.textContent;
   try {
-    await navigator.clipboard.writeText(text);
-    const old = btn.textContent;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
     btn.textContent = 'Copied';
     setTimeout(() => (btn.textContent = old), 1400);
   } catch {
     btn.textContent = 'Select';
-    setTimeout(() => (btn.textContent = 'Copy'), 1400);
+    setTimeout(() => (btn.textContent = old), 1400);
   }
 }
 copyBtn.addEventListener('click', () => copyText(copyBtn, cmdEl.textContent));
@@ -259,6 +276,15 @@ document.getElementById('lb-close').addEventListener('click', closeLightbox);
 document.getElementById('lb-prev').addEventListener('click', () => showShot(lbIdx - 1));
 document.getElementById('lb-next').addEventListener('click', () => showShot(lbIdx + 1));
 lightbox.addEventListener('click', (e) => { if (e.target === lightbox) closeLightbox(); });
+let touchStartX = 0;
+lightbox.addEventListener('touchstart', (e) => {
+  if (e.touches && e.touches.length === 1) touchStartX = e.touches[0].clientX;
+}, { passive: true });
+lightbox.addEventListener('touchend', (e) => {
+  if (!e.changedTouches || e.changedTouches.length !== 1) return;
+  const dx = e.changedTouches[0].clientX - touchStartX;
+  if (Math.abs(dx) > 45) showShot(dx < 0 ? lbIdx + 1 : lbIdx - 1);
+}, { passive: true });
 document.addEventListener('keydown', (e) => {
   if (lightbox.hidden) return;
   if (e.key === 'Escape') closeLightbox();
