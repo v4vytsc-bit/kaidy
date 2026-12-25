@@ -55,12 +55,13 @@ const INSTALL_COMMANDS = {
   }
 };
 
+const GH_SHOT_BASE = 'https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/assets/screenshots/';
 const SHOTS = [
-  { src: './assets/screenshots/demo.gif?v=4', caption: 'Kaidy UI walkthrough' },
-  { src: './assets/screenshots/browse.png?v=2', caption: 'Watch — Sub/Dub episodes & cover art' },
-  { src: './assets/screenshots/library.png?v=2', caption: 'Library — AniList/MAL sync & related anime' },
-  { src: './assets/screenshots/downloads.png?v=2', caption: 'Downloads — MP4 & HLS queue with ffmpeg remux' },
-  { src: './assets/screenshots/settings.png?v=2', caption: 'Settings — Themes, sources, keybindings & Discord RPC' },
+  { src: GH_SHOT_BASE + 'demo.gif', fallback: './assets/screenshots/demo.gif?v=4', caption: 'Kaidy UI walkthrough' },
+  { src: GH_SHOT_BASE + 'browse.png', fallback: './assets/screenshots/browse.png?v=2', caption: 'Watch — Sub/Dub episodes & cover art' },
+  { src: GH_SHOT_BASE + 'library.png', fallback: './assets/screenshots/library.png?v=2', caption: 'Library — AniList/MAL sync & related anime' },
+  { src: GH_SHOT_BASE + 'downloads.png', fallback: './assets/screenshots/downloads.png?v=2', caption: 'Downloads — MP4 & HLS queue with ffmpeg remux' },
+  { src: GH_SHOT_BASE + 'settings.png', fallback: './assets/screenshots/settings.png?v=2', caption: 'Settings — Themes, sources, keybindings & Discord RPC' },
 ];
 
 const themeGrid = document.getElementById('theme-grid');
@@ -258,9 +259,14 @@ let lbIdx = 0;
 
 function showShot(i) {
   lbIdx = (i + SHOTS.length) % SHOTS.length;
-  lbImg.src = SHOTS[lbIdx].src;
-  lbImg.alt = SHOTS[lbIdx].caption;
-  lbCap.textContent = SHOTS[lbIdx].caption;
+  const s = SHOTS[lbIdx];
+  lbImg.onerror = () => {
+    lbImg.onerror = null;
+    if (s.fallback) lbImg.src = s.fallback;
+  };
+  lbImg.src = s.src;
+  lbImg.alt = s.caption;
+  lbCap.textContent = s.caption;
   lightbox.hidden = false;
   document.body.style.overflow = 'hidden';
 }
@@ -305,6 +311,21 @@ window.addEventListener('scroll', () => {
   backTop.classList.toggle('visible', window.scrollY > 400);
 });
 backTop.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
+
+// Lightweight scroll-spy for active nav link
+if ('IntersectionObserver' in window) {
+  const navMap = new Map();
+  document.querySelectorAll('.nav-links a[href^="#"]').forEach((a) => {
+    navMap.set(a.getAttribute('href').slice(1), a);
+  });
+  const io = new IntersectionObserver((entries) => {
+    entries.forEach((entry) => {
+      if (!entry.isIntersecting) return;
+      navMap.forEach((link, id) => link.classList.toggle('active', id === entry.target.id));
+    });
+  }, { rootMargin: '-35% 0px -55% 0px' });
+  document.querySelectorAll('main section[id]').forEach((sec) => io.observe(sec));
+}
 
 fetch('https://api.github.com/repos/v4vytsc-bit/kaidy/releases/latest')
   .then((r) => (r.ok ? r.json() : null))
