@@ -1,6 +1,6 @@
 # Maintainer: v4vytsc-bit <v4vytsc-bit@users.noreply.github.com>
 pkgname='kaidy'
-pkgver=1.1.15
+pkgver=1.1.16
 pkgrel=1
 pkgdesc="Watch anime in the terminal with AniList/MAL tracking, downloads, and Discord RPC"
 arch=('x86_64')
