@@ -141,11 +141,23 @@ code, kbd {
   background: var(--code-bg);
   border: 1px solid var(--border);
   border-radius: 12px;
-  padding: 0.95rem 1.1rem;
-  overflow-x: auto;
+  padding: 0.9rem 1rem;
 }
-.code-card pre { margin: 0; font-size: 0.88rem; }
-.code-card code { background: none; border: none; padding: 0; color: var(--text); }
+.code-card pre { margin: 0; font-size: 0.88rem; flex: 1; min-width: 0; overflow-x: auto; padding-bottom: 0.15rem; }
+.code-card code { background: none; border: none; padding: 0; color: var(--text); white-space: pre; }
+.install-footer { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-top: 0.7rem; }
+.install-footer .hint { margin: 0; }
+.btn-sm { padding: 0.45rem 0.9rem; font-size: 0.85rem; }
+.detected-pill {
+  font-size: 0.82rem;
+  font-weight: 600;
+  padding: 0.3rem 0.7rem;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--accent);
+  color: var(--text);
+}
+.dl-item.recommended { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .copy-btn {
   flex-shrink: 0;
   background: var(--accent);

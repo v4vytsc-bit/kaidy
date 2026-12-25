@@ -22,21 +22,35 @@ const THEMES = [
 ];
 
 const INSTALL_COMMANDS = {
-  unix: {
+  linux: {
     cmd: 'curl -fsSL https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/install.sh | bash',
-    hint: 'Installs into <code>~/.local/bin/kaidy</code>, checks for <code>mpv</code>/<code>ffmpeg</code>, and updates PATH if needed.'
+    hint: 'Installs into <code>~/.local/bin/kaidy</code>, checks for <code>mpv</code>/<code>ffmpeg</code>, and updates PATH if needed.',
+    dlLabel: 'Direct Download: Linux AppImage',
+    dlUrl: 'https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-x86_64.AppImage'
+  },
+  macos: {
+    cmd: 'curl -fsSL https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/install.sh | bash',
+    hint: 'Installs universal Apple Silicon + Intel CLI into <code>~/.local/bin/kaidy</code> (or grab the <code>.dmg</code> app bundle).',
+    dlLabel: 'Direct Download: macOS Universal (.dmg)',
+    dlUrl: 'https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-macos-universal.dmg'
   },
   win: {
     cmd: '$dir="$env:LOCALAPPDATA\\kaidy"; New-Item -ItemType Directory -Force -Path $dir | Out-Null; Invoke-WebRequest -Uri "https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-windows-x86_64.exe" -OutFile "$dir\\kaidy.exe"; $p=[Environment]::GetEnvironmentVariable("Path","User"); if ($p -notlike "*$dir*") { [Environment]::SetEnvironmentVariable("Path","$p;$dir","User") }; Write-Host "Installed! Restart your terminal and run: kaidy"',
-    hint: 'Or download <code>kaidy-windows-installer.exe</code> below — it bundles <code>mpv</code> automatically.'
+    hint: 'Prefer a click-through wizard? Download <code>kaidy-windows-installer.exe</code> — it bundles <code>mpv</code> automatically.',
+    dlLabel: 'Direct Download: Windows Installer (.exe)',
+    dlUrl: 'https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-windows-installer.exe'
   },
   src: {
     cmd: 'git clone https://github.com/v4vytsc-bit/kaidy.git && cd kaidy && go build -ldflags="-X main.version=$(cat VERSION.txt) -s -w" -trimpath -o kaidy ./cmd/kaidy && install -m 755 kaidy ~/.local/bin/kaidy',
-    hint: 'All dependencies are vendored inside <code>vendor/</code> so building with Go 1.23+ works offline.'
+    hint: 'All dependencies are vendored inside <code>vendor/</code> so building with Go 1.23+ works offline.',
+    dlLabel: 'Browse All 9 Release Files',
+    dlUrl: 'https://github.com/v4vytsc-bit/kaidy/releases/latest'
   },
   nix: {
     cmd: 'nix run github:v4vytsc-bit/kaidy',
-    hint: 'Runs Kaidy directly using the included <code>flake.nix</code>.'
+    hint: 'Runs Kaidy directly using the included <code>flake.nix</code>.',
+    dlLabel: 'View flake.nix on GitHub',
+    dlUrl: 'https://github.com/v4vytsc-bit/kaidy/blob/main/flake.nix'
   }
 };
 
@@ -133,22 +147,65 @@ quickModeBtn.addEventListener('click', () => {
   renderThemes();
 })();
 
-// Install tabs & copy helpers
-const tabs = document.querySelectorAll('.tab');
+// Install tabs, OS auto-detection & copy helpers
+const installTabsWrap = document.getElementById('install-tabs');
 const cmdEl = document.querySelector('#install-cmd code');
 const hintEl = document.querySelector('#install-hint');
+const osDirectDl = document.getElementById('os-direct-dl');
+const osPill = document.getElementById('os-detected-pill');
 const copyBtn = document.querySelector('#copy-btn');
 const copyThemeBtn = document.getElementById('copy-theme-btn');
 
-tabs.forEach((tab) => {
-  tab.addEventListener('click', () => {
-    tabs.forEach((t) => t.classList.remove('active'));
-    tab.classList.add('active');
-    const info = INSTALL_COMMANDS[tab.dataset.tab];
-    cmdEl.textContent = info.cmd;
-    hintEl.innerHTML = info.hint;
+function detectVisitorOS() {
+  const plat = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '').toLowerCase();
+  const ua = (navigator.userAgent || '').toLowerCase();
+  const src = `${plat} ${ua}`;
+  if (src.includes('win')) return { key: 'win', label: 'Windows' };
+  if (src.includes('mac') || src.includes('darwin')) return { key: 'macos', label: 'macOS' };
+  if (src.includes('linux') || src.includes('x11') || src.includes('ubuntu') || src.includes('arch') || src.includes('fedora')) {
+    return { key: 'linux', label: 'Linux' };
+  }
+  return { key: 'linux', label: '' };
+}
+
+function selectInstallTab(key) {
+  const info = INSTALL_COMMANDS[key] || INSTALL_COMMANDS.linux;
+  document.querySelectorAll('#install-tabs .tab').forEach((t) => {
+    t.classList.toggle('active', t.dataset.tab === key);
   });
+  cmdEl.textContent = info.cmd;
+  hintEl.innerHTML = info.hint;
+  if (osDirectDl && info.dlUrl) {
+    osDirectDl.textContent = info.dlLabel;
+    osDirectDl.href = info.dlUrl;
+  }
+}
+
+document.querySelectorAll('#install-tabs .tab').forEach((tab) => {
+  tab.addEventListener('click', () => selectInstallTab(tab.dataset.tab));
 });
+
+// Move detected OS tab & downloads first on load
+(() => {
+  const os = detectVisitorOS();
+  if (os.label && osPill) {
+    osPill.textContent = `Detected: ${os.label}`;
+    osPill.hidden = false;
+  }
+  const matchedTab = installTabsWrap && installTabsWrap.querySelector(`.tab[data-tab="${os.key}"]`);
+  if (matchedTab) {
+    installTabsWrap.prepend(matchedTab);
+  }
+  const dlGrid = document.getElementById('dl-grid');
+  if (dlGrid && os.label) {
+    const matched = Array.from(dlGrid.querySelectorAll(`.dl-item[data-os="${os.key}"]`));
+    matched.reverse().forEach((card) => {
+      card.classList.add('recommended');
+      dlGrid.prepend(card);
+    });
+  }
+  selectInstallTab(os.key);
+})();
 
 async function copyText(btn, text) {
   try {

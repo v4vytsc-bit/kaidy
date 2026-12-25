@@ -6,7 +6,7 @@
   <title>Kaidy — Fast, Ad-Free Terminal Anime Dashboard</title>
   <meta name="description" content="Kaidy is a lightweight, single-binary terminal anime client built in Go with Bubble Tea, multi-source streaming, MP4 & HLS downloads, AniList/MAL sync, encrypted tokens, and 18 built-in themes." />
   <link rel="icon" href="./assets/kaidy.png" type="image/png" />
-  <link rel="stylesheet" href="./styles.css?v=4" />
+  <link rel="stylesheet" href="./styles.css?v=5" />
 </head>
 <body>
   <header class="site-header">
@@ -56,10 +56,16 @@
     </section>
 
     <section id="install" class="section container">
-      <h2>Quick Install</h2>
-      <p class="section-lead">Pick your platform and copy-paste one command.</p>
-      <div class="tabs" role="tablist">
-        <button class="tab active" data-tab="unix" role="tab" type="button">Linux &amp; macOS</button>
+      <div class="section-head-row">
+        <div>
+          <h2>Quick Install</h2>
+          <p class="section-lead">Auto-detected for your system — copy-paste one command or grab the direct package.</p>
+        </div>
+        <span class="detected-pill" id="os-detected-pill" hidden></span>
+      </div>
+      <div class="tabs" id="install-tabs" role="tablist">
+        <button class="tab active" data-tab="linux" role="tab" type="button">Linux</button>
+        <button class="tab" data-tab="macos" role="tab" type="button">macOS</button>
         <button class="tab" data-tab="win" role="tab" type="button">Windows (PowerShell)</button>
         <button class="tab" data-tab="src" role="tab" type="button">Build from Source</button>
         <button class="tab" data-tab="nix" role="tab" type="button">Nix Flake</button>
@@ -68,7 +74,10 @@
         <pre id="install-cmd"><code>curl -fsSL https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/install.sh | bash</code></pre>
         <button class="copy-btn" id="copy-btn" type="button">Copy</button>
       </div>
-      <p class="hint" id="install-hint">Installs into <code>~/.local/bin/kaidy</code>, checks for <code>mpv</code>/<code>ffmpeg</code>, and updates PATH if needed.</p>
+      <div class="install-footer">
+        <p class="hint" id="install-hint">Installs into <code>~/.local/bin/kaidy</code>, checks for <code>mpv</code>/<code>ffmpeg</code>, and updates PATH if needed.</p>
+        <a class="btn btn-secondary btn-sm" id="os-direct-dl" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-x86_64.AppImage">Direct Download: AppImage</a>
+      </div>
     </section>
 
     <section id="themes" class="section container">
@@ -232,16 +241,16 @@
     <section id="downloads" class="section container">
       <h2>Release Downloads (9 Files)</h2>
       <p class="section-lead">All packages are built automatically by GitHub Actions on <a href="https://github.com/v4vytsc-bit/kaidy/releases/latest" target="_blank" rel="noopener">GitHub Releases</a> <span id="live-release-note"></span></p>
-      <div class="dl-grid">
-        <a class="dl-item" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-windows-installer.exe"><strong>Windows Installer</strong><span>kaidy-windows-installer.exe (bundles mpv)</span></a>
-        <a class="dl-item" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-windows-x86_64.exe"><strong>Windows Portable</strong><span>kaidy-windows-x86_64.exe</span></a>
-        <a class="dl-item" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-macos-universal.dmg"><strong>macOS App Bundle</strong><span>kaidy-macos-universal.dmg</span></a>
-        <a class="dl-item" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-macos-universal"><strong>macOS CLI</strong><span>kaidy-macos-universal</span></a>
-        <a class="dl-item" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-x86_64.deb"><strong>Ubuntu / Debian</strong><span>kaidy-linux-x86_64.deb</span></a>
-        <a class="dl-item" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-x86_64.rpm"><strong>Fedora / RHEL</strong><span>kaidy-linux-x86_64.rpm</span></a>
-        <a class="dl-item" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-x86_64.AppImage"><strong>Any Linux AppImage</strong><span>kaidy-linux-x86_64.AppImage</span></a>
-        <a class="dl-item" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-x86_64"><strong>Linux CLI (x86_64)</strong><span>kaidy-linux-x86_64</span></a>
-        <a class="dl-item" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-arm64"><strong>Linux CLI (ARM64)</strong><span>kaidy-linux-arm64</span></a>
+      <div class="dl-grid" id="dl-grid">
+        <a class="dl-item" data-os="win" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-windows-installer.exe"><strong>Windows Installer</strong><span>kaidy-windows-installer.exe (bundles mpv)</span></a>
+        <a class="dl-item" data-os="win" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-windows-x86_64.exe"><strong>Windows Portable</strong><span>kaidy-windows-x86_64.exe</span></a>
+        <a class="dl-item" data-os="macos" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-macos-universal.dmg"><strong>macOS App Bundle</strong><span>kaidy-macos-universal.dmg</span></a>
+        <a class="dl-item" data-os="macos" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-macos-universal"><strong>macOS CLI</strong><span>kaidy-macos-universal</span></a>
+        <a class="dl-item" data-os="linux" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-x86_64.deb"><strong>Ubuntu / Debian</strong><span>kaidy-linux-x86_64.deb</span></a>
+        <a class="dl-item" data-os="linux" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-x86_64.rpm"><strong>Fedora / RHEL</strong><span>kaidy-linux-x86_64.rpm</span></a>
+        <a class="dl-item" data-os="linux" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-x86_64.AppImage"><strong>Any Linux AppImage</strong><span>kaidy-linux-x86_64.AppImage</span></a>
+        <a class="dl-item" data-os="linux" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-x86_64"><strong>Linux CLI (x86_64)</strong><span>kaidy-linux-x86_64</span></a>
+        <a class="dl-item" data-os="linux" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-arm64"><strong>Linux CLI (ARM64)</strong><span>kaidy-linux-arm64</span></a>
       </div>
     </section>
   </main>
@@ -268,6 +277,6 @@
     <button class="lb-nav lb-next" id="lb-next" type="button" aria-label="Next screenshot">›</button>
   </div>
 
-  <script src="./script.js?v=7"></script>
+  <script src="./script.js?v=8"></script>
 </body>
 </html>
