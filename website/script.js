@@ -56,7 +56,7 @@ const INSTALL_COMMANDS = {
 };
 
 const SHOTS = [
-  { src: './assets/screenshots/demo.gif?v=3', caption: 'Kaidy UI walkthrough' },
+  { src: './assets/screenshots/demo.gif?v=4', caption: 'Kaidy UI walkthrough' },
   { src: './assets/screenshots/browse.png?v=2', caption: 'Watch — Sub/Dub episodes & cover art' },
   { src: './assets/screenshots/library.png?v=2', caption: 'Library — AniList/MAL sync & related anime' },
   { src: './assets/screenshots/downloads.png?v=2', caption: 'Downloads — MP4 & HLS queue with ffmpeg remux' },
