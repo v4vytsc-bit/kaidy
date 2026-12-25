@@ -41,10 +41,11 @@ const INSTALL_COMMANDS = {
 };
 
 const SHOTS = [
-  { src: './assets/screenshots/demo.gif', caption: 'Live Dashboard Demo — Tabs, cover art, episodes & settings' },
-  { src: './assets/screenshots/browse.png', caption: 'Watch & Episodes — Auto-loaded homepage titles, Sub/Dub lists & cover InfoBox' },
-  { src: './assets/screenshots/library.png', caption: 'Library & Related Anime — AniList/MAL sync, live scores, synopsis & sequels' },
-  { src: './assets/screenshots/settings.png', caption: 'Settings & Themes — Category pills, live filter, inspector, DRP & sources manager' },
+  { src: './assets/screenshots/demo.gif?v=2', caption: 'Live Dashboard Demo (v1.1.19) — Tabs, cover art, Downloads logo & dark/light themes' },
+  { src: './assets/screenshots/browse.png?v=2', caption: 'Watch & Episodes — Auto-loaded homepage titles, Sub/Dub lists & cover InfoBox' },
+  { src: './assets/screenshots/library.png?v=2', caption: 'Library & Related Anime — AniList/MAL sync, live scores, synopsis & sequels' },
+  { src: './assets/screenshots/downloads.png?v=2', caption: 'Downloads — Parallel MP4/HLS queue, ffmpeg remux & Kaidy Braille logo' },
+  { src: './assets/screenshots/settings.png?v=2', caption: 'Settings & Themes — Category pills, 18 dark/light themes, inspector, DRP & sources manager' },
 ];
 
 // Theme engine

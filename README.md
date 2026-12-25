@@ -140,9 +140,13 @@ nix run github:v4vytsc-bit/kaidy
     </td>
   </tr>
   <tr>
-    <td align="center" width="100%" colspan="2">
+    <td align="center" width="50%">
+      <img src="./assets/screenshots/downloads.png" alt="Downloads Tab with Kaidy Logo and Queue" />
+      <br/><sub><b>⬇️ Built-In Downloader</b> — MP4 & HLS queue, ffmpeg remux & Kaidy branding</sub>
+    </td>
+    <td align="center" width="50%">
       <img src="./assets/screenshots/settings.png" alt="Settings Tab with Category Pills and Inspector" />
-      <br/><sub><b>⚙️ Categorized Settings & Live Themes</b> — Category pills, filter bar, inspector, DRP & source customization</sub>
+      <br/><sub><b>⚙️ Categorized Settings & Live Themes</b> — 18 dark/light themes, category pills & Inspector</sub>
     </td>
   </tr>
 </table>
