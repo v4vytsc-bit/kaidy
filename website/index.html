@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kaidy — Fast, Ad-Free Terminal Anime Dashboard</title>
+  <meta name="description" content="Kaidy is a lightweight, single-binary terminal anime client built in Go with Bubble Tea, multi-source streaming, MP4 & HLS downloads, AniList/MAL sync, encrypted tokens, and 18 built-in themes." />
+  <link rel="icon" href="./assets/kaidy.png" type="image/png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav-row">
+      <a class="brand" href="#top">
+        <img src="./assets/kaidy.png" alt="Kaidy logo" width="32" height="32" />
+        <span>Kaidy</span>
+        <span class="badge">v1.1.17</span>
+      </a>
+      <nav class="nav-links">
+        <a href="#install">Install</a>
+        <a href="#features">Features</a>
+        <a href="#screenshots">Screenshots</a>
+        <a href="#themes">Themes</a>
+        <a href="#downloads">Downloads</a>
+        <a href="https://github.com/v4vytsc-bit/kaidy" target="_blank" rel="noopener">GitHub ↗</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero container">
+      <img class="hero-logo" src="./assets/kaidy.png" alt="Kaidy logo" width="112" height="112" />
+      <h1>Kaidy</h1>
+      <p class="tagline">Fast, ad-free multi-pane terminal dashboard for anime, downloads &amp; tracker sync.</p>
+      <p class="subtag">Single Go binary · Zero ads · Zero telemetry · Linux, macOS &amp; Windows</p>
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="#install">Quick Install</a>
+        <a class="btn btn-secondary" href="https://github.com/v4vytsc-bit/kaidy/releases/latest" target="_blank" rel="noopener">Download v1.1.17 (9 files)</a>
+        <a class="btn btn-ghost" href="https://github.com/v4vytsc-bit/kaidy" target="_blank" rel="noopener">View Source</a>
+      </div>
+      <div class="demo-frame">
+        <img src="./assets/screenshots/demo.gif" alt="Kaidy terminal dashboard demo" loading="eager" />
+      </div>
+    </section>
+
+    <section id="install" class="section container">
+      <h2>Quick Install</h2>
+      <p class="section-lead">Pick your platform and copy-paste one command.</p>
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-tab="unix" role="tab">Linux &amp; macOS</button>
+        <button class="tab" data-tab="win" role="tab">Windows (PowerShell)</button>
+        <button class="tab" data-tab="src" role="tab">Build from Source</button>
+        <button class="tab" data-tab="nix" role="tab">Nix Flake</button>
+      </div>
+      <div class="code-card">
+        <pre id="install-cmd"><code>curl -fsSL https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/install.sh | bash</code></pre>
+        <button class="copy-btn" id="copy-btn" type="button">Copy</button>
+      </div>
+      <p class="hint" id="install-hint">Installs into <code>~/.local/bin/kaidy</code>, checks for <code>mpv</code>/<code>ffmpeg</code>, and updates PATH if needed.</p>
+    </section>
+
+    <section id="features" class="section container">
+      <h2>Features</h2>
+      <div class="grid-3">
+        <article class="card">
+          <h3>Three UI Modes</h3>
+          <p>Multi-pane Bubble Tea dashboard (<code>kaidy</code>), Rofi cover grid (<code>-rofi</code>), and classic fuzzy list (<code>-classic</code>) sharing one engine.</p>
+        </article>
+        <article class="card">
+          <h3>Watch Homepage &amp; Smart Sources</h3>
+          <p>Auto-loads deduplicated catalog titles with posters, merges split-card titles/covers, ranks sources by live latency, and supports per-anime remapping.</p>
+        </article>
+        <article class="card">
+          <h3>Encrypted Tracker Tokens</h3>
+          <p>AniList &amp; MyAnimeList tokens are encrypted at rest with AES-256-GCM using a local <code>0600</code> key (auto-migrates older plaintext JSON).</p>
+        </article>
+        <article class="card">
+          <h3>Safer Consumet Custom Sources</h3>
+          <p>Stores only an env var name (<code>TokenEnv</code>) instead of raw bearer tokens, with HTTPS, same-origin, and redirect checks.</p>
+        </article>
+        <article class="card">
+          <h3>Privacy &amp; Remembered <code>-nh</code></h3>
+          <p>Private mode keeps local history &amp; Discord off while remembering your one-time tracker choice under <code>PrivateTrackingRemote</code>.</p>
+        </article>
+        <article class="card">
+          <h3>Downloader, Skips &amp; DRP</h3>
+          <p>Parallel MP4/HLS downloader with ffmpeg remux, AniSkip OP/ED skip, Jikan filler skip, and customizable Discord Rich Presence.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="screenshots" class="section container">
+      <h2>Screenshots</h2>
+      <div class="shot-grid">
+        <figure class="shot">
+          <img src="./assets/screenshots/browse.png" alt="Watch tab with episodes and InfoBox" loading="lazy" />
+          <figcaption><strong>Watch &amp; Episodes</strong> — Homepage titles, Sub/Dub lists &amp; cover InfoBox</figcaption>
+        </figure>
+        <figure class="shot">
+          <img src="./assets/screenshots/library.png" alt="Library tab with tracker sync and synopsis" loading="lazy" />
+          <figcaption><strong>Library &amp; Related Anime</strong> — AniList/MAL sync, scores, synopsis &amp; sequels</figcaption>
+        </figure>
+        <figure class="shot shot-wide">
+          <img src="./assets/screenshots/settings.png" alt="Categorized Settings and themes" loading="lazy" />
+          <figcaption><strong>Settings &amp; Themes</strong> — Category pills, live filter, inspector, DRP &amp; sources manager</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="themes" class="section container">
+      <h2>18 Built-In Themes</h2>
+      <p class="section-lead">Switch live in Settings or launch with <code>kaidy -theme &lt;name&gt;</code>.</p>
+      <h3 class="subhead">Dark (9)</h3>
+      <div class="theme-grid">
+        <div class="swatch" style="--sw:#9b6dff;--bg:#181825;--fg:#cdd6f4"><span>kaizen</span></div>
+        <div class="swatch" style="--sw:#cba6f7;--bg:#1e1e2e;--fg:#cdd6f4"><span>catppuccin</span></div>
+        <div class="swatch" style="--sw:#7aa2f7;--bg:#1a1b26;--fg:#c0caf5"><span>tokyo-night</span></div>
+        <div class="swatch" style="--sw:#88c0d0;--bg:#2e3440;--fg:#eceff4"><span>nord ★</span></div>
+        <div class="swatch" style="--sw:#bd93f9;--bg:#282a36;--fg:#f8f8f2"><span>dracula</span></div>
+        <div class="swatch" style="--sw:#fe8019;--bg:#282828;--fg:#ebdbb2"><span>gruvbox</span></div>
+        <div class="swatch" style="--sw:#c4a7e7;--bg:#191724;--fg:#e0def4"><span>rose-pine</span></div>
+        <div class="swatch" style="--sw:#7e9cd8;--bg:#1f1f28;--fg:#dcd7ba"><span>kanagawa</span></div>
+        <div class="swatch" style="--sw:#ffd866;--bg:#2d2a2e;--fg:#fcfcfa"><span>monokai</span></div>
+      </div>
+      <h3 class="subhead">Light (9)</h3>
+      <div class="theme-grid">
+        <div class="swatch" style="--sw:#1e66f5;--bg:#eff1f5;--fg:#4c4f69"><span>latte</span></div>
+        <div class="swatch" style="--sw:#2563eb;--bg:#f8fafc;--fg:#1f2937"><span>daylight</span></div>
+        <div class="swatch" style="--sw:#b45309;--bg:#fdf6ec;--fg:#433422"><span>paper</span></div>
+        <div class="swatch" style="--sw:#db2777;--bg:#fff5f9;--fg:#4a2c3a"><span>sakura</span></div>
+        <div class="swatch" style="--sw:#0d9488;--bg:#f0fdfa;--fg:#1e3a34"><span>mint ★</span></div>
+        <div class="swatch" style="--sw:#7c3aed;--bg:#f5f3ff;--fg:#2e2a4a"><span>lavender</span></div>
+        <div class="swatch" style="--sw:#5e81ac;--bg:#eceff4;--fg:#2e3440"><span>nord-light</span></div>
+        <div class="swatch" style="--sw:#268bd2;--bg:#fdf6e3;--fg:#586e75"><span>solarized-light</span></div>
+        <div class="swatch" style="--sw:#ea580c;--bg:#fff7f2;--fg:#43281c"><span>peach</span></div>
+      </div>
+    </section>
+
+    <section id="downloads" class="section container">
+      <h2>Release Downloads (9 Files)</h2>
+      <p class="section-lead">All packages are built automatically by GitHub Actions on <a href="https://github.com/v4vytsc-bit/kaidy/releases/latest" target="_blank" rel="noopener">GitHub Releases</a>.</p>
+      <div class="dl-grid">
+        <a class="dl-item" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-windows-installer.exe"><strong>Windows Installer</strong><span>kaidy-windows-installer.exe (bundles mpv)</span></a>
+        <a class="dl-item" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-windows-x86_64.exe"><strong>Windows Portable</strong><span>kaidy-windows-x86_64.exe</span></a>
+        <a class="dl-item" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-macos-universal.dmg"><strong>macOS App Bundle</strong><span>kaidy-macos-universal.dmg</span></a>
+        <a class="dl-item" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-macos-universal"><strong>macOS CLI</strong><span>kaidy-macos-universal</span></a>
+        <a class="dl-item" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-x86_64.deb"><strong>Ubuntu / Debian</strong><span>kaidy-linux-x86_64.deb</span></a>
+        <a class="dl-item" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-x86_64.rpm"><strong>Fedora / RHEL</strong><span>kaidy-linux-x86_64.rpm</span></a>
+        <a class="dl-item" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-x86_64.AppImage"><strong>Any Linux AppImage</strong><span>kaidy-linux-x86_64.AppImage</span></a>
+        <a class="dl-item" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-x86_64"><strong>Linux CLI (x86_64)</strong><span>kaidy-linux-x86_64</span></a>
+        <a class="dl-item" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-arm64"><strong>Linux CLI (ARM64)</strong><span>kaidy-linux-arm64</span></a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer container">
+    <p><strong>Kaidy</strong> · Licensed under GPLv3 · Does not host or distribute media files.</p>
+    <p>
+      <a href="https://github.com/v4vytsc-bit/kaidy" target="_blank" rel="noopener">GitHub</a> ·
+      <a href="https://github.com/v4vytsc-bit/kaidy/blob/main/docs/providers.md" target="_blank" rel="noopener">Provider Docs</a> ·
+      <a href="https://github.com/v4vytsc-bit/kaidy/releases/latest" target="_blank" rel="noopener">Releases</a> ·
+      <a href="https://nekoweb.org/" target="_blank" rel="noopener">Hosted on Nekoweb</a>
+    </p>
+  </footer>
+
+  <script src="./script.js"></script>
+</body>
+</html>

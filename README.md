@@ -16,7 +16,7 @@
 
 *Stream anime, download episodes offline, and sync your watch history in a clean terminal interface — 100% free, ad-free, and zero telemetry.*
 
-[📖 About](#about) · [⚡ Quick Install](#install) · [🎬 Demo & Screenshots](#demo) · [✨ Features](#features) · [⌨️ Keybindings](#keybindings) · [🎨 Themes](#themes) · [⚙️ CLI Flags](#cli) · [⚖️ Disclaimer](#disclaimer) · [💖 Credits](#credits)
+[🌐 Website](https://kaidy.nekoweb.org/) · [📖 About](#about) · [⚡ Quick Install](#install) · [🎬 Demo & Screenshots](#demo) · [✨ Features](#features) · [⌨️ Keybindings](#keybindings) · [🎨 Themes](#themes) · [⚙️ CLI Flags](#cli) · [⚖️ Disclaimer](#disclaimer) · [💖 Credits](#credits)
 
 </div>
 
@@ -159,12 +159,13 @@ nix run github:v4vytsc-bit/kaidy
 | :--- | :--- |
 | 🖥️ **Three UI Modes** | Multi-pane **Dashboard TUI** (`kaidy`), **Rofi `-show-icons`** cover grid (`kaidy -rofi`), and **Classic Fuzzy List** (`kaidy -classic`) sharing one core engine |
 | 🧭 **First-Boot Setup Wizard** | Guided **Setup Wizard** (`kaidy -setup` / <kbd>Shift</kbd>+<kbd>S</kbd>) configures **AniList**, **MyAnimeList**, **Dual-Sync**, or **Local** history, player, audio, quality, theme, and privacy |
-| 📡 **Smart & Custom Sources** | Automatic **Smart Sources** ranking by live latency and health (`Auto` or `Manual` order), per-anime **Remap Source**, **Easy Website URL** (<kbd>w</kbd> in Sources — tests 5 anime + episodes first), plus Consumet / CLI custom endpoints (<kbd>P</kbd> in Settings) |
+| 📡 **Smart & Custom Sources** | Automatic **Smart Sources** ranking by live latency and health (`Auto` or `Manual` order), per-anime **Remap Source**, **Easy Website URL** (<kbd>w</kbd> in Sources — tests 5 anime + episodes, merges split-card titles/posters & deduplicates repeated titles), plus Consumet (`TokenEnv` env-var bearer auth, HTTPS & same-origin checks) and CLI custom endpoints (<kbd>P</kbd> in Settings) |
+| 🔍 **Watch Homepage Auto-Load** | Opens with deduplicated catalog/homepage titles and covers loaded automatically from enabled sources (falls back cleanly to search when none are configured) |
 | 📚 **Rich Library & Inspector** | Action Menu (`Continue Ep` with exact `M:SS` timestamp, `Pick Ep`, `Edit Entry` with `WATCHING`/`REWATCHING` & episodes `+/-`, `+1 Progress`, `Related Anime`, `Download`, `Remap Source`) |
 | 🔁 **Now Playing & Post-Playback** | Integrated **Now Playing** controller + **Post-Playback** prompt: close the player anytime without losing progress, then pick **Next Ep**, **Resume**, **Related Anime**, **Back**, or **Homepage** |
 | ⚙️ **Library-Style Settings** | Clean category pills (`All`, `Appearance`, `Playback`, `Sources`, `Downloads`, `Privacy & DRP`, `Controls & System`), `/` live filter, `←`/`→` stepping, inline text edits, and right-pane **Inspector** |
 | 🎮 **Customizable Shortcuts & DRP** | Live **Keyboard Shortcuts Editor** (`K` -> `keybindings.json`) and **Discord Rich Presence Editor** (`D` -> `discord_rpc.json` presets, templates, timestamps, Client ID & 18+ suppression) |
-| 🛡️ **Privacy-First Defaults** | Starts on **Watch** so your personal **Library** stays private on boot, **Hide Mature Content** & **Hide R-17+/18+ Covers** (`v` to reveal) enabled by default, plus `-nh` no-history sessions |
+| 🔐 **Encrypted Tokens & Privacy** | AniList & MyAnimeList tokens encrypted at rest with **AES-256-GCM** (local `0600` `.token.key`, auto-migrates plaintext JSON), **Hide Mature Content** & **Hide R-17+/18+ Covers** (`v` to reveal) enabled by default, plus `-nh` private sessions with a one-time remembered tracker choice (`PrivateTrackingRemote`) |
 | 🖼️ **Auto-Detected Cover Art** | Automatically picks **Kitty Graphics**, **Sixel**, **Überzug++** (X11, Hyprland, Sway, Wayfire), **Quadrant TrueColor**, or **ASCII** |
 | ⬇️ **Built-in Download Manager** | Parallel resolver for **MP4** and **HLS `.m3u8`** streams (AES-128 decryption + `ffmpeg` lossless remux), subtitle sidecars, pause/resume, cancel, and `.part` cleanup |
 | 🎬 **Flexible Players & Skips** | **MPV** (JSON IPC), **VLC** (`-vlc`), and **IINA**; in-MPV episode playlist, direct CLI jump (`kaidy -n 5 "title"`), **AniSkip** OP/ED skip, **Jikan** filler/recap skip, and quality presets |
@@ -252,11 +253,24 @@ Switch presets live in **Settings** or launch with `-theme <name>`:
 
 | Preset | Style & Accent Palette |
 | :--- | :--- |
-| **`kaizen`** *(default)* | Midnight indigo, electric violet `#9b6dff`, sakura pink `#ff6699`, cyan `#00d2d3` |
+| **`kaizen`** | Midnight indigo, electric violet `#9b6dff`, sakura pink `#ff6699`, cyan `#00d2d3` |
 | **`catppuccin`** | Soothing Mocha pastel mauve `#cba6f7`, pink `#f5c2e7`, blue `#89b4fa` |
 | **`tokyo-night`** | Deep storm slate, vibrant blue `#7aa2f7`, soft purple `#bb9af7`, cyan `#7dcfff` |
-| **`nord`** | Arctic frost palette `#88c0d0`, `#8fbcbb`, `#81a1c1` |
+| **`nord`** *(default dark)* | Arctic cyan `#88c0d0`, frost `#8fbcbb`, slate `#81a1c1` — matches Kaidy's cyan-on-obsidian logo |
 | **`dracula`** | Classic vampire dark, purple `#bd93f9`, pink `#ff79c6`, green `#50fa7b` |
+| **`gruvbox`** | Warm retro dark, orange `#fe8019`, yellow `#fabd2f`, aqua `#8ec07c` |
+| **`rose-pine`** | Moody twilight dark, iris `#c4a7e7`, rose `#ebbcba`, foam `#9ccfd8` |
+| **`kanagawa`** | Deep sumi-ink dark, crystal blue `#7e9cd8`, oni violet `#957fb8`, wave green `#98bb6c` |
+| **`monokai`** | Classic crisp dark, yellow `#ffd866`, pink `#ff6188`, cyan `#78dce8`, green `#a9dc76` |
+| **`latte`** *(light)* | Catppuccin Latte-style cool pastel light palette (`#1e66f5` blue, `#ea76cb` pink) |
+| **`daylight`** *(light)* | Crisp neutral slate & blue daytime palette (`#2563eb` blue, `#db2777` pink) |
+| **`paper`** *(light)* | Warm amber & sepia paper palette (`#b45309` amber, `#c2410c` terracotta) |
+| **`sakura`** *(light)* | Soft cherry-blossom pink & purple (`#db2777` rose, `#9333ea` violet) |
+| **`mint`** *(default light)* | Crisp teal/cyan-green & emerald (`#0d9488` teal, `#059669` emerald) — matches Kaidy's logo in light mode |
+| **`lavender`** *(light)* | Gentle violet & royal blue (`#7c3aed` violet, `#2563eb` blue) |
+| **`nord-light`** *(light)* | Cool Arctic Snow Storm light palette (`#5e81ac` frost blue, `#88c0d0` cyan) |
+| **`solarized-light`** *(light)* | Classic warm Solarized Light palette (`#268bd2` blue, `#2aa198` cyan) |
+| **`peach`** *(light)* | Warm soft apricot & coral light palette (`#ea580c` coral, `#e11d48` rose) |
 
 > [!TIP]
 > **Text Density & Terminal Zoom:** Switch **UI Scale** in **Settings** (`compact` · `normal` · `large`) to tune padding, row spacing, and cover sizing. Use your terminal's native zoom (<kbd>Ctrl</kbd>+<kbd>=</kbd> / <kbd>Ctrl</kbd>+<kbd>-</kbd> / <kbd>Ctrl</kbd>+<kbd>0</kbd>) to resize the terminal font.
@@ -271,13 +285,14 @@ Switch presets live in **Settings** or launch with `-theme <name>`:
 | **Keyboard shortcuts** | `~/.config/kaidy/keybindings.json` | User-customized dashboard and Now Playing hotkeys |
 | **Discord RPC config** | `~/.config/kaidy/discord_rpc.json` | DRP presets, custom line templates, timestamps, Client ID |
 | **Custom sources** | `~/.config/kaidy/custom_sources.json` | User-added Consumet and CLI stream providers |
-| **Data & stats** | `~/.local/share/kaidy/` | History (`kaidy_history.txt`), tokens, `provider_stats.json`, update cache |
+| **Data & stats** | `~/.local/share/kaidy/` | History (`kaidy_history.txt`), AES-256-GCM encrypted tokens + `.token.key`, `provider_stats.json`, update cache |
 | **Cover art cache** | `~/.cache/kaidy/images/` | Shared cover cache for TUI & Rofi |
 | **Downloads** | `~/Videos/kaidy/` | Saved episodes *(or current directory if `DownloadToWorkingDirectory=true`)* |
 
 Example `~/.config/kaidy/theme.yaml`:
 ```yaml
-preset: kaizen # kaizen, catppuccin, tokyo-night, nord, dracula
+preset: nord # dark: nord (default), kaizen, catppuccin, tokyo-night, dracula, gruvbox, rose-pine, kanagawa, monokai
+#              light: mint (default light), latte, daylight, paper, sakura, lavender, nord-light, solarized-light, peach
 border_active: "#9b6dff"
 border_inactive: "#44475a"
 accent: "#ff6699"
@@ -321,7 +336,7 @@ kaidy -u                      # Self-update to the latest GitHub Release
 | `-nh` / `-no-history` / `-private` | `false` | Private session: disables tracker sync, local history, and Discord RPC |
 | `-hide-mature` / `-show-mature` | `true` / `false` | Hide (default) or show mature / 18+ entries across Library & searches |
 | `-quality` | `best` | Preferred stream & download quality: `best`, `1080p`, `720p`, `480p`, `360p`, `worst` |
-| `-theme` | `kaizen` | Theme preset: `kaizen`, `catppuccin`, `tokyo-night`, `nord`, `dracula` |
+| `-theme` | `nord` | Theme preset (dark: `nord` [default], `kaizen`, `catppuccin`, `tokyo-night`, `dracula`, `gruvbox`, `rose-pine`, `kanagawa`, `monokai`; light: `mint` [default light], `latte`, `daylight`, `paper`, `sakura`, `lavender`, `nord-light`, `solarized-light`, `peach`) |
 | `-image-protocol` | `auto` | Inline cover protocol: `auto`, `kitty`, `sixel`, `ueberzug`, `halfblock`, `ascii`, `off` |
 | `-metadata-source` | `auto` | Synopsis, score, and details source (`auto`, `anilist`, `myanimelist`) |
 | `-player` / `-vlc` | `mpv` / `false` | Video player binary (`mpv`, `vlc`, `iina`) or `-vlc` shortcut |

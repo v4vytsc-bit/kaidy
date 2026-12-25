@@ -185,6 +185,94 @@ var builtinPresets = map[string]Palette{
 		StatusBarBg:     "#343746",
 		StatusBarFg:     "#f8f8f2",
 	},
+	"gruvbox": {
+		Preset:          "gruvbox",
+		Foreground:      "#ebdbb2",
+		Muted:           "#928374",
+		BorderActive:    "#fe8019",
+		BorderInactive:  "#504945",
+		Accent:          "#fabd2f",
+		AccentSecondary: "#8ec07c",
+		TableSelectedFg: "#282828",
+		TableSelectedBg: "#fe8019",
+		Spinner:         "#fabd2f",
+		BadgeNew:        "#b8bb26",
+		BadgeSub:        "#83a598",
+		BadgeDub:        "#fe8019",
+		Success:         "#b8bb26",
+		Warning:         "#fabd2f",
+		Error:           "#fb4934",
+		AsciiArt:        "#fe8019",
+		DownloadAccent:  "#d3869b",
+		StatusBarBg:     "#3c3836",
+		StatusBarFg:     "#ebdbb2",
+	},
+	"rose-pine": {
+		Preset:          "rose-pine",
+		Foreground:      "#e0def4",
+		Muted:           "#908caa",
+		BorderActive:    "#c4a7e7",
+		BorderInactive:  "#403d52",
+		Accent:          "#ebbcba",
+		AccentSecondary: "#9ccfd8",
+		TableSelectedFg: "#191724",
+		TableSelectedBg: "#c4a7e7",
+		Spinner:         "#ebbcba",
+		BadgeNew:        "#9ccfd8",
+		BadgeSub:        "#31748f",
+		BadgeDub:        "#f6c177",
+		Success:         "#9ccfd8",
+		Warning:         "#f6c177",
+		Error:           "#eb6f92",
+		AsciiArt:        "#c4a7e7",
+		DownloadAccent:  "#ebbcba",
+		StatusBarBg:     "#26233a",
+		StatusBarFg:     "#e0def4",
+	},
+	"kanagawa": {
+		Preset:          "kanagawa",
+		Foreground:      "#dcd7ba",
+		Muted:           "#727169",
+		BorderActive:    "#7e9cd8",
+		BorderInactive:  "#363646",
+		Accent:          "#957fb8",
+		AccentSecondary: "#7aa89f",
+		TableSelectedFg: "#1f1f28",
+		TableSelectedBg: "#7e9cd8",
+		Spinner:         "#957fb8",
+		BadgeNew:        "#98bb6c",
+		BadgeSub:        "#7e9cd8",
+		BadgeDub:        "#ffa066",
+		Success:         "#98bb6c",
+		Warning:         "#e6c384",
+		Error:           "#e82424",
+		AsciiArt:        "#7e9cd8",
+		DownloadAccent:  "#d27e99",
+		StatusBarBg:     "#2a2a37",
+		StatusBarFg:     "#dcd7ba",
+	},
+	"monokai": {
+		Preset:          "monokai",
+		Foreground:      "#fcfcfa",
+		Muted:           "#939293",
+		BorderActive:    "#ffd866",
+		BorderInactive:  "#403e41",
+		Accent:          "#ff6188",
+		AccentSecondary: "#78dce8",
+		TableSelectedFg: "#2d2a2e",
+		TableSelectedBg: "#ffd866",
+		Spinner:         "#ff6188",
+		BadgeNew:        "#a9dc76",
+		BadgeSub:        "#78dce8",
+		BadgeDub:        "#fc9867",
+		Success:         "#a9dc76",
+		Warning:         "#ffd866",
+		Error:           "#ff6188",
+		AsciiArt:        "#ab9df2",
+		DownloadAccent:  "#ff6188",
+		StatusBarBg:     "#383539",
+		StatusBarFg:     "#fcfcfa",
+	},
 	// Light presets: dark ink on paper-toned backgrounds for daytime terminals.
 	"latte": {
 		Preset:          "latte",
@@ -362,6 +450,28 @@ var builtinPresets = map[string]Palette{
 		StatusBarBg:     "#eee8d5",
 		StatusBarFg:     "#586e75",
 	},
+	"peach": {
+		Preset:          "peach",
+		Foreground:      "#43281c",
+		Muted:           "#8c6a5a",
+		BorderActive:    "#ea580c",
+		BorderInactive:  "#ebd2c5",
+		Accent:          "#e11d48",
+		AccentSecondary: "#0d9488",
+		TableSelectedFg: "#fff7f2",
+		TableSelectedBg: "#ea580c",
+		Spinner:         "#e11d48",
+		BadgeNew:        "#15803d",
+		BadgeSub:        "#0d9488",
+		BadgeDub:        "#b45309",
+		Success:         "#15803d",
+		Warning:         "#b45309",
+		Error:           "#be123c",
+		AsciiArt:        "#ea580c",
+		DownloadAccent:  "#e11d48",
+		StatusBarBg:     "#f7e4da",
+		StatusBarFg:     "#43281c",
+	},
 }
 
 // PresetNames returns all built-in preset names in deterministic sorted order.
@@ -374,16 +484,41 @@ func PresetNames() []string {
 	return names
 }
 
-// NormalizePreset canonicalizes a preset name, falling back to "kaizen".
+// DefaultDarkPreset and DefaultLightPreset are the built-in presets that best
+// match Kaidy's cyan-on-obsidian geometric logo in dark and light terminals.
+const (
+	DefaultDarkPreset  = "nord"
+	DefaultLightPreset = "mint"
+)
+
+// DetectDefaultPreset picks DefaultLightPreset ("mint") when the terminal
+// advertises a light background via COLORFGBG, and DefaultDarkPreset ("nord")
+// otherwise. Never blocks on stdin.
+func DetectDefaultPreset() string {
+	colorFGBG := strings.TrimSpace(os.Getenv("COLORFGBG"))
+	if colorFGBG != "" {
+		parts := strings.Split(colorFGBG, ";")
+		if len(parts) > 0 {
+			bg := strings.TrimSpace(parts[len(parts)-1])
+			switch bg {
+			case "7", "15":
+				return DefaultLightPreset
+			}
+		}
+	}
+	return DefaultDarkPreset
+}
+
+// NormalizePreset canonicalizes a preset name, falling back to DefaultDarkPreset ("nord").
 func NormalizePreset(name string) string {
 	key := strings.ToLower(strings.TrimSpace(name))
 	if _, ok := builtinPresets[key]; ok {
 		return key
 	}
-	return "kaizen"
+	return DefaultDarkPreset
 }
 
-// Preset returns the built-in Palette for name (or "kaizen" if unknown).
+// Preset returns the built-in Palette for name (or DefaultDarkPreset if unknown).
 func Preset(name string) Palette {
 	return builtinPresets[NormalizePreset(name)]
 }
@@ -480,10 +615,10 @@ func EnsureDefaultFile(configDir string) error {
 		return fmt.Errorf("create theme directory: %w", err)
 	}
 	sample := `# Kaidy TUI theme overrides
-# Built-in presets: kaizen, catppuccin, tokyo-night, nord, dracula (dark)
-#                   latte, daylight, paper, sakura, mint, lavender, nord-light, solarized-light (light)
+# Built-in presets: kaizen, catppuccin, tokyo-night, nord, dracula, gruvbox, rose-pine, kanagawa, monokai (dark)
+#                   latte, daylight, paper, sakura, mint, lavender, nord-light, solarized-light, peach (light)
 # Uncomment any field below to override the active preset.
-preset: kaizen
+preset: nord
 # border_active: "#9b6dff"
 # border_inactive: "#44475a"
 # accent: "#ff6699"

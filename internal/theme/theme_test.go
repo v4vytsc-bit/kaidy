@@ -16,8 +16,23 @@ func TestPresetsAndNormalize(t *testing.T) {
 	if got := NormalizePreset("CATPPUCCIN"); got != "catppuccin" {
 		t.Fatalf("expected catppuccin, got %q", got)
 	}
-	if got := NormalizePreset("nonexistent"); got != "kaizen" {
-		t.Fatalf("expected kaizen fallback, got %q", got)
+	if got := NormalizePreset("nonexistent"); got != "nord" {
+		t.Fatalf("expected nord fallback, got %q", got)
+	}
+}
+
+func TestDetectDefaultPreset(t *testing.T) {
+	t.Setenv("COLORFGBG", "0;15")
+	if got := DetectDefaultPreset(); got != DefaultLightPreset {
+		t.Fatalf("expected light default %q for COLORFGBG=0;15, got %q", DefaultLightPreset, got)
+	}
+	t.Setenv("COLORFGBG", "15;0")
+	if got := DetectDefaultPreset(); got != DefaultDarkPreset {
+		t.Fatalf("expected dark default %q for COLORFGBG=15;0, got %q", DefaultDarkPreset, got)
+	}
+	t.Setenv("COLORFGBG", "")
+	if got := DetectDefaultPreset(); got != DefaultDarkPreset {
+		t.Fatalf("expected dark default %q when unset, got %q", DefaultDarkPreset, got)
 	}
 }
 

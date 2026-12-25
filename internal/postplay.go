@@ -48,7 +48,7 @@ func BuildPostPlayOptions(config *KaidyConfig, configPath string, user *User, an
 
 	subOrDub := "sub"
 	nameLang := "english"
-	themeName := "kaizen"
+	themeName := "nord"
 	uiScale := "normal"
 	if config != nil {
 		if strings.EqualFold(strings.TrimSpace(config.SubOrDub), "dub") {

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/pkg/browser"
+	"github.com/v4vytsc-bit/kaidy/internal/theme"
 )
 
 const (
@@ -162,7 +163,7 @@ func defaultConfigMap() map[string]string {
 		"ClassicTUI":                 "false",
 		"ImageProtocol":              "auto",
 		"MetadataSource":             "auto",
-		"Theme":                      "kaizen",
+		"Theme":                      theme.DetectDefaultPreset(),
 		"DownloadDir":                "$HOME/Videos/kaidy",
 		"DownloadToWorkingDirectory": "false",
 		"HideMatureContent":          "true",
