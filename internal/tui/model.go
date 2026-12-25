@@ -1481,6 +1481,15 @@ var settingsRows = []settingRow{
 		},
 	},
 	{
+		label:       "Default Start Tab",
+		category:    "Appearance",
+		description: "Choose whether Kaidy opens on Watch (hides Library on launch) or Library (always Watch in -nh private mode).",
+		hint:        "← / → or Enter to switch (watch / library)",
+		value:       func(s SettingsState) string { return defaultString(s.StartTab, "watch") },
+		apply:       func(s *SettingsState) { s.StartTab = cycleOption(s.StartTab, []string{"watch", "library"}, 1, "watch") },
+		step:        func(s *SettingsState, dir int) { s.StartTab = cycleOption(s.StartTab, []string{"watch", "library"}, dir, "watch") },
+	},
+	{
 		label:       "Cover Image Protocol",
 		category:    "Appearance",
 		description: "Selects how anime cover art renders inside the terminal (auto picks best supported protocol).",
@@ -1590,6 +1599,27 @@ var settingsRows = []settingRow{
 		step: func(s *SettingsState, d int) {
 			s.SubStyle = cycleOption(s.SubStyle, []string{"soft", "hard", "ask"}, d, "soft")
 		},
+	},
+	{
+		label:       "Subtitle Language",
+		category:    "Playback",
+		description: "Preferred subtitle language requested from providers and players.",
+		hint:        "← / → or Enter to cycle language",
+		value:       func(s SettingsState) string { return defaultString(s.SubsLanguage, "english") },
+		apply: func(s *SettingsState) {
+			s.SubsLanguage = cycleOption(s.SubsLanguage, []string{"english", "spanish", "french", "german", "portuguese", "arabic", "italian", "indonesian"}, 1, "english")
+		},
+		step: func(s *SettingsState, dir int) {
+			s.SubsLanguage = cycleOption(s.SubsLanguage, []string{"english", "spanish", "french", "german", "portuguese", "arabic", "italian", "indonesian"}, dir, "english")
+		},
+	},
+	{
+		label:       "Next Episode Prompt",
+		category:    "Playback",
+		description: "Ask before advancing to the next episode after the current one finishes.",
+		hint:        "Enter / ← / → to toggle ON/OFF",
+		value:       func(s SettingsState) string { return boolBadge(s.NextEpisodePrompt) },
+		apply:       func(s *SettingsState) { s.NextEpisodePrompt = !s.NextEpisodePrompt },
 	},
 	{
 		label:       "Anime Title Language",
@@ -1791,6 +1821,14 @@ var settingsRows = []settingRow{
 		apply:       func(s *SettingsState) { s.DownloadToWorkingDirectory = !s.DownloadToWorkingDirectory },
 	},
 	{
+		label:       "Vim Keys (Classic Menus)",
+		category:    "Controls & System",
+		description: "Enable Vim navigation keys (j/k/h/l, /) inside classic fuzzy-list menus.",
+		hint:        "Enter / ← / → to toggle ON/OFF",
+		value:       func(s SettingsState) string { return boolBadge(s.VimKeys) },
+		apply:       func(s *SettingsState) { s.VimKeys = !s.VimKeys },
+	},
+	{
 		label:       "Start Menu / App Icon",
 		category:    "Controls & System",
 		description: "Controls whether Kaidy installs an application launcher entry and icon on your desktop.",
@@ -1819,6 +1857,19 @@ var settingsRows = []settingRow{
 		hint:        "Enter / ← / → to toggle ON/OFF",
 		value:       func(s SettingsState) string { return boolBadge(s.HideMatureContent) },
 		apply:       func(s *SettingsState) { s.HideMatureContent = !s.HideMatureContent },
+	},
+	{
+		label:       "Private Session Tracker (-nh)",
+		category:    "Privacy & DRP",
+		description: "Remembered remote tracker choice for -nh private mode. Local history and Discord stay off regardless.",
+		hint:        "← / → or Enter to cycle (none / anilist / myanimelist / both)",
+		value:       func(s SettingsState) string { return defaultString(s.PrivateTrackingRemote, "none") },
+		apply: func(s *SettingsState) {
+			s.PrivateTrackingRemote = cycleOption(s.PrivateTrackingRemote, []string{"none", "anilist", "myanimelist", "anilist+myanimelist"}, 1, "none")
+		},
+		step: func(s *SettingsState, dir int) {
+			s.PrivateTrackingRemote = cycleOption(s.PrivateTrackingRemote, []string{"none", "anilist", "myanimelist", "anilist+myanimelist"}, dir, "none")
+		},
 	},
 	{
 		label:       "Hide R-17+/18+ Covers",

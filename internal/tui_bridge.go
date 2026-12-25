@@ -57,7 +57,16 @@ func (b *TUIBridge) SetStartTab(tab string) {
 }
 
 func (b *TUIBridge) StartTab() string {
-	return b.startTab
+	if IsPrivateSession() {
+		return "watch"
+	}
+	if strings.TrimSpace(b.startTab) != "" {
+		return b.startTab
+	}
+	if b.config != nil && strings.EqualFold(strings.TrimSpace(b.config.StartTab), "library") {
+		return "library"
+	}
+	return "watch"
 }
 
 // NewTUIBridge constructs a TUIBridge and wires live library refresh + downloader.
@@ -1444,11 +1453,20 @@ func (b *TUIBridge) ContinueLast() (*tui.AnimeItem, int, bool) {
 	return nil, 0, false
 }
 
+func defaultNonEmpty(v, fallback string) string {
+	if s := strings.TrimSpace(v); s != "" {
+		return s
+	}
+	return fallback
+}
+
 func (b *TUIBridge) LoadSettings() tui.SettingsState {
 	return tui.SettingsState{
 		Player:                     b.config.Player,
 		SubOrDub:                   b.config.SubOrDub,
 		SubStyle:                   b.config.SubStyle,
+		SubsLanguage:               defaultNonEmpty(b.config.SubsLanguage, "english"),
+		NextEpisodePrompt:          b.config.NextEpisodePrompt,
 		StreamQuality:              NormalizeStreamQuality(b.config.StreamQuality),
 		SkipOp:                     b.config.SkipOp,
 		SkipEd:                     b.config.SkipEd,
@@ -1461,6 +1479,8 @@ func (b *TUIBridge) LoadSettings() tui.SettingsState {
 		Theme:                      b.config.Theme,
 		Provider:                   b.config.Provider,
 		TrackingRemote:             RemoteTrackingDisplayName(b.config),
+		PrivateTrackingRemote:      EffectivePrivateTrackingRemote(b.config),
+		StartTab:                   defaultNonEmpty(strings.ToLower(strings.TrimSpace(b.config.StartTab)), "watch"),
 		VimKeys:                    b.config.VimKeys,
 		DiscordPresence:            b.config.DiscordPresence,
 		DiscordDisableAdult:        DiscordDisableAdultEnabled(b.config),
@@ -1498,6 +1518,10 @@ func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 	}
 	b.config.SubOrDub = s.SubOrDub
 	b.config.SubStyle = s.SubStyle
+	if strings.TrimSpace(s.SubsLanguage) != "" {
+		b.config.SubsLanguage = strings.ToLower(strings.TrimSpace(s.SubsLanguage))
+	}
+	b.config.NextEpisodePrompt = s.NextEpisodePrompt
 	b.config.StreamQuality = NormalizeStreamQuality(s.StreamQuality)
 	b.config.SkipOp = s.SkipOp
 	b.config.SkipEd = s.SkipEd
@@ -1508,6 +1532,18 @@ func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 	b.config.MetadataSource = nextMetaSource
 	b.config.AnimeNameLanguage = nextLang
 	b.config.Theme = s.Theme
+	if strings.EqualFold(strings.TrimSpace(s.StartTab), "library") {
+		b.config.StartTab = "library"
+	} else {
+		b.config.StartTab = "watch"
+	}
+	if strings.TrimSpace(s.PrivateTrackingRemote) != "" {
+		b.config.PrivateTrackingRemote = normalizeRemoteTracker(s.PrivateTrackingRemote)
+		if b.config.PrivateTrackingRemote == "" {
+			b.config.PrivateTrackingRemote = TrackingRemoteNone
+		}
+		SetPrivateTrackerOverride(b.config.PrivateTrackingRemote)
+	}
 	b.config.VimKeys = s.VimKeys
 	b.config.DiscordPresence = s.DiscordPresence
 	b.config.DiscordDisableAdult = s.DiscordDisableAdult
@@ -1582,6 +1618,10 @@ func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 	}
 	cfgMap["SubOrDub"] = s.SubOrDub
 	cfgMap["SubStyle"] = s.SubStyle
+	if b.config.SubsLanguage != "" {
+		cfgMap["SubsLanguage"] = b.config.SubsLanguage
+	}
+	cfgMap["NextEpisodePrompt"] = strconv.FormatBool(b.config.NextEpisodePrompt)
 	cfgMap["StreamQuality"] = NormalizeStreamQuality(s.StreamQuality)
 	cfgMap["SkipOp"] = strconv.FormatBool(s.SkipOp)
 	cfgMap["SkipEd"] = strconv.FormatBool(s.SkipEd)
@@ -1592,6 +1632,10 @@ func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 	cfgMap["MetadataSource"] = NormalizeMetadataSource(s.MetadataSource)
 	cfgMap["AnimeNameLanguage"] = nextLang
 	cfgMap["Theme"] = s.Theme
+	cfgMap["StartTab"] = b.config.StartTab
+	if strings.TrimSpace(b.config.PrivateTrackingRemote) != "" {
+		cfgMap["PrivateTrackingRemote"] = b.config.PrivateTrackingRemote
+	}
 	cfgMap["VimKeys"] = strconv.FormatBool(s.VimKeys)
 	cfgMap["DiscordPresence"] = strconv.FormatBool(s.DiscordPresence)
 	cfgMap["DiscordDisableAdult"] = strconv.FormatBool(s.DiscordDisableAdult)

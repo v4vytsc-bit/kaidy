@@ -222,6 +222,8 @@ type SettingsState struct {
 	Player                     string
 	SubOrDub                   string
 	SubStyle                   string
+	SubsLanguage               string
+	NextEpisodePrompt          bool
 	StreamQuality              string
 	SkipOp                     bool
 	SkipEd                     bool
@@ -234,6 +236,8 @@ type SettingsState struct {
 	Theme                      string
 	Provider                   string
 	TrackingRemote             string
+	PrivateTrackingRemote      string
+	StartTab                   string
 	VimKeys                    bool
 	DiscordPresence            bool
 	DiscordDisableAdult        bool

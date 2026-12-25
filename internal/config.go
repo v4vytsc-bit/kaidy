@@ -94,6 +94,7 @@ type KaidyConfig struct {
 	NoSaveCustomSourcesInPrivate bool   `config:"NoSaveCustomSourcesInPrivate"`
 	StartMenuIcon                bool   `config:"StartMenuIcon"`
 	UIScale                      string `config:"UIScale"`
+	StartTab                     string `config:"StartTab"`
 }
 
 const (
@@ -171,6 +172,7 @@ func defaultConfigMap() map[string]string {
 		"NoSaveCustomSourcesInPrivate": "true",
 		"StartMenuIcon":              "false",
 		"UIScale":                    "normal",
+		"StartTab":                   "watch",
 	}
 }
 
