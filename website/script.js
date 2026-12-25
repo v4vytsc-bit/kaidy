@@ -41,7 +41,7 @@ const INSTALL_COMMANDS = {
 };
 
 const SHOTS = [
-  { src: './assets/screenshots/demo.gif?v=2', caption: 'Live Dashboard Demo (v1.1.19) — Tabs, cover art, Downloads logo & dark/light themes' },
+  { src: './assets/screenshots/demo.gif?v=3', caption: 'Live Feature Tour (v1.1.19) — Watch, Library, Action Menu, Smart/Custom Sources, Downloads logo, Discord RPC Editor, Keybindings, Private (-nh) Picker & Dark/Light Themes' },
   { src: './assets/screenshots/browse.png?v=2', caption: 'Watch & Episodes — Auto-loaded homepage titles, Sub/Dub lists & cover InfoBox' },
   { src: './assets/screenshots/library.png?v=2', caption: 'Library & Related Anime — AniList/MAL sync, live scores, synopsis & sequels' },
   { src: './assets/screenshots/downloads.png?v=2', caption: 'Downloads — Parallel MP4/HLS queue, ffmpeg remux & Kaidy Braille logo' },
