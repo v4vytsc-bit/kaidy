@@ -7,7 +7,7 @@
 **Fast, ad-free multi-pane terminal dashboard for anime, downloads & tracker sync**
 
 [![Latest Release](https://img.shields.io/github/v/release/v4vytsc-bit/kaidy?label=Release&color=9b6dff&style=flat-square)](https://github.com/v4vytsc-bit/kaidy/releases/latest)
-[![Version 1.1.20](https://img.shields.io/badge/Version-1.1.20-7aa2f7?style=flat-square)](https://github.com/v4vytsc-bit/kaidy/releases/latest)
+[![Version 1.1.21](https://img.shields.io/badge/Version-1.1.21-7aa2f7?style=flat-square)](https://github.com/v4vytsc-bit/kaidy/releases/latest)
 [![Go 1.23+](https://img.shields.io/badge/Go-1.23+-00ADD8?style=flat-square&logo=go&logoColor=white)](https://go.dev/)
 [![Platforms](https://img.shields.io/badge/Platforms-Linux%20%7C%20macOS%20%7C%20Windows-ff6699?style=flat-square)](#install)
 [![License: GPLv3](https://img.shields.io/badge/License-GPLv3-00d2d3?style=flat-square)](./LICENSE)
@@ -167,7 +167,7 @@ nix run github:v4vytsc-bit/kaidy
 | 🔍 **Watch Homepage Auto-Load** | Opens with deduplicated catalog/homepage titles and covers loaded automatically from enabled sources (falls back cleanly to search when none are configured) |
 | 📚 **Rich Library & Inspector** | Action Menu (`Continue Ep` with exact `M:SS` timestamp, `Pick Ep`, `Edit Entry` with `WATCHING`/`REWATCHING` & episodes `+/-`, `+1 Progress`, `Related Anime`, `Download`, `Remap Source`) |
 | 🔁 **Now Playing & Post-Playback** | Integrated **Now Playing** controller + **Post-Playback** prompt: close the player anytime without losing progress, then pick **Next Ep**, **Resume**, **Related Anime**, **Back**, or **Homepage** |
-| ⚙️ **Library-Style Settings** | Clean category pills (`All`, `Appearance`, `Playback`, `Sources`, `Downloads`, `Privacy & DRP`, `Controls & System`), `/` live filter, `←`/`→` stepping, inline text edits, and right-pane **Inspector** |
+| ⚙️ **Library-Style Settings** | 39 live settings with category pills (`All`, `Appearance`, `Playback`, `Sources`, `Downloads`, `Privacy & DRP`, `Controls & System`), `/` live filter, `←`/`→` stepping, inline edits, right-pane **Inspector**, Default Start Tab (`watch`/`library`), Subtitle Language, Next Episode Prompt, Private `-nh` Tracker & Vim Keys |
 | 🎮 **Customizable Shortcuts & DRP** | Live **Keyboard Shortcuts Editor** (`K` -> `keybindings.json`) and **Discord Rich Presence Editor** (`D` -> `discord_rpc.json` presets, templates, timestamps, Client ID & 18+ suppression) |
 | 🔐 **Encrypted Tokens & Privacy** | AniList & MyAnimeList tokens encrypted at rest with **AES-256-GCM** (local `0600` `.token.key`, auto-migrates plaintext JSON), **Hide Mature Content** & **Hide R-17+/18+ Covers** (`v` to reveal) enabled by default, plus `-nh` private sessions with a one-time remembered tracker choice (`PrivateTrackingRemote`) |
 | 🖼️ **Auto-Detected Cover Art** | Automatically picks **Kitty Graphics**, **Sixel**, **Überzug++** (X11, Hyprland, Sway, Wayfire), **Quadrant TrueColor**, or **ASCII** |
