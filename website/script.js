@@ -73,7 +73,12 @@ const themeCliCmd = document.getElementById('theme-cli-cmd');
 let currentTheme = THEMES[0];
 let currentFilter = 'all';
 
-function applyTheme(t) {
+function systemDefaultTheme() {
+  const isLight = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
+  return THEMES.find((t) => t.id === (isLight ? 'mint' : 'kaizen')) || THEMES[0];
+}
+
+function applyTheme(t, persist = false) {
   currentTheme = t;
   const root = document.documentElement.style;
   root.setProperty('--bg', t.bg);
@@ -102,12 +107,14 @@ function applyTheme(t) {
   document.querySelectorAll('.swatch').forEach((el) => {
     el.classList.toggle('selected', el.dataset.themeId === t.id);
   });
-  try {
-    localStorage.setItem('kaidy-site-theme', t.id);
-    const u = new URL(window.location.href);
-    u.searchParams.set('theme', t.id);
-    window.history.replaceState(null, '', u.pathname + u.search + u.hash);
-  } catch {}
+  if (persist) {
+    try {
+      localStorage.setItem('kaidy-site-theme-manual', t.id);
+      const u = new URL(window.location.href);
+      u.searchParams.set('theme', t.id);
+      window.history.replaceState(null, '', u.pathname + u.search + u.hash);
+    } catch {}
+  }
 }
 
 function renderThemes() {
@@ -121,7 +128,7 @@ function renderThemes() {
     btn.style.setProperty('--sw-fg', t.text);
     btn.style.setProperty('--sw-accent', t.accent);
     btn.innerHTML = `<span>${t.id}</span><span class="swatch-tag">${t.mode}</span>`;
-    btn.addEventListener('click', () => applyTheme(t));
+    btn.addEventListener('click', () => applyTheme(t, true));
     themeGrid.appendChild(btn);
   });
 }
@@ -137,23 +144,37 @@ document.querySelectorAll('[data-theme-filter]').forEach((pill) => {
 
 quickModeBtn.addEventListener('click', () => {
   const nextId = currentTheme.mode === 'light' ? 'kaizen' : 'mint';
-  applyTheme(THEMES.find((t) => t.id === nextId));
+  applyTheme(THEMES.find((t) => t.id === nextId), true);
 });
 
 (() => {
+  // Clean up old auto-saved key from earlier builds so system default works cleanly
+  try { localStorage.removeItem('kaidy-site-theme'); } catch {}
   let paramTheme = '';
   try { paramTheme = (new URLSearchParams(window.location.search).get('theme') || '').trim().toLowerCase(); } catch {}
   let saved = '';
-  try { saved = localStorage.getItem('kaidy-site-theme') || ''; } catch {}
+  try { saved = localStorage.getItem('kaidy-site-theme-manual') || ''; } catch {}
   const match = THEMES.find((t) => t.id === paramTheme) || THEMES.find((t) => t.id === saved);
   if (match) {
-    applyTheme(match);
-  } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) {
-    applyTheme(THEMES.find((t) => t.id === 'mint'));
+    applyTheme(match, false);
   } else {
-    applyTheme(THEMES[0]);
+    applyTheme(systemDefaultTheme(), false);
   }
   renderThemes();
+
+  // Follow live OS dark/light theme changes when the user hasn't manually picked a theme
+  if (window.matchMedia) {
+    const mq = window.matchMedia('(prefers-color-scheme: light)');
+    const onSystemChange = () => {
+      let hasManual = false;
+      try {
+        hasManual = Boolean(localStorage.getItem('kaidy-site-theme-manual') || new URLSearchParams(window.location.search).get('theme'));
+      } catch {}
+      if (!hasManual) applyTheme(systemDefaultTheme(), false);
+    };
+    if (mq.addEventListener) mq.addEventListener('change', onSystemChange);
+    else if (mq.addListener) mq.addListener(onSystemChange);
+  }
 })();
 
 const installTabsWrap = document.getElementById('install-tabs');
