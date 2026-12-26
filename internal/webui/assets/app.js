@@ -235,14 +235,19 @@
 
   function renderSidebar() {
     const list = $("#ranked-list");
-    const items = state.sidebarMode === "watching" ? state.continueWatching : state.trending.slice(0, 10);
-    $("#sidebar-title").textContent = state.sidebarMode === "watching" ? "Watching" : "Top Airing";
+    const items = state.sidebarMode === "watching"
+      ? state.continueWatching
+      : [...state.trending]
+          .filter((a) => (a.CommunityScore || 0) > 0)
+          .sort((a, b) => (b.CommunityScore || 0) - (a.CommunityScore || 0))
+          .slice(0, 10);
+    $("#sidebar-title").textContent = state.sidebarMode === "watching" ? "Watching" : "Top Rated";
     list.innerHTML = "";
     if (!items.length) {
       list.innerHTML = `<p class="muted small">Empty list.</p>`;
       return;
     }
-    items.forEach((a, i) => {
+    items.forEach((a) => {
       const row = document.createElement("div");
       row.className = "rank-item";
       const meta = [];
@@ -250,7 +255,6 @@
       if (a.Progress > 0) meta.push(`Ep ${a.Progress}/${a.TotalEpisodes || "?"}`);
       else if (a.TotalEpisodes > 0) meta.push(`${a.TotalEpisodes} eps`);
       row.innerHTML = `
-        <span class="rank-num">${String(i + 1).padStart(2, "0")}</span>
         <img class="rank-thumb" src="${esc(a.CoverURL || "./kaidy.png")}" alt="" loading="lazy" />
         <div>
           <div class="rank-title">${esc(animeTitle(a))}</div>

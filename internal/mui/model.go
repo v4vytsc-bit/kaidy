@@ -3,6 +3,7 @@ package mui
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -760,10 +761,22 @@ func (m Model) activeSidebarItems() []tui.AnimeItem {
 	if m.sidebarWatching {
 		return m.library.Watching
 	}
-	if len(m.trending) > 10 {
-		return m.trending[:10]
+	ranked := make([]tui.AnimeItem, 0, len(m.trending))
+	for _, it := range m.trending {
+		if it.CommunityScore > 0 {
+			ranked = append(ranked, it)
+		}
 	}
-	return m.trending
+	if len(ranked) == 0 {
+		ranked = append(ranked, m.trending...)
+	}
+	sort.SliceStable(ranked, func(i, j int) bool {
+		return ranked[i].CommunityScore > ranked[j].CommunityScore
+	})
+	if len(ranked) > 10 {
+		return ranked[:10]
+	}
+	return ranked
 }
 
 func (m Model) filteredLibraryItems() []tui.AnimeItem {

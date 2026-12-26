@@ -21,8 +21,8 @@ func FetchAniListTrendingHomepage(ctx context.Context, hideMature bool, client *
 	}
 	const query = `
 query ($isAdult: Boolean) {
-	Page(page: 1, perPage: 25) {
-		media(type: ANIME, sort: TRENDING_DESC, isAdult: $isAdult) {
+	Page(page: 1, perPage: 30) {
+		media(type: ANIME, sort: TRENDING_DESC, status_in: [RELEASING, FINISHED], isAdult: $isAdult) {
 			id
 			idMal
 			episodes
@@ -115,6 +115,9 @@ query ($isAdult: Boolean) {
 	out := make([]tui.AnimeItem, 0, len(parsed.Data.Page.Media))
 	for _, m := range parsed.Data.Page.Media {
 		if m.ID <= 0 {
+			continue
+		}
+		if tui.IsUnreleasedStatus(m.Status) {
 			continue
 		}
 		if hideMature && m.IsAdult {

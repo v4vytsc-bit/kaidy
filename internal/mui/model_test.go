@@ -164,7 +164,7 @@ func TestHomeSpotlightGridWatchAndThemeSwitch(t *testing.T) {
 	m = upd.(Model)
 
 	homeView := m.View()
-	for _, want := range []string{"KAIDY", "MUI", "#1 SPOTLIGHT", "Frieren: Beyond Journey's End", "Trending Now", "Top Airing"} {
+	for _, want := range []string{"KAIDY", "MUI", "#1 SPOTLIGHT", "Frieren: Beyond Journey's End", "Trending Now", "Top Rated"} {
 		if !strings.Contains(homeView, want) {
 			t.Fatalf("expected Home view to contain %q, got:\n%s", want, homeView)
 		}

@@ -535,7 +535,7 @@ func (m Model) renderRankedSidebar(width int) string {
 	}
 	innerW := maxInt(20, width-4)
 
-	title := "Top Airing"
+	title := "Top Rated"
 	if m.sidebarWatching {
 		title = "Watching"
 	}
@@ -559,24 +559,17 @@ func (m Model) renderRankedSidebar(width int) string {
 		for i := start; i < end; i++ {
 			it := items[i]
 			selected := m.homeZone == ZoneSidebar && i == m.sidebarCursor
-			rankStr := lipgloss.NewStyle().
-				Foreground(lipgloss.Color(m.styles.Palette.Accent)).
-				Bold(true).
-				Render(fmt.Sprintf("%02d", i+1))
-			if selected {
-				rankStr = m.styles.TabActive.Render(fmt.Sprintf("%02d", i+1))
-			}
-			textW := innerW - 4
+			textW := innerW - 2
 			if showSideThumb {
 				textW = maxInt(12, innerW-sideCoverW-2)
 			}
-			tLines := wrapLines(it.DisplayTitle(), maxInt(8, textW-3), 2)
+			tLines := wrapLines(it.DisplayTitle(), maxInt(8, textW), 2)
 			tLine1 := ""
 			if len(tLines) > 0 {
 				tLine1 = tLines[0]
 			}
 			if selected {
-				tLine1 = lipgloss.NewStyle().Foreground(lipgloss.Color(m.styles.Palette.BorderActive)).Bold(true).Render(tLine1)
+				tLine1 = lipgloss.NewStyle().Foreground(lipgloss.Color(m.styles.Palette.BorderActive)).Bold(true).Render("▸ " + truncateRunes(tLine1, maxInt(6, textW-2)))
 			} else {
 				tLine1 = m.styles.Foreground.Render(tLine1)
 			}
@@ -596,22 +589,22 @@ func (m Model) renderRankedSidebar(width int) string {
 				meta += fmt.Sprintf("%d eps", it.TotalEpisodes)
 			}
 			if showSideThumb {
-				thumb := m.renderCoverCellSlot(it, fmt.Sprintf("%02d", i+1), sideCoverW, sideCoverH, sSlot, false)
-				line2 := "   " + m.styles.Muted.Render(truncateRunes(meta, maxInt(6, textW-3)))
+				thumb := m.renderCoverCellSlot(it, "▶", sideCoverW, sideCoverH, sSlot, false)
+				line2 := m.styles.Muted.Render(truncateRunes(meta, maxInt(6, textW)))
 				line3 := ""
 				if len(tLines) > 1 {
-					line2 = "   " + m.styles.Foreground.Render(tLines[1])
-					line3 = "   " + m.styles.Muted.Render(truncateRunes(meta, maxInt(6, textW-3)))
+					line2 = m.styles.Foreground.Render(tLines[1])
+					line3 = m.styles.Muted.Render(truncateRunes(meta, maxInt(6, textW)))
 				}
-				info := rankStr + " " + tLine1 + "\n" + line2
+				info := tLine1 + "\n" + line2
 				if line3 != "" {
 					info += "\n" + line3
 				}
 				rows = append(rows, lipgloss.JoinHorizontal(lipgloss.Top, thumb, " ", info))
 			} else {
 				rows = append(rows,
-					rankStr+" "+tLine1,
-					"   "+m.styles.Muted.Render(truncateRunes(meta, innerW-3)),
+					tLine1,
+					m.styles.Muted.Render(truncateRunes(meta, innerW)),
 				)
 			}
 			sSlot++

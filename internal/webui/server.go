@@ -672,7 +672,8 @@ func Run(ctx context.Context, backend Backend, opts Options) error {
 	if windowMode == "" {
 		windowMode = "app"
 	}
-	cmd, openedVia, openErr := OpenWindow(srv.baseURL, windowMode)
+	cmd, openedVia, cleanupProfile, openErr := OpenWindow(srv.baseURL, windowMode, backend.PrivateMode())
+	defer cleanupProfile()
 	if openErr != nil {
 		fmt.Fprintf(os.Stderr, "Kaidy Web UI (-web) running at %s (open manually: %v)\n", srv.baseURL, openErr)
 	} else {
