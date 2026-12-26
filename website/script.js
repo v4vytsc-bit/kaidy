@@ -1,43 +1,44 @@
-// 1:1 palette sync with internal/theme/theme.go (all 18 built-in presets)
+// 1:1 palette sync with internal/theme/theme.go (all 18 built-in presets),
+// tuned with accessible WCAG AA+ muted ink and harmonized color-theory tokens.
 const THEMES = [
   // Dark (9)
-  { id: 'kaizen', mode: 'dark', bg: '#11121a', surface: '#171826', s2: '#1f2133', border: '#44475a', text: '#f8f8f2', muted: '#7a8099', accent: '#9b6dff', accent2: '#ff6699', accentFg: '#11121a', code: '#0e0f17', glow: 'radial-gradient(circle at 18% 0%, #241b4b 0%, transparent 55%)' },
-  { id: 'nord', mode: 'dark', bg: '#242933', surface: '#2e3440', s2: '#3b4252', border: '#4c566a', text: '#eceff4', muted: '#7b88a1', accent: '#88c0d0', accent2: '#8fbcbb', accentFg: '#2e3440', code: '#1e222a' },
-  { id: 'catppuccin', mode: 'dark', bg: '#181825', surface: '#1e1e2e', s2: '#313244', border: '#45475a', text: '#cdd6f4', muted: '#7f849c', accent: '#cba6f7', accent2: '#f5c2e7', accentFg: '#1e1e2e', code: '#11111b' },
-  { id: 'tokyo-night', mode: 'dark', bg: '#16161e', surface: '#1a1b26', s2: '#24283b', border: '#414868', text: '#c0caf5', muted: '#787c99', accent: '#7aa2f7', accent2: '#bb9af7', accentFg: '#1a1b26', code: '#13131a' },
-  { id: 'dracula', mode: 'dark', bg: '#1f2029', surface: '#282a36', s2: '#343746', border: '#44475a', text: '#f8f8f2', muted: '#6272a4', accent: '#bd93f9', accent2: '#ff79c6', accentFg: '#282a36', code: '#191a21' },
-  { id: 'gruvbox', mode: 'dark', bg: '#1d2021', surface: '#282828', s2: '#3c3836', border: '#504945', text: '#ebdbb2', muted: '#928374', accent: '#fe8019', accent2: '#fabd2f', accentFg: '#282828', code: '#181a1b' },
-  { id: 'rose-pine', mode: 'dark', bg: '#191724', surface: '#1f1d2e', s2: '#26233a', border: '#403d52', text: '#e0def4', muted: '#908caa', accent: '#c4a7e7', accent2: '#ebbcba', accentFg: '#191724', code: '#14121f' },
-  { id: 'kanagawa', mode: 'dark', bg: '#16161d', surface: '#1f1f28', s2: '#2a2a37', border: '#363646', text: '#dcd7ba', muted: '#727169', accent: '#7e9cd8', accent2: '#957fb8', accentFg: '#1f1f28', code: '#131318' },
-  { id: 'monokai', mode: 'dark', bg: '#221f22', surface: '#2d2a2e', s2: '#383539', border: '#403e41', text: '#fcfcfa', muted: '#939293', accent: '#ffd866', accent2: '#ff6188', accentFg: '#2d2a2e', code: '#1b191b' },
+  { id: 'kaizen', mode: 'dark', bg: '#11121a', surface: '#171826', s2: '#1f2133', border: '#44475a', text: '#f8f8f2', muted: '#9aa0bd', accent: '#9b6dff', accent2: '#ff6699', accentFg: '#11121a', code: '#0d0e15' },
+  { id: 'nord', mode: 'dark', bg: '#222730', surface: '#2e3440', s2: '#3b4252', border: '#4c566a', text: '#eceff4', muted: '#9fb0cc', accent: '#88c0d0', accent2: '#8fbcbb', accentFg: '#222730', code: '#1c2028' },
+  { id: 'catppuccin', mode: 'dark', bg: '#181825', surface: '#1e1e2e', s2: '#313244', border: '#45475a', text: '#cdd6f4', muted: '#9ca2bc', accent: '#cba6f7', accent2: '#f5c2e7', accentFg: '#1e1e2e', code: '#11111b' },
+  { id: 'tokyo-night', mode: 'dark', bg: '#15161f', surface: '#1a1b26', s2: '#24283b', border: '#414868', text: '#c0caf5', muted: '#9199c0', accent: '#7aa2f7', accent2: '#bb9af7', accentFg: '#15161f', code: '#111219' },
+  { id: 'dracula', mode: 'dark', bg: '#1e1f29', surface: '#282a36', s2: '#343746', border: '#4b4e63', text: '#f8f8f2', muted: '#9ba6d6', accent: '#bd93f9', accent2: '#ff79c6', accentFg: '#1e1f29', code: '#171820' },
+  { id: 'gruvbox', mode: 'dark', bg: '#1d2021', surface: '#282828', s2: '#3c3836', border: '#504945', text: '#ebdbb2', muted: '#bdae93', accent: '#fe8019', accent2: '#fabd2f', accentFg: '#1d2021', code: '#17191a' },
+  { id: 'rose-pine', mode: 'dark', bg: '#191724', surface: '#1f1d2e', s2: '#26233a', border: '#403d52', text: '#e0def4', muted: '#a4a0bd', accent: '#c4a7e7', accent2: '#ebbcba', accentFg: '#191724', code: '#13111d' },
+  { id: 'kanagawa', mode: 'dark', bg: '#16161d', surface: '#1f1f28', s2: '#2a2a37', border: '#3e3e52', text: '#dcd7ba', muted: '#a19e8f', accent: '#7e9cd8', accent2: '#957fb8', accentFg: '#16161d', code: '#121217' },
+  { id: 'monokai', mode: 'dark', bg: '#211e22', surface: '#2d2a2e', s2: '#3a363b', border: '#4e4a50', text: '#fcfcfa', muted: '#abaaab', accent: '#ffd866', accent2: '#ff6188', accentFg: '#211e22', code: '#1a181b' },
   // Light (9)
-  { id: 'mint', mode: 'light', bg: '#f0fdfa', surface: '#ffffff', s2: '#d7ece7', border: '#c2dcd6', text: '#1e3a34', muted: '#5b7a72', accent: '#0d9488', accent2: '#059669', accentFg: '#f0fdfa', code: '#e3f5f1' },
-  { id: 'latte', mode: 'light', bg: '#eff1f5', surface: '#ffffff', s2: '#ccd0da', border: '#bcc0cc', text: '#4c4f69', muted: '#7c7f93', accent: '#1e66f5', accent2: '#ea76cb', accentFg: '#eff1f5', code: '#e6e9ef' },
-  { id: 'daylight', mode: 'light', bg: '#f9fafb', surface: '#ffffff', s2: '#e5e7eb', border: '#d1d5db', text: '#1f2937', muted: '#6b7280', accent: '#2563eb', accent2: '#db2777', accentFg: '#f9fafb', code: '#eef2f6' },
-  { id: 'paper', mode: 'light', bg: '#fdf6ec', surface: '#fffbf5', s2: '#eadfce', border: '#d6c7b0', text: '#433422', muted: '#8a7660', accent: '#b45309', accent2: '#c2410c', accentFg: '#fdf6ec', code: '#f3e9da' },
-  { id: 'sakura', mode: 'light', bg: '#fff5f9', surface: '#ffffff', s2: '#f5e1ea', border: '#e5c7d4', text: '#4a2c3a', muted: '#8d6e7b', accent: '#db2777', accent2: '#ec4899', accentFg: '#fff5f9', code: '#fae8f0' },
-  { id: 'lavender', mode: 'light', bg: '#f5f3ff', surface: '#ffffff', s2: '#e5e0f7', border: '#d4cef0', text: '#2e2a4a', muted: '#6d688f', accent: '#7c3aed', accent2: '#a855f7', accentFg: '#f5f3ff', code: '#ece8fa' },
-  { id: 'nord-light', mode: 'light', bg: '#eceff4', surface: '#f8fafc', s2: '#e5e9f0', border: '#d8dee9', text: '#2e3440', muted: '#616e88', accent: '#5e81ac', accent2: '#88c0d0', accentFg: '#eceff4', code: '#e0e6ef' },
-  { id: 'solarized-light', mode: 'light', bg: '#fdf6e3', surface: '#fefbf0', s2: '#eee8d5', border: '#d3cbb7', text: '#586e75', muted: '#93a1a1', accent: '#268bd2', accent2: '#d33682', accentFg: '#fdf6e3', code: '#f3ebd4' },
-  { id: 'peach', mode: 'light', bg: '#fff7f2', surface: '#ffffff', s2: '#f7e4da', border: '#ebd2c5', text: '#43281c', muted: '#8c6a5a', accent: '#ea580c', accent2: '#e11d48', accentFg: '#fff7f2', code: '#faebe2' },
+  { id: 'mint', mode: 'light', bg: '#f0fdfa', surface: '#ffffff', s2: '#ddf1ec', border: '#b6d6cf', text: '#16332d', muted: '#4b6e66', accent: '#0d9488', accent2: '#059669', accentFg: '#f0fdfa', code: '#e5f6f2' },
+  { id: 'latte', mode: 'light', bg: '#eff1f5', surface: '#ffffff', s2: '#dce0e8', border: '#bcc0cc', text: '#3b3e54', muted: '#5c5f77', accent: '#1e66f5', accent2: '#ea76cb', accentFg: '#eff1f5', code: '#e6e9ef' },
+  { id: 'daylight', mode: 'light', bg: '#f8fafc', surface: '#ffffff', s2: '#e9eef5', border: '#cbd5e1', text: '#18212f', muted: '#4e5b6e', accent: '#2563eb', accent2: '#db2777', accentFg: '#f8fafc', code: '#eef2f6' },
+  { id: 'paper', mode: 'light', bg: '#fdf6ec', surface: '#fffcf7', s2: '#eee3d2', border: '#d6c5ad', text: '#3b2d1d', muted: '#6e5a45', accent: '#b45309', accent2: '#c2410c', accentFg: '#fdf6ec', code: '#f4eadb' },
+  { id: 'sakura', mode: 'light', bg: '#fff5f9', surface: '#ffffff', s2: '#f7e4ed', border: '#e5c5d4', text: '#422332', muted: '#755364', accent: '#db2777', accent2: '#ec4899', accentFg: '#fff5f9', code: '#fbe9f1' },
+  { id: 'lavender', mode: 'light', bg: '#f5f3ff', surface: '#ffffff', s2: '#e7e2f8', border: '#cfc8ee', text: '#282342', muted: '#59537a', accent: '#7c3aed', accent2: '#a855f7', accentFg: '#f5f3ff', code: '#ede9fb' },
+  { id: 'nord-light', mode: 'light', bg: '#eceff4', surface: '#f9fbfd', s2: '#e1e7f0', border: '#c9d2e0', text: '#262b36', muted: '#4c566a', accent: '#5e81ac', accent2: '#4c93a8', accentFg: '#eceff4', code: '#e3e8f1' },
+  { id: 'solarized-light', mode: 'light', bg: '#fdf6e3', surface: '#fffcf2', s2: '#eee8d5', border: '#d3cbb7', text: '#3d5157', muted: '#657b83', accent: '#268bd2', accent2: '#d33682', accentFg: '#fdf6e3', code: '#f4ecd6' },
+  { id: 'peach', mode: 'light', bg: '#fff7f2', surface: '#ffffff', s2: '#f8e6dc', border: '#e8cbbd', text: '#3d2217', muted: '#735344', accent: '#ea580c', accent2: '#e11d48', accentFg: '#fff7f2', code: '#fbede4' },
 ];
 
 const INSTALL_COMMANDS = {
   linux: {
     cmd: 'curl -fsSL https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/install.sh | bash',
-    hint: 'Installs to <code>~/.local/bin/kaidy</code>. Requires <code>mpv</code> (or <code>vlc</code>).',
+    hint: 'Installs to <code>~/.local/bin/kaidy</code>. Works with <code>mpv</code> or <code>vlc</code>.',
     dlLabel: 'Download AppImage',
     dlUrl: 'https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-x86_64.AppImage'
   },
   macos: {
     cmd: 'curl -fsSL https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/install.sh | bash',
-    hint: 'Universal Apple Silicon &amp; Intel binary. Works with <code>mpv</code> or <code>IINA</code>.',
+    hint: 'Universal Apple Silicon &amp; Intel build. Works with <code>mpv</code> or <code>IINA</code>.',
     dlLabel: 'Download .dmg',
     dlUrl: 'https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-macos-universal.dmg'
   },
   win: {
     cmd: '$dir="$env:LOCALAPPDATA\\kaidy"; New-Item -ItemType Directory -Force -Path $dir | Out-Null; Invoke-WebRequest -Uri "https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-windows-x86_64.exe" -OutFile "$dir\\kaidy.exe"; $p=[Environment]::GetEnvironmentVariable("Path","User"); if ($p -notlike "*$dir*") { [Environment]::SetEnvironmentVariable("Path","$p;$dir","User") }; Write-Host "Installed! Restart your terminal and run: kaidy"',
-    hint: 'Or use the Windows installer (includes <code>mpv</code>).',
+    hint: 'Or grab the Windows installer (bundles <code>mpv</code>).',
     dlLabel: 'Download Installer (.exe)',
     dlUrl: 'https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-windows-installer.exe'
   },
@@ -58,10 +59,10 @@ const INSTALL_COMMANDS = {
 const GH_SHOT_BASE = 'https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/assets/screenshots/';
 const SHOTS = [
   { src: GH_SHOT_BASE + 'demo.gif', fallback: './assets/screenshots/demo.gif?v=4', caption: 'Kaidy UI walkthrough' },
-  { src: GH_SHOT_BASE + 'browse.png', fallback: './assets/screenshots/browse.png?v=2', caption: 'Watch — Sub/Dub episodes & cover art' },
-  { src: GH_SHOT_BASE + 'library.png', fallback: './assets/screenshots/library.png?v=2', caption: 'Library — AniList/MAL sync & related anime' },
+  { src: GH_SHOT_BASE + 'browse.png', fallback: './assets/screenshots/browse.png?v=2', caption: 'Watch — Trending auto-load, Sub/Dub lists & inline covers' },
+  { src: GH_SHOT_BASE + 'library.png', fallback: './assets/screenshots/library.png?v=2', caption: 'Library — AniList & MAL sync, scores & related sequels' },
   { src: GH_SHOT_BASE + 'downloads.png', fallback: './assets/screenshots/downloads.png?v=2', caption: 'Downloads — MP4 & HLS queue with ffmpeg remux' },
-  { src: GH_SHOT_BASE + 'settings.png', fallback: './assets/screenshots/settings.png?v=2', caption: 'Settings — Themes, sources, keybindings & Discord RPC' },
+  { src: GH_SHOT_BASE + 'settings.png', fallback: './assets/screenshots/settings.png?v=2', caption: 'Settings — 39 options, sources, keybindings & Discord RPC' },
 ];
 
 const themeGrid = document.getElementById('theme-grid');
@@ -91,9 +92,10 @@ function applyTheme(t, persist = false) {
   root.setProperty('--accent-2', t.accent2);
   root.setProperty('--accent-fg', t.accentFg);
   root.setProperty('--code-bg', t.code);
-  root.setProperty('--header-bg', t.surface + 'e0');
-  root.setProperty('--shadow', t.mode === 'light' ? 'rgba(15,23,42,0.12)' : 'rgba(0,0,0,0.42)');
-  root.setProperty('--hero-glow', t.glow || 'none');
+  root.setProperty('--header-bg', t.surface + 'cc');
+  root.setProperty('--shadow', t.mode === 'light' ? 'rgba(15,23,42,0.09)' : 'rgba(0,0,0,0.42)');
+  root.setProperty('--mode-alpha', t.mode === 'light' ? '0.11' : '0.15');
+
   const metaTheme = document.getElementById('meta-theme-color');
   if (metaTheme) metaTheme.setAttribute('content', t.bg);
 
@@ -124,10 +126,11 @@ function renderThemes() {
     btn.type = 'button';
     btn.className = 'swatch' + (t.id === currentTheme.id ? ' selected' : '');
     btn.dataset.themeId = t.id;
-    btn.style.setProperty('--sw-bg', t.bg);
+    btn.style.setProperty('--sw-bg', t.surface);
     btn.style.setProperty('--sw-fg', t.text);
+    btn.style.setProperty('--sw-border', t.border);
     btn.style.setProperty('--sw-accent', t.accent);
-    btn.innerHTML = `<span>${t.id}</span><span class="swatch-tag">${t.mode}</span>`;
+    btn.innerHTML = `<span>${t.id}</span><span class="swatch-dots" aria-hidden="true"><i style="background:${t.bg};border:1px solid ${t.border}"></i><i style="background:${t.accent}"></i><i style="background:${t.accent2}"></i></span>`;
     btn.addEventListener('click', () => applyTheme(t, true));
     themeGrid.appendChild(btn);
   });
@@ -142,13 +145,34 @@ document.querySelectorAll('[data-theme-filter]').forEach((pill) => {
   });
 });
 
+// Live typography pairing switcher (Editorial / Geometric / Mono)
+function applyFontStyle(style, persist = false) {
+  const valid = ['editorial', 'geometric', 'terminal'].includes(style) ? style : 'editorial';
+  document.documentElement.setAttribute('data-font', valid);
+  document.querySelectorAll('[data-font-style]').forEach((p) => {
+    p.classList.toggle('active', p.dataset.fontStyle === valid);
+  });
+  if (persist) {
+    try { localStorage.setItem('kaidy-site-font', valid); } catch {}
+  }
+}
+
+document.querySelectorAll('[data-font-style]').forEach((pill) => {
+  pill.addEventListener('click', () => applyFontStyle(pill.dataset.fontStyle, true));
+});
+
+(() => {
+  let savedFont = 'editorial';
+  try { savedFont = localStorage.getItem('kaidy-site-font') || 'editorial'; } catch {}
+  applyFontStyle(savedFont, false);
+})();
+
 quickModeBtn.addEventListener('click', () => {
   const nextId = currentTheme.mode === 'light' ? 'kaizen' : 'mint';
   applyTheme(THEMES.find((t) => t.id === nextId), true);
 });
 
 (() => {
-  // Clean up old auto-saved key from earlier builds so system default works cleanly
   try { localStorage.removeItem('kaidy-site-theme'); } catch {}
   let paramTheme = '';
   try { paramTheme = (new URLSearchParams(window.location.search).get('theme') || '').trim().toLowerCase(); } catch {}
@@ -162,7 +186,6 @@ quickModeBtn.addEventListener('click', () => {
   }
   renderThemes();
 
-  // Follow live OS dark/light theme changes when the user hasn't manually picked a theme
   if (window.matchMedia) {
     const mq = window.matchMedia('(prefers-color-scheme: light)');
     const onSystemChange = () => {
@@ -183,13 +206,12 @@ const hintEl = document.querySelector('#install-hint');
 const osDirectDl = document.getElementById('os-direct-dl');
 const osPill = document.getElementById('os-detected-pill');
 const copyBtn = document.querySelector('#copy-btn');
-const copyThemeBtn = document.getElementById('copy-theme-btn');
+const copyThemeBtn = document.querySelector('#copy-theme-btn');
 
 function detectVisitorOS() {
   const plat = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '').toLowerCase();
   const ua = (navigator.userAgent || '').toLowerCase();
   const src = `${plat} ${ua}`;
-  // Mobile OSes (Android contains "linux", iPad/iPhone contains "mac os"): don't mislabel as desktop Linux/macOS
   if (src.includes('android') || src.includes('iphone') || src.includes('ipad') || src.includes('ipod')) {
     return { key: 'linux', label: '' };
   }
@@ -221,7 +243,7 @@ document.querySelectorAll('#install-tabs .tab').forEach((tab) => {
 (() => {
   const os = detectVisitorOS();
   if (os.label && osPill) {
-    osPill.textContent = os.label;
+    osPill.textContent = `Detected · ${os.label}`;
     osPill.hidden = false;
   }
   const matchedTab = installTabsWrap && installTabsWrap.querySelector(`.tab[data-tab="${os.key}"]`);
@@ -252,7 +274,7 @@ async function copyText(btn, text) {
       document.execCommand('copy');
       document.body.removeChild(ta);
     }
-    btn.textContent = 'Copied';
+    btn.textContent = 'Copied ✓';
     setTimeout(() => (btn.textContent = old), 1400);
   } catch {
     btn.textContent = 'Select';
@@ -333,7 +355,6 @@ window.addEventListener('scroll', () => {
 });
 backTop.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
 
-// Lightweight scroll-spy for active nav link
 if ('IntersectionObserver' in window) {
   const navMap = new Map();
   document.querySelectorAll('.nav-links a[href^="#"]').forEach((a) => {
