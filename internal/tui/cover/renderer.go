@@ -81,6 +81,7 @@ func (r *Renderer) putCached(key string, val RenderedCover) {
 	}
 	if len(r.order) >= r.maxEntries {
 		oldest := r.order[0]
+		r.order[0] = ""
 		r.order = r.order[1:]
 		delete(r.cache, oldest)
 	}

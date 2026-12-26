@@ -83,21 +83,15 @@ func notifyUpdateAvailable(ver string) {
 	ver = normalizeReleaseVersion(ver)
 	updateNoticeMu.Lock()
 	liveUpdateVersion = ver
-	subs := make([]chan string, 0, len(updateNoticeSubs))
-	for _, ch := range updateNoticeSubs {
-		subs = append(subs, ch)
-	}
-	updateNoticeMu.Unlock()
-
-	if ver == "" {
-		return
-	}
-	for _, ch := range subs {
-		select {
-		case ch <- ver:
-		default:
+	if ver != "" {
+		for _, ch := range updateNoticeSubs {
+			select {
+			case ch <- ver:
+			default:
+			}
 		}
 	}
+	updateNoticeMu.Unlock()
 }
 
 func clearLiveUpdateNotice() {
@@ -115,19 +109,22 @@ func SubscribeUpdateNotice() (<-chan string, func()) {
 	updateNoticeNextID++
 	updateNoticeSubs[id] = ch
 	live := liveUpdateVersion
-	updateNoticeMu.Unlock()
-
 	if live != "" {
 		select {
 		case ch <- live:
 		default:
 		}
 	}
+	updateNoticeMu.Unlock()
 
+	var closeOnce sync.Once
 	unsub := func() {
-		updateNoticeMu.Lock()
-		delete(updateNoticeSubs, id)
-		updateNoticeMu.Unlock()
+		closeOnce.Do(func() {
+			updateNoticeMu.Lock()
+			delete(updateNoticeSubs, id)
+			close(ch)
+			updateNoticeMu.Unlock()
+		})
 	}
 	return ch, unsub
 }

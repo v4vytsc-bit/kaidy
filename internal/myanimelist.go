@@ -199,7 +199,7 @@ func exchangeMyAnimeListAuthorizationCode(config *KaidyConfig, tokenPath string,
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
 		return "", err
 	}
@@ -417,7 +417,7 @@ func refreshMyAnimeListToken(config *KaidyConfig, tokenPath string, refreshToken
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
 		return nil, err
 	}
@@ -547,7 +547,7 @@ func myAnimeListRequest(config *KaidyConfig, method, requestURL string, form url
 			return err
 		}
 
-		body, readErr := io.ReadAll(resp.Body)
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 		resp.Body.Close()
 		if readErr != nil {
 			return readErr

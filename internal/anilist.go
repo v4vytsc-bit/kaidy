@@ -184,7 +184,7 @@ func doAniListSearchRequestAttempt(url string, requestBody []byte, token string)
 			return nil, fmt.Errorf("failed to make request: %w", err)
 		}
 
-		body, readErr := io.ReadAll(resp.Body)
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 		resp.Body.Close()
 		if readErr != nil {
 			return nil, fmt.Errorf("failed to read response body: %w", readErr)
@@ -1102,7 +1102,7 @@ func makePostRequestAttempt(url string, requestBody []byte, headers map[string]s
 			return nil, fmt.Errorf("failed to send request: %w", err)
 		}
 
-		body, readErr := io.ReadAll(resp.Body)
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 		resp.Body.Close()
 		if readErr != nil {
 			return nil, fmt.Errorf("failed to read response body: %w", readErr)

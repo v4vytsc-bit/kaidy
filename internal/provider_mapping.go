@@ -417,7 +417,7 @@ func autoMatchProviderListing(config *KaidyConfig, anime *Anime, animeList []Sel
 					Log(fmt.Sprintf("Failed to fetch animepahe detail page %s: %v", animeUrl, err))
 					continue
 				}
-				body, readErr := io.ReadAll(resp.Body)
+				body, readErr := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 				resp.Body.Close()
 				if readErr != nil {
 					Log(fmt.Sprintf("Failed to read animepahe detail page %s: %v", animeUrl, readErr))

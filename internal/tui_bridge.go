@@ -593,6 +593,9 @@ func (b *TUIBridge) FetchDetails(ctx context.Context, item tui.AnimeItem) (tui.A
 
 	b.detailsMu.Lock()
 	if b.detailsCache != nil {
+		if len(b.detailsCache) >= 256 {
+			b.detailsCache = make(map[string]tui.AnimeItem)
+		}
 		b.detailsCache[cacheKey] = enriched
 	}
 	b.detailsMu.Unlock()
