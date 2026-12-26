@@ -2,11 +2,107 @@ package internal
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"html"
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/v4vytsc-bit/kaidy/internal/theme"
 )
+
+// ErrRofiCancelled is returned when the user dismisses a Rofi prompt (e.g. Esc).
+var ErrRofiCancelled = errors.New("rofi input cancelled")
+
+var rofiPangoEscaper = strings.NewReplacer(
+	"&", "&amp;",
+	"<", "&lt;",
+	">", "&gt;",
+)
+
+func escapeRofiPango(s string) string {
+	return rofiPangoEscaper.Replace(s)
+}
+
+func unescapeRofiPango(s string) string {
+	return html.UnescapeString(s)
+}
+
+func activeRofiPalette() theme.Palette {
+	return loadActiveThemeStyles().Palette
+}
+
+func rofiNewEpisodeColorForTheme() string {
+	if c := strings.TrimSpace(activeRofiPalette().BadgeNew); isValidHexColor(c) {
+		return c
+	}
+	return rofiNewEpisodeColor
+}
+
+func isValidHexColor(c string) bool {
+	if len(c) != 7 || c[0] != '#' {
+		return false
+	}
+	for i := 1; i < len(c); i++ {
+		ch := c[i]
+		if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
+func isLegacyDefaultRofiTheme(fileName, content string) bool {
+	if strings.Contains(content, "Kaidy Rofi Theme v2.1") {
+		return false
+	}
+	switch fileName {
+	case "selectanime.rasi":
+		if strings.Contains(content, "Kaidy Rofi Theme v2") {
+			return false
+		}
+		return strings.Contains(content, "Solid black transparent background") ||
+			strings.Contains(content, "border-radius: 50px;")
+	case "selectanimepreview.rasi":
+		return strings.Contains(content, "Blusish primary color") ||
+			strings.Contains(content, "Normal window instead of fullscreen grab") ||
+			(strings.Contains(content, "Kaidy Rofi Theme v2 - Poster Grid Preview") && !strings.Contains(content, "flow:"))
+	case "userinput.rasi":
+		if strings.Contains(content, "Kaidy Rofi Theme v2") {
+			return false
+		}
+		return strings.Contains(content, "background-alt: #1a1a1a;") &&
+			strings.Contains(content, "selected:       #3584E4;")
+	default:
+		return false
+	}
+}
+
+func rofiThemeColorOverride(p theme.Palette) string {
+	pick := func(v, fallback string) string {
+		v = strings.TrimSpace(v)
+		if isValidHexColor(v) {
+			return v
+		}
+		return fallback
+	}
+	bg := pick(p.TableSelectedFg, "#2e3440")
+	surface := pick(p.StatusBarBg, "#3b4252")
+	fg := pick(p.Foreground, "#eceff4")
+	muted := pick(p.Muted, "#81a1c1")
+	border := pick(p.BorderInactive, "#4c566a")
+	borderActive := pick(p.BorderActive, "#88c0d0")
+	accent := pick(p.Accent, "#8fbcbb")
+	selectedBg := pick(p.TableSelectedBg, "#88c0d0")
+	selectedFg := pick(p.TableSelectedFg, "#2e3440")
+	urgent := pick(p.Error, "#bf616a")
+
+	return fmt.Sprintf(
+		"* { bg: %s; bg-translucent: %sf0; surface: %s; fg: %s; muted: %s; border: %s; border-active: %s; accent: %s; on-accent: %s; selected-bg: %s; selected-fg: %s; urgent: %s; }",
+		bg, bg, surface, fg, muted, border, borderActive, accent, bg, selectedBg, selectedFg, urgent,
+	)
+}
 
 func GetTokenFromRofi() (string, error) {
 	// The URL to open - using authorization code flow for consistency
@@ -34,11 +130,17 @@ func GetTokenFromRofi() (string, error) {
 	return token, nil
 }
 
-// rofiBaseArgs builds common Rofi flags so menus open as a normal desktop
-// window (allowing interaction with other apps) and don't exit on outside clicks.
+// rofiBaseArgs builds common Rofi flags so menus open as a normal switchable
+// window (never pinning above all other apps) and live-sync with Kaidy's active theme.
 func rofiBaseArgs(themePath string, extra ...string) []string {
-	args := make([]string, 0, 5+len(extra))
-	args = append(args, "-dmenu", "-normal-window", "-no-click-to-exit", "-theme", themePath)
+	args := make([]string, 0, 7+len(extra))
+	args = append(args,
+		"-dmenu",
+		"-normal-window",
+		"-no-click-to-exit",
+		"-theme", themePath,
+		"-theme-str", rofiThemeColorOverride(activeRofiPalette()),
+	)
 	args = append(args, extra...)
 	return args
 }
@@ -46,16 +148,23 @@ func rofiBaseArgs(themePath string, extra ...string) []string {
 // GetUserInputFromRofi prompts the user for input using Rofi with a custom message
 func GetUserInputFromRofi(message string) (string, error) {
 	// Create the Rofi command
-	args := rofiBaseArgs(filepath.Join(GetStoragePath(), "userinput.rasi"), "-p", "Input", "-mesg", message)
+	args := rofiBaseArgs(filepath.Join(GetStoragePath(), "userinput.rasi"), "-p", "Kaidy", "-mesg", escapeRofiPango(message))
 	cmd := exec.Command("rofi", args...)
 
 	// Set up pipes for output
-	var out bytes.Buffer
+	var out, stderr bytes.Buffer
 	cmd.Stdout = &out
+	cmd.Stderr = &stderr
 
 	// Run the command
 	err := cmd.Run()
 	if err != nil {
+		if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 1 {
+			return "", ErrRofiCancelled
+		}
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			Log(fmt.Sprintf("Rofi input stderr: %s", msg))
+		}
 		return "", fmt.Errorf("failed to run Rofi: %w", err)
 	}
 

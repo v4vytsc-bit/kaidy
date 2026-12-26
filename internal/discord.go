@@ -4,12 +4,14 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tr1xem/go-discordrpc/client"
 	"github.com/v4vytsc-bit/kaidy/internal/tui"
 )
 
+var discordMu sync.Mutex
 var discordClient *client.Client
 var isLoggedIn bool
 var lastPausedState bool
@@ -20,17 +22,25 @@ var lastForceUpdateTime time.Time
 var discordSessionStart time.Time
 
 func LoginClient(clientId string) error {
+	discordMu.Lock()
+	defer discordMu.Unlock()
+	return loginClientLocked(clientId)
+}
+
+func loginClientLocked(clientId string) error {
 	if discordClient != nil && isLoggedIn {
 		return nil // Already logged in
 	}
 	clientId = tui.ResolveDiscordClientID(clientId)
 
-	discordClient = client.NewClient(clientId)
-
-	if err := discordClient.Login(); err != nil {
+	c := client.NewClient(clientId)
+	if err := c.Login(); err != nil {
+		discordClient = nil
+		isLoggedIn = false
 		return fmt.Errorf("login failed: %w", err)
 	}
 
+	discordClient = c
 	isLoggedIn = true
 	return nil
 }
@@ -160,9 +170,12 @@ func DiscordPresence(anime Anime, IsPaused bool, currentPosition int, totalDurat
 }
 
 func DiscordPresenceWithForce(anime Anime, IsPaused bool, currentPosition int, totalDuration int, clientId string, forceUpdate bool) error {
+	discordMu.Lock()
+	defer discordMu.Unlock()
+
 	cfg := GetGlobalConfig()
 	if !ShouldBroadcastDiscordPresence(cfg, anime) {
-		_ = LogoutClient()
+		_ = logoutClientLocked()
 		return nil
 	}
 
@@ -173,13 +186,13 @@ func DiscordPresenceWithForce(anime Anime, IsPaused bool, currentPosition int, t
 	rpcCfg := LoadActiveDiscordRPCConfig()
 	act, ok := BuildDiscordActivity(cfg, rpcCfg, anime, IsPaused, currentPosition, totalDuration, now)
 	if !ok || act == nil {
-		_ = LogoutClient()
+		_ = logoutClientLocked()
 		return nil
 	}
 
 	// Ensure client is logged in
 	if discordClient == nil || !isLoggedIn {
-		if err := LoginClient(clientId); err != nil {
+		if err := loginClientLocked(clientId); err != nil {
 			return err
 		}
 	}
@@ -205,7 +218,17 @@ func DiscordPresenceWithForce(anime Anime, IsPaused bool, currentPosition int, t
 	}
 
 	if err := discordClient.SetActivity(*act); err != nil {
-		return fmt.Errorf("failed to set Discord activity: %w", err)
+		// Socket may have dropped or Discord restarted: reset and retry login once.
+		discordClient = nil
+		isLoggedIn = false
+		if loginErr := loginClientLocked(clientId); loginErr != nil {
+			return fmt.Errorf("failed to set Discord activity: %w (reconnect failed: %v)", err, loginErr)
+		}
+		if retryErr := discordClient.SetActivity(*act); retryErr != nil {
+			discordClient = nil
+			isLoggedIn = false
+			return fmt.Errorf("failed to set Discord activity: %w", retryErr)
+		}
 	}
 
 	lastPausedState = IsPaused
@@ -216,11 +239,19 @@ func DiscordPresenceWithForce(anime Anime, IsPaused bool, currentPosition int, t
 }
 
 func LogoutClient() error {
+	discordMu.Lock()
+	defer discordMu.Unlock()
+	return logoutClientLocked()
+}
+
+func logoutClientLocked() error {
 	discordSessionStart = time.Time{}
 	lastUpdateTime = time.Time{}
 	lastForceUpdateTime = time.Time{}
 	if discordClient != nil && isLoggedIn {
 		if err := discordClient.Logout(); err != nil {
+			isLoggedIn = false
+			discordClient = nil
 			return fmt.Errorf("logout failed: %w", err)
 		}
 		isLoggedIn = false

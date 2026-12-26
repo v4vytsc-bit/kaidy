@@ -1,7 +1,6 @@
 package main
 
 import (
-	"flag"
 	"fmt"
 	"os"
 	"os/exec"
@@ -63,11 +62,14 @@ func main() {
 	helpRequested := false
 	updateRequested := false
 	privateRequested := false
+	versionRequested := false
 	for _, arg := range os.Args[1:] {
+		if arg == "--" {
+			break
+		}
 		switch arg {
 		case "-v", "--version", "-version":
-			printVersionAndUpdateStatus()
-			os.Exit(0)
+			versionRequested = true
 		case "-h", "--help", "-help":
 			helpRequested = true
 		case "-u", "--u", "-u=true", "--u=true":
@@ -91,7 +93,7 @@ func main() {
 	var userKaidyConfig internal.KaidyConfig
 	internal.SetKaidyVersion(resolvedVersion())
 	var err error
-	if helpRequested {
+	if helpRequested || versionRequested {
 		userKaidyConfig = internal.PopulateConfig(map[string]string{})
 	} else {
 		// Register custom sources before loading config so Provider lists keep custom source names.
@@ -119,75 +121,46 @@ func main() {
 	userKaidyConfig.Theme = theme.NormalizePreset(userKaidyConfig.Theme)
 	internal.SetGlobalConfig(&userKaidyConfig)
 
-	if !helpRequested && !updateRequested && !internal.IsPrivateSession() {
+	if !helpRequested && !versionRequested && !updateRequested && !internal.IsPrivateSession() {
 		logFile := filepath.Join(os.ExpandEnv(userKaidyConfig.StoragePath), "debug.log")
 		internal.SetGlobalLogFile(logFile)
 		internal.ClearLogFile(logFile)
 	}
 
-	// Flags configured here cause userconfig needs to be changed.
-	flag.StringVar(&userKaidyConfig.Player, "player", userKaidyConfig.Player, "Video player binary for playback (mpv, vlc, iina)")
-	flag.StringVar(&userKaidyConfig.StoragePath, "storage-path", userKaidyConfig.StoragePath, "Path to the storage directory")
-	flag.StringVar(&userKaidyConfig.SubsLanguage, "subs-lang", userKaidyConfig.SubsLanguage, "Subtitles language")
-	flag.IntVar(&userKaidyConfig.PercentageToMarkComplete, "percentage-to-mark-complete", userKaidyConfig.PercentageToMarkComplete, "Percentage to mark episode as complete")
-
-	// Boolean flags that accept true/false
-	flag.BoolVar(&userKaidyConfig.NextEpisodePrompt, "next-episode-prompt", userKaidyConfig.NextEpisodePrompt, "Prompt for the next episode (true/false)")
-	flag.BoolVar(&userKaidyConfig.SkipOp, "skip-op", userKaidyConfig.SkipOp, "Skip opening (true/false)")
-	flag.BoolVar(&userKaidyConfig.SkipEd, "skip-ed", userKaidyConfig.SkipEd, "Skip ending (true/false)")
-	flag.BoolVar(&userKaidyConfig.SkipFiller, "skip-filler", userKaidyConfig.SkipFiller, "Skip filler episodes (true/false)")
-	flag.BoolVar(&userKaidyConfig.SkipRecap, "skip-recap", userKaidyConfig.SkipRecap, "Skip recap (true/false)")
-	flag.BoolVar(&userKaidyConfig.ScoreOnCompletion, "score-on-completion", userKaidyConfig.ScoreOnCompletion, "Score on episode completion (true/false)")
-	flag.BoolVar(&userKaidyConfig.SaveMpvSpeed, "save-mpv-speed", userKaidyConfig.SaveMpvSpeed, "Save MPV speed setting (true/false)")
-	flag.BoolVar(&userKaidyConfig.DiscordPresence, "discord-presence", userKaidyConfig.DiscordPresence, "Enable Discord presence (true/false)")
-	flag.BoolVar(&userKaidyConfig.DiscordDisableAdult, "discord-disable-adult", userKaidyConfig.DiscordDisableAdult, "Disable Discord Rich Presence when watching 18+ / mature anime (true/false)")
-	noDiscordFlag := flag.Bool("no-discord", false, "Disable Discord Rich Presence for this session")
-	flag.BoolVar(&userKaidyConfig.HideMatureContent, "hide-mature", userKaidyConfig.HideMatureContent, "Hide mature / 18+ content from front pages and searches (true/false)")
-	showMatureFlag := flag.Bool("show-mature", false, "Show mature / 18+ content on front pages and searches")
-	flag.StringVar(&userKaidyConfig.DiscordClientId, "discord-client-id", userKaidyConfig.DiscordClientId, "Discord client ID for Rich Presence")
-	flag.BoolVar(&userKaidyConfig.VimKeys, "vim-keys", userKaidyConfig.VimKeys, "Enable vim motions in selection menus (j/k/h/l, / search) (true/false)")
-	flag.BoolVar(&userKaidyConfig.CheckUpdates, "check-updates", userKaidyConfig.CheckUpdates, "Check for kaidy updates in the background when idle (true/false)")
-	flag.BoolVar(&userKaidyConfig.ShowNewEpisodes, "show-new-episodes", userKaidyConfig.ShowNewEpisodes, "Show new episode indicators in currently watching list (true/false)")
-	flag.BoolVar(&userKaidyConfig.ClassicTUI, "classic", userKaidyConfig.ClassicTUI, "Use classic compact fuzzy-list TUI instead of the multi-pane dashboard")
-	flag.StringVar(&userKaidyConfig.Theme, "theme", userKaidyConfig.Theme, "Dashboard color theme preset ("+strings.Join(theme.PresetNames(), ", ")+")")
-	flag.StringVar(&userKaidyConfig.ImageProtocol, "image-protocol", userKaidyConfig.ImageProtocol, "Inline cover image protocol (auto, kitty, sixel, ueberzug, halfblock, ascii, off)")
-	flag.StringVar(&userKaidyConfig.MetadataSource, "metadata-source", userKaidyConfig.MetadataSource, "Metadata & synopsis source (auto, anilist, myanimelist)")
-	flag.StringVar(&userKaidyConfig.DownloadDir, "download-dir", userKaidyConfig.DownloadDir, "Directory for downloaded anime episodes")
-	flag.StringVar(&userKaidyConfig.StreamQuality, "quality", userKaidyConfig.StreamQuality, "Preferred stream/download quality (best, 1080p, 720p, 480p, 360p, worst)")
-	continueLast := flag.Bool("c", false, "Continue last episode")
-	addNewAnime := flag.Bool("new", false, "Add new anime")
-	episodeNumFlag := flag.Int("n", 0, "Episode number to play directly when passing a search query (e.g. kaidy -n 5 \"solo leveling\")")
-	vlcFlag := flag.Bool("vlc", false, "Use VLC as the video player")
-	nhFlag := flag.Bool("nh", false, "Private / no-history mode: skip AniList/MAL updates, local history, and Discord RPC")
-	noHistoryFlag := flag.Bool("no-history", false, "Alias for -nh (private / no-history mode)")
-	privateFlag := flag.Bool("private", false, "Alias for -nh (private / no-history mode)")
-	rofiSelection := flag.Bool("rofi", false, "Open selection in rofi")
-	noRofi := flag.Bool("no-rofi", false, "No rofi")
-	imagePreview := flag.Bool("image-preview", false, "Show image preview")
-	noImagePreview := flag.Bool("no-image-preview", false, "No image preview")
-	changeToken := flag.Bool("change-token", false, "Change token")
-	currentCategory := flag.Bool("current", false, "Current category")
-	updateScript := flag.Bool("u", false, "Update the script")
-	editConfig := flag.Bool("e", false, "Edit config")
-	setupFlag := flag.Bool("setup", false, "Run the interactive first-time setup wizard")
-	subFlag := flag.Bool("sub", false, "Watch sub version")
-	dubFlag := flag.Bool("dub", false, "Watch dub version")
-	softSubFlag := flag.Bool("softsub", false, "Prefer soft subtitles when available")
-	hardSubFlag := flag.Bool("hardsub", false, "Prefer hard subtitles when available")
-	versionFlag := flag.Bool("v", false, "Print version information")
-	installIconFlag := flag.Bool("install-icon", false, "Create a Start Menu / App Launcher icon for Kaidy and exit")
-	removeIconFlag := flag.Bool("remove-icon", false, "Remove Kaidy's Start Menu / App Launcher icon and exit")
-
-	// Custom help/usage function
-	flag.Usage = func() {
-		internal.RestoreScreen()
-		fmt.Fprintf(os.Stderr, "Kaidy is a terminal anime client with AniList/MAL tracking, downloads, skip features, Discord RPC, and private mode (-nh).\n")
-		fmt.Fprintf(os.Stderr, "Usage of %s:\n", os.Args[0])
-		flag.PrintDefaults() // This prints the default flag information
+	cli, exitCode, cliErr := parseAndValidateCLI(os.Args[0], os.Args[1:], &userKaidyConfig, os.Stderr)
+	if cliErr != nil {
+		os.Exit(exitCode)
+	}
+	if cli.Help {
+		os.Exit(0)
 	}
 
-	flag.Parse()
-	directQuery := strings.TrimSpace(strings.Join(flag.Args(), " "))
+	directQuery := cli.DirectQuery
+	episodeNumFlag := &cli.EpisodeNum
+	vlcFlag := &cli.VLC
+	nhFlag := &cli.Private
+	noHistoryFlag := &cli.Private
+	privateFlag := &cli.Private
+	rofiSelection := &cli.Rofi
+	noRofi := &cli.NoRofi
+	imagePreview := &cli.ImagePreview
+	noImagePreview := &cli.NoImagePreview
+	changeToken := &cli.ChangeToken
+	currentCategory := &cli.CurrentCategory
+	updateScript := &cli.UpdateScript
+	editConfig := &cli.EditConfig
+	setupFlag := &cli.Setup
+	subFlag := &cli.Sub
+	dubFlag := &cli.Dub
+	softSubFlag := &cli.SoftSub
+	hardSubFlag := &cli.HardSub
+	versionFlag := &cli.Version
+	noDiscordFlag := &cli.NoDiscord
+	showMatureFlag := &cli.ShowMature
+	continueLast := &cli.ContinueLast
+	addNewAnime := &cli.AddNewAnime
+	installIconFlag := &cli.InstallIcon
+	removeIconFlag := &cli.RemoveIcon
 
 	userKaidyConfig.StreamQuality = internal.NormalizeStreamQuality(userKaidyConfig.StreamQuality)
 	userKaidyConfig.MetadataSource = internal.NormalizeMetadataSource(userKaidyConfig.MetadataSource)
@@ -254,6 +227,10 @@ func main() {
 	// Apply UI flags before -u so password prompt mode (terminal vs GTK) is correct.
 	if *rofiSelection {
 		userKaidyConfig.RofiSelection = true
+		// Show cover-art grid by default when launching -rofi unless explicitly disabled.
+		if !*noImagePreview && runtime.GOOS != "windows" {
+			userKaidyConfig.ImagePreview = true
+		}
 	}
 	if *noRofi || runtime.GOOS == "windows" {
 		userKaidyConfig.RofiSelection = false
@@ -1328,7 +1305,7 @@ sessionLoop:
 					SubOrDub:       userKaidyConfig.SubOrDub,
 					Quality:        userKaidyConfig.StreamQuality,
 					Provider:       provName,
-					TrackerLabel:   internal.RemoteTrackingDisplayName(&userKaidyConfig),
+					TrackerLabel:   internal.ActiveTrackingDisplayName(&userKaidyConfig),
 					DRPStatus:      drpStatus,
 					PrivateMode:    internal.IsPrivateSession(),
 					SkipOp:         userKaidyConfig.SkipOp,

@@ -193,8 +193,16 @@ func parseAnimeRow(row []string) *Anime {
 
 	if len(row) >= 7 {
 		animeDuration = parseLocalInt(row[4])
-		providerName = row[5]
-		animeName = row[6]
+		col5 := strings.TrimSpace(row[5])
+		col6 := strings.TrimSpace(row[6])
+		// Repair legacy/swapped rows written as [..., Title, Provider].
+		if !isKnownLocalProviderName(col5) && isKnownLocalProviderName(col6) {
+			providerName = col6
+			animeName = col5
+		} else {
+			providerName = col5
+			animeName = col6
+		}
 	} else if len(row) >= 6 {
 		animeDuration = parseLocalInt(row[4])
 		animeName = row[5]
@@ -222,6 +230,25 @@ func parseAnimeRow(row []string) *Anime {
 	}
 
 	return anime
+}
+
+func isKnownLocalProviderName(name string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(name))
+	if normalized == "" {
+		return false
+	}
+	switch normalized {
+	case "allanime", "animepahe", "anipm", "anilight", "anikoto", "animex",
+		"anineko", "anipub", "aniwaves", "senshi",
+		"hianime", "gogoanime", "zoro", "kaido", "miruro", "consumet":
+		return true
+	}
+	for _, registered := range RegisteredProviderNames() {
+		if strings.EqualFold(registered, normalized) {
+			return true
+		}
+	}
+	return false
 }
 
 func parseLocalInt(value string) int {
@@ -441,6 +468,9 @@ func WatchUntracked(userKaidyConfig *KaidyConfig) {
 		// Get anime name from user
 		query, err = promptText(userKaidyConfig, "Enter the anime name", false)
 		if err != nil {
+			if IsInputCancelled(err) {
+				return
+			}
 			if strings.Contains(err.Error(), "input cannot be empty") {
 				KaidyOut("Please enter the anime name.")
 				continue

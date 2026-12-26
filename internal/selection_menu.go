@@ -292,9 +292,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				case "right":
 					m.moveSelectionDown()
 				default:
-					// hjkl and all other printables go into the search query.
-					if len(key) == 1 && key >= " " && key <= "~" {
-						m.filter += key
+					// hjkl and all other printables (including pasted multi-char text) go into the search query.
+					if added := printableFilterInput(msg); added != "" {
+						m.filter += added
 						updateFilter = true
 					}
 				}
@@ -338,8 +338,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "enter":
 			return m, m.confirmSelection()
 		default:
-			if len(key) == 1 && key >= " " && key <= "~" {
-				m.filter += key
+			if added := printableFilterInput(msg); added != "" {
+				m.filter += added
 				updateFilter = true
 			}
 		}
@@ -352,6 +352,23 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 
 	return m, nil
+}
+
+func printableFilterInput(msg tea.KeyMsg) string {
+	switch msg.Type {
+	case tea.KeySpace:
+		return " "
+	case tea.KeyRunes:
+		var b strings.Builder
+		for _, r := range msg.Runes {
+			if r >= 0x20 && r != 0x7f {
+				b.WriteRune(r)
+			}
+		}
+		return b.String()
+	default:
+		return ""
+	}
 }
 
 func (m *Model) replaceOptions(options []SelectionOption) {
@@ -797,10 +814,12 @@ func DynamicSelectPreviewWithRefresh(options map[string]RofiSelectPreview, addne
 		}
 		cachedCovers := cacheImagesWithin(coverURLs, previewImageBudget)
 
+		newBadgeColor := rofiNewEpisodeColorForTheme()
 		for _, opt := range selectionOptions {
-			label := opt.Label
+			escapedLabel := escapeRofiPango(opt.Label)
+			label := escapedLabel
 			if opt.HasNewEpisodes {
-				label = fmt.Sprintf("<span foreground=\"%s\">[NEW]</span> %s ", rofiNewEpisodeColor, opt.Label)
+				label = fmt.Sprintf("<span foreground=\"%s\">[NEW]</span> %s", newBadgeColor, escapedLabel)
 			}
 			if cachePath := cachedCovers[currentOptions[opt.Key].CoverImage]; cachePath != "" {
 				rofiInput.WriteString(fmt.Sprintf("%s\x00icon\x1f%s\n", label, cachePath))
@@ -819,7 +838,6 @@ func DynamicSelectPreviewWithRefresh(options map[string]RofiSelectPreview, addne
 		// NOTE: Need `-markup-rows` to enable pango
 		args := rofiBaseArgs(
 			configPath,
-			"-theme-str", "window { fullscreen: false; width: 85%; height: 85%; }",
 			"-show-icons", "-markup-rows", "-p", "Select Anime", "-i", "-no-custom",
 		)
 		cmd := exec.Command("rofi", args...)
@@ -894,6 +912,7 @@ func preDownloadImages(options map[string]RofiSelectPreview, count int) {
 func parsePreviewSelection(rawSelection string, selectionOptions []SelectionOption) (SelectionOption, error) {
 	selected := strings.TrimSpace(rawSelection)
 	selected = strings.TrimSpace(pangoStrip.ReplaceAllString(selected, ""))
+	selected = unescapeRofiPango(selected)
 	selected = strings.TrimPrefix(selected, "[NEW] ")
 	selected = strings.TrimSpace(selected)
 
@@ -910,7 +929,10 @@ func parsePreviewSelection(rawSelection string, selectionOptions []SelectionOpti
 	}
 
 	for _, opt := range selectionOptions {
-		if opt.Label == selected {
+		if opt.Label == selected || strings.EqualFold(opt.Label, selected) {
+			return opt, nil
+		}
+		if strings.EqualFold(strings.Join(strings.Fields(opt.Label), " "), strings.Join(strings.Fields(selected), " ")) {
 			return opt, nil
 		}
 	}
@@ -1094,13 +1116,21 @@ func RofiSelectWithMessage(options []SelectionOption, isHomeMenu bool, prompt, m
 }
 
 func RofiSelectWithRefresh(options []SelectionOption, isHomeMenu bool, refreshConfig *SelectionRefreshConfig) (SelectionOption, error) {
-	return rofiSelectInternal(options, isHomeMenu, refreshConfig, "Select", "")
+	prompt := "Select"
+	if isHomeMenu {
+		prompt = "Kaidy"
+	}
+	return rofiSelectInternal(options, isHomeMenu, refreshConfig, prompt, "")
 }
 
 func rofiSelectInternal(options []SelectionOption, isHomeMenu bool, refreshConfig *SelectionRefreshConfig, prompt, message string) (SelectionOption, error) {
 	currentOptions := options
 	if strings.TrimSpace(prompt) == "" {
-		prompt = "Select"
+		if isHomeMenu {
+			prompt = "Kaidy"
+		} else {
+			prompt = "Select"
+		}
 	}
 
 	for {
@@ -1108,7 +1138,7 @@ func rofiSelectInternal(options []SelectionOption, isHomeMenu bool, refreshConfi
 		configPath := filepath.Join(GetStoragePath(), "selectanime.rasi")
 		args := rofiBaseArgs(configPath, "-i", "-markup", "-markup-rows", "-p", prompt)
 		if msg := strings.TrimSpace(message); msg != "" {
-			args = append(args, "-mesg", msg)
+			args = append(args, "-mesg", escapeRofiPango(msg))
 		}
 		cmd := exec.Command("rofi", args...)
 		cmd.Stdin = strings.NewReader(optionsString)
@@ -1316,11 +1346,13 @@ func dynamicSelectInternal(options []SelectionOption, refreshConfig *SelectionRe
 
 func buildRofiOptionsString(options []SelectionOption, isHomeMenu bool) string {
 	optionsList := make([]string, 0, len(options)+2)
+	newBadgeColor := rofiNewEpisodeColorForTheme()
 	for _, opt := range options {
+		escapedLabel := escapeRofiPango(opt.Label)
 		if opt.HasNewEpisodes {
-			optionsList = append(optionsList, fmt.Sprintf("<span foreground=\"%s\">[NEW]</span> %s", rofiNewEpisodeColor, opt.Label))
+			optionsList = append(optionsList, fmt.Sprintf("<span foreground=\"%s\">[NEW]</span> %s", newBadgeColor, escapedLabel))
 		} else {
-			optionsList = append(optionsList, opt.Label)
+			optionsList = append(optionsList, escapedLabel)
 		}
 	}
 
@@ -1348,6 +1380,7 @@ func parseRofiSelection(err error, rawSelection string, options []SelectionOptio
 	selected = strings.TrimSpace(pangoStrip.ReplaceAllString(
 		ansiStrip.ReplaceAllString(selected, ""), "",
 	))
+	selected = unescapeRofiPango(selected)
 	selected = strings.TrimPrefix(selected, "[NEW] ")
 	selected = strings.TrimSpace(selected)
 	switch {

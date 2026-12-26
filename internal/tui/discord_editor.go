@@ -558,7 +558,7 @@ func (e *discordEditorModal) render(styles theme.Styles, width, height int) stri
 		body = leftCol
 	}
 
-	footer := "↑/↓: select · ←/→/Enter: edit/cycle · Tab: Playing/Paused preview · r: reset · s: save · Esc: cancel"
+	footer := "↑/↓: select · ←/→/Enter: edit · Tab: preview · r: reset · s: save · Esc: cancel"
 	if e.editing {
 		footer = "Editing template/text · Enter: apply · Esc: cancel edit"
 	}

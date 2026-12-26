@@ -1,121 +1,136 @@
-// Colours
-* {
-    background-color:               transparent;  /* Transparent background for the global UI */
-    background:                     #000000;  /* Solid black background */
-    background-transparent:         #1D2330A0;  /* Semi-transparent background */
-    text-color:                     #BBBBBB;  /* Default text color (light gray) */
-    text-color-selected:            #FFFFFF;  /* Text color when selected (white) */
-    primary:                        rgba(53, 132, 228, 0.75);  /* Blusish primary color */
-    important:                      rgba(53, 132, 228, 0.75);  /* Bluish primary color */
-}
+/* Kaidy Rofi Theme v2.1 - Poster Grid Preview */
 
 configuration {
-    font:                           "Roboto 14";  /* Sets the global font to Roboto, size 14 */
-    show-icons:                     true;  /* Option to display icons in the UI */
+    font: "Sans 12";
+    show-icons: true;
+}
+
+* {
+    bg:               #2e3440;
+    bg-translucent:   #2e3440f0;
+    surface:          #3b4252;
+    fg:               #eceff4;
+    muted:            #81a1c1;
+    border:           #4c566a;
+    border-active:    #88c0d0;
+    accent:           #8fbcbb;
+    on-accent:        #2e3440;
+    selected-bg:      #88c0d0;
+    selected-fg:      #2e3440;
+    urgent:           #bf616a;
+    background-color: transparent;
+    text-color:       @fg;
 }
 
 window {
-    fullscreen:                     false;  /* Normal window instead of fullscreen grab */
-    height:                         85%;    /* Window height */
-    width:                          85%;    /* Window width */
-    transparency:                   "real";  /* Real transparency effect */
-    background-color:               @background-transparent;  /* Transparent background */
-    border:                         0px;  /* No border around the window */
-    border-color:                   @primary;  /* Border color set to the primary color */
-    border-radius:                  18px;
+    fullscreen:       false;
+    width:            88%;
+    height:           86%;
+    transparency:     "real";
+    background-color: @bg-translucent;
+    border:           2px;
+    border-color:     @border-active;
+    border-radius:    18px;
 }
 
 mainbox {
-    children:                       [prompt, inputbar-box, listview];  /* Main box contains prompt, input bar, and list view */
-    padding:                        0px;  /* No padding around the main box */
-}
-
-prompt {
-    width:                          100%;  /* Prompt takes full width */
-    margin:                         10px 0px 0px 30px;  /* Margin around the prompt */
-    text-color:                     @important;  /* Text color for prompt (important color) */
-    font:                           "Roboto Bold 27";  /* Bold Roboto font, size 27 */
-}
-
-listview {
-    layout:                         vertical;  /* Vertical layout for list items */
-    padding:                        10px;  /* Padding inside the list view */
-    spacing:                        20px;  /* Space between items in the list */
-    columns:                        8;  /* Maximum 8 items per row */
-    dynamic:                        true;  /* Allows the list to dynamically adjust */
-    orientation:                    horizontal;  /* Horizontal orientation for list items */
+    children:         [ inputbar-box, listview ];
+    padding:          22px 26px;
+    spacing:          18px;
+    background-color: transparent;
 }
 
 inputbar-box {
-    children:                       [dummy, inputbar, dummy];  /* Input bar is centered with dummy placeholders */
-    orientation:                    horizontal;  /* Horizontal layout for input bar */
-    expand:                         false;  /* Does not expand to fill the space */
+    children:         [ dummy, inputbar, dummy ];
+    orientation:      horizontal;
+    expand:           false;
 }
 
 inputbar {
-    children:                       [textbox-prompt, entry];  /* Contains a prompt and an entry field */
-    margin:                         0px;  /* No margin around the input bar */
-    background-color:               @primary;  /* Background color set to the primary color */
-    border:                         4px;  /* Border thickness around the input bar */
-    border-color:                   @primary;  /* Border color matches the primary color */
-    border-radius:                  8px;  /* Rounded corners for the input bar */
+    children:         [ prompt, entry ];
+    background-color: @surface;
+    border:           1px;
+    border-color:     @border-active;
+    border-radius:    12px;
+    padding:          6px 10px;
+    spacing:          10px;
+    expand:           false;
 }
 
-textbox-prompt {
-    text-color:                     @background;  /* Text color inside prompt matches the background color */
-    horizontal-align:               0.5;  /* Horizontally centered */
-    vertical-align:                 0.5;  /* Vertically centered */
-    expand:                         false;  /* Does not expand to fill available space */
+prompt {
+    enabled:          true;
+    padding:          7px 14px;
+    background-color: @selected-bg;
+    text-color:       @selected-fg;
+    border-radius:    8px;
+    font:             "Sans Bold 12";
+    vertical-align:   0.5;
 }
 
 entry {
-    expand:                         false;  /* Entry field does not expand */
-    padding:                        8px;  /* Padding inside the entry field */
-    margin:                         -6px;  /* Negative margin to position entry properly */
-    horizontal-align:               0;  /* Left-aligned text inside the entry field */
-    width:                          300;  /* Fixed width for the entry field */
-    background-color:               @background;  /* Entry background color matches the global background */
-    border:                         6px;  /* Border thickness around the entry field */
-    border-color:                   @primary;  /* Border color matches the primary color */
-    border-radius:                  8px;  /* Rounded corners for the entry field */
-    cursor:                         text;  /* Cursor changes to text input cursor inside the entry field */
+    expand:           false;
+    width:            360px;
+    padding:          7px 6px;
+    background-color: transparent;
+    text-color:       @fg;
+    placeholder:      "Search anime...";
+    placeholder-color: @muted;
+    vertical-align:   0.5;
+    cursor:           text;
+}
+
+listview {
+    layout:           vertical;
+    flow:             horizontal;
+    columns:          5;
+    lines:            2;
+    spacing:          16px;
+    padding:          4px;
+    dynamic:          true;
+    fixed-columns:    true;
+    scrollbar:        false;
+    background-color: transparent;
 }
 
 element {
-    children:                       [dummy, element-box, dummy];  /* Contains an element box with dummy placeholders */
-    padding:                        5px;  /* Padding around the element */
-    orientation:                    vertical;  /* Vertical layout for element content */
-    border:                         0px;  /* No border around the element */
-    border-radius:                  16px;  /* Rounded corners for the element */
-    background-color:               transparent;  /* Transparent background */
-    width:                          100px;  /* Width of each element */
-    height:                         50px;  /* Height of each element */
+    orientation:      vertical;
+    padding:          12px;
+    spacing:          10px;
+    border-radius:    14px;
+    border:           2px;
+    border-color:     @border;
+    background-color: @surface;
+    text-color:       @fg;
+    cursor:           pointer;
 }
 
-element selected {
-    background-color:               @primary;  /* Background color of the element when selected */
+element normal.normal,
+element alternate.normal {
+    background-color: @surface;
+    border-color:     @border;
+    text-color:       @fg;
 }
 
-element-box {
-    children:                       [element-icon, element-text];  /* Element box contains an icon and text */
-    orientation:                    vertical;  /* Vertical layout for icon and text */
-    expand:                         false;  /* Does not expand to fill available space */
-    cursor:                         pointer;  /* Cursor changes to a pointer when hovering over the element */
+element selected.normal,
+element selected.active {
+    background-color: @selected-bg;
+    border-color:     @accent;
+    text-color:       @selected-fg;
 }
 
 element-icon {
-    padding:                        10px;  /* Padding inside the icon */
-    cursor:                         inherit;  /* Inherits cursor style from the parent */
-    size:                           33%;  /* Icon size is set to 33% of the parent element */
-    margin:                         10px;  /* Margin around the icon */
+    size:             190px;
+    horizontal-align: 0.5;
+    vertical-align:   0.5;
+    background-color: transparent;
+    cursor:           inherit;
 }
 
 element-text {
-    horizontal-align:               0.5;  /* Horizontally center-aligns the text */
-    cursor:                         inherit;  /* Inherits cursor style from the parent */
-    text-color:                     @text-color;  /* Text color for element text */
-}
-
-element-text selected {
-    text-color:                     @text-color-selected;  /* Text color when the element is selected */
+    horizontal-align: 0.5;
+    vertical-align:   0.5;
+    font:             "Sans Bold 11";
+    background-color: transparent;
+    text-color:       inherit;
+    cursor:           inherit;
 }

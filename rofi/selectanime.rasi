@@ -1,80 +1,127 @@
+/* Kaidy Rofi Theme v2 - List & Category Menu */
+
 configuration {
     font: "Sans 12";
-    line-margin: 10;
-    display-drun: "";
+    show-icons: false;
+    drun-display-format: "{name}";
 }
 
 * {
-    background:     #000000;  /* Black background for everything */
-    background-alt: #000000;  /* Ensures no alternation */
-    foreground:     #CCCCCC;
-    selected:       #3584E4;
-    active:         #2E7D32;
-    urgent:         #C62828;
+    bg:               #2e3440;
+    bg-translucent:   #2e3440f0;
+    surface:          #3b4252;
+    fg:               #eceff4;
+    muted:            #81a1c1;
+    border:           #4c566a;
+    border-active:    #88c0d0;
+    accent:           #8fbcbb;
+    on-accent:        #2e3440;
+    selected-bg:      #88c0d0;
+    selected-fg:      #2e3440;
+    urgent:           #bf616a;
+    background-color: transparent;
+    text-color:       @fg;
 }
 
 window {
-    fullscreen: false;
-    background-color: rgba(0, 0, 0, 0.8);  /* Solid black transparent background */
-    border-radius: 50px;
+    fullscreen:       false;
+    width:            580px;
+    transparency:     "real";
+    background-color: @bg-translucent;
+    border:           2px;
+    border-color:     @border-active;
+    border-radius:    16px;
 }
 
 mainbox {
-    padding: 50px 50px;
-    background-color: transparent;  /* Ensures black background fills entire main area */
-    children: [inputbar, listview];
-    spacing: 20px;
+    padding:          22px;
+    spacing:          14px;
+    background-color: transparent;
+    children:         [ inputbar, message, listview ];
 }
 
 inputbar {
-    background-color: #333333;  /* Dark gray background for input bar */
-    padding: 8px;
-    border-radius: 8px;
-    children: [prompt, entry];
+    background-color: @surface;
+    border:           1px;
+    border-color:     @border;
+    border-radius:    10px;
+    padding:          6px 10px;
+    spacing:          10px;
+    children:         [ prompt, entry ];
 }
 
 prompt {
-    enabled: true;
-    padding: 8px;
-    background-color: @selected;
-    text-color: #000000;
-    border-radius: 4px;
+    enabled:          true;
+    padding:          6px 12px;
+    background-color: @selected-bg;
+    text-color:       @selected-fg;
+    border-radius:    7px;
+    font:             "Sans Bold 11";
+    vertical-align:   0.5;
 }
 
 entry {
-    padding: 8px;
-    background-color: transparent;  /* Slightly lighter gray for visibility */
-    text-color: #FFFFFF;        /* White text to make typing visible */
-    placeholder: "Search...";
-    placeholder-color: rgba(255, 255, 255, 0.5);
-    border-radius: 6px;
+    padding:          6px 4px;
+    background-color: transparent;
+    text-color:       @fg;
+    placeholder:      "Type to filter...";
+    placeholder-color: @muted;
+    vertical-align:   0.5;
+    cursor:           text;
+}
+
+message {
+    background-color: transparent;
+    border:           0px;
+    padding:          0px;
+}
+
+textbox {
+    background-color: @surface;
+    border:           1px;
+    border-color:     @border;
+    border-radius:    10px;
+    padding:          12px 14px;
+    text-color:       @fg;
+    font:             "Sans 11";
 }
 
 listview {
-    layout: vertical;
-    spacing: 8px;
-    lines: 9;
-    background-color: transparent;  /* Consistent black background for list items */
+    layout:           vertical;
+    columns:          1;
+    lines:            9;
+    spacing:          6px;
+    dynamic:          true;
+    scrollbar:        false;
+    background-color: transparent;
 }
 
 element {
-    padding: 12px;
-    border-radius: 4px;
-    background-color: transparent;  /* Uniform color for each list item */
-    text-color: @foreground;
+    padding:          11px 16px;
+    border-radius:    10px;
+    border:           1px;
+    border-color:     transparent;
+    background-color: transparent;
+    text-color:       @fg;
+    cursor:           pointer;
 }
 
-element normal.normal {
-    background-color: transparent;  /* Ensures no alternating color */
+element normal.normal,
+element alternate.normal {
+    background-color: transparent;
+    text-color:       @fg;
 }
 
-element selected.normal {
-    background-color: @selected;
-    text-color: #FFFFFF;
+element selected.normal,
+element selected.active {
+    background-color: @selected-bg;
+    border-color:     @border-active;
+    text-color:       @selected-fg;
 }
 
 element-text {
     background-color: transparent;
-    text-color: inherit;
-    vertical-align: 0.5;
+    text-color:       inherit;
+    vertical-align:   0.5;
+    cursor:           inherit;
 }

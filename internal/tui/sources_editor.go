@@ -713,8 +713,8 @@ func (s *sourcesEditorModal) render(styles theme.Styles, spinnerView string, wid
 		lines = append(lines, "", st.Render(truncateDisplayWidth(s.notice, innerW)))
 	}
 
-	footer1 := "Space: toggle  •  w: add website (easy)  •  a: add custom  •  x: delete custom"
-	footer2 := "[/] or J/K: order  •  m: Auto/Manual  •  p: -nh storage  •  r: reset stats  •  s: save"
+	footer1 := "Space: toggle · w: add site · a: custom · x: delete · Esc: cancel"
+	footer2 := "[/] or J/K: order · m: Auto/Manual · p: -nh · r: reset · s: save"
 	lines = append(lines,
 		"",
 		styles.Muted.Render(truncateDisplayWidth(footer1, innerW)),

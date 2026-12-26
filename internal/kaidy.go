@@ -18,6 +18,7 @@ import (
 
 	"github.com/gen2brain/beeep"
 	"github.com/pkg/browser"
+	"github.com/v4vytsc-bit/kaidy/rofi"
 )
 
 var alternateScreenActive bool
@@ -436,6 +437,10 @@ updateOptionLoop:
 
 					progress, err := promptText(userKaidyConfig, fmt.Sprintf("Current progress: %s\nEnter new progress (episode number):", currentProgress), false)
 					if err != nil {
+						if IsInputCancelled(err) {
+							ClearScreen()
+							continue animeSelectLoop
+						}
 						Log(fmt.Sprintf("Failed to get progress input: %v", err))
 						ExitKaidy(fmt.Errorf("Failed to get progress input"))
 					}
@@ -493,6 +498,9 @@ func AddNewAnime(userKaidyConfig *KaidyConfig, anime *Anime, user *User, databas
 
 	query, err = promptText(userKaidyConfig, "Enter the anime name", false)
 	if err != nil {
+		if IsInputCancelled(err) {
+			return SelectionOption{Key: "-2", Label: "Back"}
+		}
 		Log("Error getting user input: " + err.Error())
 		ExitKaidy(fmt.Errorf("Error getting user input: " + err.Error()))
 	}
@@ -729,12 +737,24 @@ func SetupKaidy(userKaidyConfig *KaidyConfig, anime *Anime, user *User, database
 						kaidyIDBytes, err := os.ReadFile(kaidyIDPath)
 						if err != nil {
 							Log(fmt.Sprintf("Error reading kaidy_id file: %v", err))
+							if categorySelection.Key == "CONTINUE_LAST" {
+								KaidyOut("No last watched session found yet.")
+								anime.Ep.ContinueLast = false
+								ClearScreen()
+								continue categorySelectionLoop
+							}
 							ExitKaidy(fmt.Errorf("Error reading kaidy_id file"))
 						}
 
 						lastWatchedID, err := strconv.Atoi(strings.TrimSpace(string(kaidyIDBytes)))
 						if err != nil {
 							Log(fmt.Sprintf("Error converting kaidy_id to integer: %v", err))
+							if categorySelection.Key == "CONTINUE_LAST" {
+								KaidyOut("Last watched session record is invalid.")
+								anime.Ep.ContinueLast = false
+								ClearScreen()
+								continue categorySelectionLoop
+							}
 							ExitKaidy(fmt.Errorf("Error converting kaidy_id to integer"))
 						}
 
@@ -1457,19 +1477,35 @@ func CheckAndDownloadFiles(storagePath string, filesToCheck []string) error {
 		return fmt.Errorf("failed to create storage directory: %v", err)
 	}
 
-	// Base URL for downloading config files
+	// Base URL for downloading config files (fallback if not embedded)
 	baseURL := "https://raw.githubusercontent.com/v4vytsc-bit/kaidy/refs/heads/main/rofi/"
 
 	// Check each file
 	for _, fileName := range filesToCheck {
-		filePath := filepath.Join(os.ExpandEnv(storagePath), fileName)
+		filePath := filepath.Join(storagePath, fileName)
 
-		// Skip if file already exists
-		if _, err := os.Stat(filePath); err == nil {
+		// Upgrade legacy curd/Kaidy default .rasi files to Kaidy Rofi Theme v2,
+		// while preserving any custom user-edited themes.
+		if existing, err := os.ReadFile(filePath); err == nil {
+			if isLegacyDefaultRofiTheme(fileName, string(existing)) {
+				if embedded, embedErr := rofi.Themes.ReadFile(fileName); embedErr == nil {
+					if writeErr := os.WriteFile(filePath, embedded, 0644); writeErr != nil {
+						return fmt.Errorf("failed to upgrade %s: %v", fileName, writeErr)
+					}
+				}
+			}
 			continue
 		}
 
-		// Download file if it doesn't exist
+		// Prefer embedded .rasi files so Rofi works offline without GitHub access.
+		if embedded, embedErr := rofi.Themes.ReadFile(fileName); embedErr == nil {
+			if writeErr := os.WriteFile(filePath, embedded, 0644); writeErr != nil {
+				return fmt.Errorf("failed to write embedded %s: %v", fileName, writeErr)
+			}
+			continue
+		}
+
+		// Fallback to downloading file if not in embedded FS
 		resp, err := sharedHTTPClient.Get(baseURL + fileName)
 		if err != nil {
 			return fmt.Errorf("failed to download %s: %v", fileName, err)

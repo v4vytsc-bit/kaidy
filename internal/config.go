@@ -137,7 +137,7 @@ func defaultConfigMap() map[string]string {
 		"SkipFiller":                 "true",
 		"SkipRecap":                  "true",
 		"RofiSelection":              "false",
-		"ImagePreview":               "false",
+		"ImagePreview":               "true",
 		"ScoreOnCompletion":          "true",
 		"SaveMpvSpeed":               "true",
 		"AddMissingOptions":          "true",

@@ -271,7 +271,7 @@ func (b *InfoBox) View(proto cover.Protocol) string {
 
 	if b.item == nil {
 		art := b.styles.AsciiArt.Render(cover.KaidyJapaneseASCII())
-		body := lipgloss.Place(innerW, innerH, lipgloss.Center, lipgloss.Center, art)
+		body := clampLinesHeight(lipgloss.Place(innerW, innerH, lipgloss.Center, lipgloss.Center, art), innerH)
 		return border.Width(b.width - 2).Height(innerH).Render(body)
 	}
 
@@ -415,10 +415,29 @@ func (b *InfoBox) View(proto cover.Protocol) string {
 	if b.focused {
 		synHeader = b.styles.PaneTitle.Render(synTitle + " (↑/↓ scroll)")
 	}
-	synBody := b.viewport.View()
-
-	content := lipgloss.JoinVertical(lipgloss.Left, topSection, "", synHeader, synBody)
+	topH := lipgloss.Height(topSection)
+	availVP := innerH - topH - 2
+	var content string
+	if availVP >= 2 {
+		b.viewport.Height = availVP
+		synBody := b.viewport.View()
+		content = lipgloss.JoinVertical(lipgloss.Left, topSection, "", synHeader, synBody)
+	} else {
+		content = topSection
+	}
+	content = clampLinesHeight(content, innerH)
 	return border.Width(b.width - 2).Height(innerH).Render(content)
+}
+
+func clampLinesHeight(s string, maxLines int) string {
+	if maxLines <= 0 {
+		return ""
+	}
+	lines := strings.Split(s, "\n")
+	if len(lines) <= maxLines {
+		return s
+	}
+	return strings.Join(lines[:maxLines], "\n")
 }
 
 func (b *InfoBox) synopsisText() string {

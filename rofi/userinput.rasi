@@ -1,60 +1,86 @@
+/* Kaidy Rofi Theme v2 - Text Input Dialog */
+
+configuration {
+    font: "Sans 12";
+    show-icons: false;
+}
+
 * {
-    background:     #000000;
-    background-alt: #1a1a1a;
-    foreground:     #CCCCCC;
-    selected:       #3584E4;
+    bg:               #2e3440;
+    bg-translucent:   #2e3440f0;
+    surface:          #3b4252;
+    fg:               #eceff4;
+    muted:            #81a1c1;
+    border:           #4c566a;
+    border-active:    #88c0d0;
+    accent:           #8fbcbb;
+    on-accent:        #2e3440;
+    selected-bg:      #88c0d0;
+    selected-fg:      #2e3440;
+    urgent:           #bf616a;
+    background-color: transparent;
+    text-color:       @fg;
 }
 
 window {
-    fullscreen: false;
-    background-color: transparent;
-    border-radius: 30px;
-    width: 800px;
-    height: 400px;
+    fullscreen:       false;
+    width:            600px;
+    transparency:     "real";
+    background-color: @bg-translucent;
+    border:           2px;
+    border-color:     @border-active;
+    border-radius:    16px;
 }
 
 mainbox {
-    children: [ message, inputbar ];
-    padding: 40px;
-    spacing: 30px;
-    background-color: #000000;
+    children:         [ message, inputbar ];
+    padding:          24px;
+    spacing:          16px;
+    background-color: transparent;
 }
 
 message {
-    border: 0;
-    padding: 0;
-    margin: 0;
-    font: "Sans Bold 22";
+    border:           0px;
+    padding:          0px;
+    margin:           0px;
     background-color: transparent;
-    text-color: #FFFFFF;
 }
 
 textbox {
-    background-color: #1a1a1a;
-    text-color: #FFFFFF;
-    padding: 25px;
-    border-radius: 15px;
-    font: "Sans Bold 22";
+    background-color: @surface;
+    border:           1px;
+    border-color:     @border;
+    border-radius:    10px;
+    padding:          16px 18px;
+    text-color:       @fg;
+    font:             "Sans Bold 13";
 }
 
 inputbar {
-    children: [ prompt, entry ];
-    background-color: #333333;
-    padding: 12px 16px;
-    border-radius: 10px;
-    text-color: #FFFFFF;
+    children:         [ prompt, entry ];
+    background-color: @surface;
+    border:           1px;
+    border-color:     @border-active;
+    border-radius:    10px;
+    padding:          6px 10px;
+    spacing:          10px;
 }
 
 prompt {
-    padding: 8px;
-    background-color: @selected;
-    text-color: #000000;
-    border-radius: 6px;
-    margin: 0 8px 0 0;
+    padding:          6px 12px;
+    background-color: @selected-bg;
+    text-color:       @selected-fg;
+    border-radius:    7px;
+    font:             "Sans Bold 11";
+    vertical-align:   0.5;
 }
 
 entry {
-    padding: 8px;
+    padding:          6px 4px;
     background-color: transparent;
-    text-color: #FFFFFF;
+    text-color:       @fg;
+    placeholder:      "Type here...";
+    placeholder-color: @muted;
+    vertical-align:   0.5;
+    cursor:           text;
 }

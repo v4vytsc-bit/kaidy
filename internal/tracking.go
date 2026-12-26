@@ -270,6 +270,9 @@ func EnsureConfiguredTrackersReady(config *KaidyConfig, user *User) error {
 
 func localAnimeListFromHistory(history []Anime) AnimeList {
 	list := AnimeList{}
+	indexByID := make(map[int]int, len(history))
+	playbackByID := make(map[int]int, len(history))
+
 	for _, anime := range history {
 		title := anime.Title
 		if title.English == "" && title.Romaji == "" {
@@ -289,9 +292,39 @@ func localAnimeListFromHistory(history []Anime) AnimeList {
 				Title:    title,
 				Episodes: anime.TotalEpisodes,
 			},
-			Progress: progress,
-			Status:   "CURRENT",
+			Progress:   progress,
+			Status:     "CURRENT",
+			CoverImage: anime.CoverImage,
 		}
+
+		if anime.AnilistId > 0 {
+			if idx, exists := indexByID[anime.AnilistId]; exists {
+				existing := &list.Watching[idx]
+				existingTime := playbackByID[anime.AnilistId]
+				if entry.Progress > existing.Progress ||
+					(entry.Progress == existing.Progress && anime.Ep.Player.PlaybackTime > existingTime) {
+					existing.Progress = entry.Progress
+					playbackByID[anime.AnilistId] = anime.Ep.Player.PlaybackTime
+				}
+				if existing.Media.Episodes == 0 && entry.Media.Episodes > 0 {
+					existing.Media.Episodes = entry.Media.Episodes
+				}
+				if existing.Media.MalID == 0 && entry.Media.MalID > 0 {
+					existing.Media.MalID = entry.Media.MalID
+				}
+				if existing.CoverImage == "" && entry.CoverImage != "" {
+					existing.CoverImage = entry.CoverImage
+				}
+				idStr := strconv.Itoa(anime.AnilistId)
+				if (existing.Media.Title.English == "" || existing.Media.Title.English == idStr) && entry.Media.Title.English != "" && entry.Media.Title.English != idStr {
+					existing.Media.Title = entry.Media.Title
+				}
+				continue
+			}
+			indexByID[anime.AnilistId] = len(list.Watching)
+			playbackByID[anime.AnilistId] = anime.Ep.Player.PlaybackTime
+		}
+
 		list.Watching = append(list.Watching, entry)
 	}
 	return list
@@ -306,7 +339,9 @@ func nextEpisodeFromProgress(progress int) int {
 
 func BuildLocalAnimeList(storagePath string) AnimeList {
 	historyPath := filepath.Join(os.ExpandEnv(storagePath), "kaidy_history.txt")
-	return localAnimeListFromHistory(LocalGetAllAnime(historyPath))
+	list := localAnimeListFromHistory(LocalGetAllAnime(historyPath))
+	hydrateLocalAnimeListCovers(storagePath, &list, false, 0)
+	return list
 }
 
 func hasAnyEntries(list AnimeList) bool {
@@ -780,6 +815,9 @@ func InitializeUserAnimeList(userKaidyConfig *KaidyConfig, user *User) error {
 		return maybeImportAniListToMyAnimeList(userKaidyConfig, user)
 	default:
 		list := BuildLocalAnimeList(userKaidyConfig.StoragePath)
+		if userKaidyConfig.RofiSelection && userKaidyConfig.ImagePreview {
+			hydrateLocalAnimeListCovers(userKaidyConfig.StoragePath, &list, true, 4*time.Second)
+		}
 		user.AnimeList = list
 		user.ListSync = NewAnimeListSync(list)
 		user.ListSync.MarkRefreshDone()
@@ -801,6 +839,9 @@ func RefreshUserAnimeList(userKaidyConfig *KaidyConfig, user *User) error {
 		return RefreshCombinedRemoteAnimeList(userKaidyConfig, user)
 	default:
 		list := BuildLocalAnimeList(userKaidyConfig.StoragePath)
+		if userKaidyConfig.RofiSelection && userKaidyConfig.ImagePreview {
+			hydrateLocalAnimeListCovers(userKaidyConfig.StoragePath, &list, true, 4*time.Second)
+		}
 		user.AnimeList = list
 		if user.ListSync == nil {
 			user.ListSync = NewAnimeListSync(list)
@@ -1279,6 +1320,18 @@ func RemoteTrackingDisplayName(config *KaidyConfig) string {
 	default:
 		return "remote tracking"
 	}
+}
+
+// ActiveTrackingDisplayName returns a user-facing tracker label for status bars
+// and Now Playing cards, showing "Local only" when remote tracking is disabled.
+func ActiveTrackingDisplayName(config *KaidyConfig) string {
+	if IsPrivateSession() {
+		return "OFF (-nh)"
+	}
+	if config == nil || normalizeRemoteTracker(config.TrackingRemote) == TrackingRemoteNone {
+		return "Local only"
+	}
+	return RemoteTrackingDisplayName(config)
 }
 
 func fetchAniListAnimeListFromToken(token string) (AnimeList, error) {

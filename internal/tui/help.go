@@ -11,52 +11,61 @@ import (
 
 func renderHelpOverlay(styles theme.Styles, kb KeyBindings, width, height int) string {
 	kb = kb.WithDefaults()
+
+	boxW := 88
+	if width-4 < boxW {
+		boxW = width - 4
+	}
+	if boxW < 40 {
+		boxW = 40
+	}
+	innerW := boxW - 6
+	if innerW < 30 {
+		innerW = 30
+	}
+
+	row := func(keys, desc string) string {
+		line := fmt.Sprintf("  %-17s %s", keys, desc)
+		return truncateDisplayWidth(line, innerW)
+	}
+
 	sections := []string{
 		styles.PaneTitle.Render("KAIDY — Keyboard Shortcuts"),
-		"",
 		styles.PaneTitle.Render("Global Navigation (when not typing)"),
-		"  Tab / Shift+Tab   Switch tabs (Watch · Library · Downloads · Settings)",
-		fmt.Sprintf("  %-17s Toggle this help overlay", kb.Help),
-		fmt.Sprintf("  %-17s Quit Kaidy", kb.Quit+" / Ctrl+C"),
-		"  Esc               Close overlay / blur search / back",
+		row("Tab / Shift+Tab", "Switch tabs (Watch · Library · Downloads · Settings)"),
+		row(kb.Help+" / Esc", "Toggle help overlay · close modal / blur search / back"),
+		row(kb.Quit+" / Ctrl+C", "Quit Kaidy"),
 		"",
 		styles.PaneTitle.Render("Library Tab"),
-		"  Enter / Click     Open Anime Action Menu (Continue · Pick Ep · Edit · Related · Remap)",
-		fmt.Sprintf("  %-17s Continue / Quick-watch via MPV", kb.WatchNow),
-		fmt.Sprintf("  %-17s Open Entry Editor directly (Episodes +/-, Score, Status, Dates)", kb.EditEntry+" or u"),
-		fmt.Sprintf("  %-17s Browse Related Anime (Sequel, Prequel, Movie, OVA, Spin-off)", kb.Related),
-		"  h / l or [ / ]    Switch tracker category (Watching, Planning, Completed...)",
-		"  ↑ / ↓ or j / k    Navigate anime list (mouse wheel also scrolls)",
-		fmt.Sprintf("  %-17s Filter current list", kb.SearchFocus),
-		fmt.Sprintf("  %-17s Inspect Sub/Dub episodes in Watch tab", kb.OpenEpisodes),
-		fmt.Sprintf("  %-17s View / hide restricted R-17+/18+ cover", kb.RevealCover),
-		fmt.Sprintf("  %-17s Queue next episode to Download Manager", kb.Download),
-		"  +                 Increment watched progress by 1",
-		"  c                 Continue last watched anime",
-		fmt.Sprintf("  %-17s Remap streaming provider", kb.RemapProvider),
+		row("Enter / Click", "Open Action Menu (Watch · Episodes · Edit · Related · Remap)"),
+		row(kb.WatchNow+" / "+kb.OpenEpisodes, "Quick-watch next ep via MPV · inspect Sub/Dub episodes"),
+		row(kb.EditEntry+" or u", "Open Entry Editor (Episodes +/-, Score, Status, Dates)"),
+		row(kb.Related+" / "+kb.RemapProvider, "Browse Related Anime · remap streaming provider"),
+		row("h / l or [ / ]", "Switch category (Watching, Planning, Completed, Paused...)"),
+		row("↑ / ↓ or j / k", "Navigate list (mouse wheel scrolls) · "+kb.SearchFocus+": filter"),
+		row(kb.Download+" / "+kb.RevealCover+" / + / c", "Download ep · reveal 18+ cover · +1 progress · continue last"),
 		"",
 		styles.PaneTitle.Render("Watch Tab (Search & Episodes)"),
-		"  1..5              Jump panes (Search · Table · Sub · Dub · InfoBox)",
-		fmt.Sprintf("  %-17s Focus search bar (all characters type normally; Esc blurs)", kb.SearchFocus),
-		fmt.Sprintf("  %-17s Toggle AniList Search vs Direct Provider Stack", kb.ToggleSource),
-		fmt.Sprintf("  %-17s Action Menu / Related Anime / View hidden cover", kb.ActionMenu+" / "+kb.Related+" / "+kb.RevealCover),
-		"  Enter             Search / Select / Play episode",
-		fmt.Sprintf("  %-17s Download selected episode (Sub or Dub)", kb.Download),
+		row("1..5 / ← / →", "Jump panes (Search · Table · Sub · Dub · InfoBox)"),
+		row(kb.SearchFocus+" / "+kb.ToggleSource, "Focus search bar (Esc blurs) · toggle AniList vs Providers"),
+		row(kb.ActionMenu+" / "+kb.Related+" / "+kb.RevealCover, "Action Menu · Related Anime · view hidden cover"),
+		row("Enter / "+kb.Download, "Search / Play selected episode · download Sub or Dub"),
 		"",
 		styles.PaneTitle.Render("Settings & Post-Playback"),
-		"  P / K / D / T / S Sources (Smart/Custom) · Keybindings · DRP · Tracker · Setup",
-		"  Enter / ← / →     Toggle, step values, or edit text paths in Settings",
-		"  n / r / b / h     Post-Play: Next Ep · Replay/Resume · Back · Homepage",
+		row("P / K / D / T / S", "Sources · Keybindings · Discord RPC · Tracker · Setup"),
+		row("Enter / ← / →", "Toggle, cycle presets, or edit paths in Settings"),
+		row("n / r / b / h", "Post-Play: Next Ep · Replay/Resume · Back · Homepage"),
 		"",
 		styles.Muted.Render(fmt.Sprintf("Press %s or Esc to close help", kb.Help)),
 	}
 
-	boxW := 78
-	if width-6 < boxW {
-		boxW = width - 6
-	}
-	if boxW < 40 {
-		boxW = 40
+	// Ensure the modal never exceeds terminal height (preventing top-border clipping).
+	maxBodyLines := height - 4
+	if maxBodyLines > 6 && len(sections) > maxBodyLines {
+		trimmed := make([]string, 0, maxBodyLines)
+		trimmed = append(trimmed, sections[:maxBodyLines-1]...)
+		trimmed = append(trimmed, sections[len(sections)-1])
+		sections = trimmed
 	}
 
 	box := styles.ModalBox.Width(boxW).Render(strings.Join(sections, "\n"))

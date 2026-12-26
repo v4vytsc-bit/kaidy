@@ -168,7 +168,7 @@ func (k *keybindingsEditorModal) render(styles theme.Styles, width, height int) 
 		lines = append(lines, "", st.Render(truncateDisplayWidth(k.notice, innerW)))
 	}
 
-	footer := "Enter: rebind  •  r: reset row  •  R: reset all  •  s: save  •  Esc: cancel"
+	footer := "Enter: rebind · r: reset row · R: reset all · s: save · Esc: back"
 	lines = append(lines, "", styles.Muted.Render(truncateDisplayWidth(footer, innerW)))
 
 	box := styles.ModalBox.Width(boxW).Render(strings.Join(lines, "\n"))

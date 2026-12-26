@@ -2,6 +2,7 @@ package internal
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -14,6 +15,15 @@ import (
 	"github.com/v4vytsc-bit/kaidy/internal/theme"
 	"golang.org/x/term"
 )
+
+// ErrInputCancelled is returned when a user cancels an interactive terminal text prompt (Esc / Ctrl+C).
+var ErrInputCancelled = errors.New("input cancelled")
+
+// IsInputCancelled reports whether err represents a user-initiated cancellation from either
+// the terminal text prompt or a Rofi input dialog.
+func IsInputCancelled(err error) bool {
+	return errors.Is(err, ErrInputCancelled) || errors.Is(err, ErrRofiCancelled)
+}
 
 func readTrimmedStdinLine() (string, error) {
 	reader := bufio.NewReader(os.Stdin)
@@ -131,7 +141,7 @@ func runThemedTextPrompt(title, subtitle, placeholder string, allowEmpty bool) (
 		return "", fmt.Errorf("unexpected text prompt model")
 	}
 	if res.cancelled {
-		return "", fmt.Errorf("input cancelled")
+		return "", ErrInputCancelled
 	}
 	return res.value, nil
 }

@@ -387,7 +387,7 @@ func (m NowPlayingModel) View() string {
 		lines = append(lines, "", m.styles.Download.Render(truncateDisplayWidth("› "+m.toast, innerW)))
 	}
 
-	controls := fmt.Sprintf("Space/%s: pause · ←/→: ±10s · [/]: speed · %s: skip · %s: next · Esc/q: menu",
+	controls := fmt.Sprintf("Space/%s: pause · ←/→: ±10s · [/]: spd · %s: skip · %s: next · Esc",
 		m.opts.Keys.NowPlayPause, m.opts.Keys.NowPlaySkip, m.opts.Keys.NowPlayNext)
 	lines = append(lines, "", m.styles.Muted.Render(truncateDisplayWidth(controls, innerW)))
 

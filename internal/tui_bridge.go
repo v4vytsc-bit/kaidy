@@ -238,7 +238,7 @@ func (b *TUIBridge) snapshotFromAnimeList(list AnimeList) tui.LibrarySnapshot {
 		Paused:        convert(list.Paused, "Paused"),
 		Dropped:       convert(list.Dropped, "Dropped"),
 		Rewatching:    convert(list.Rewatching, "Rewatching"),
-		TrackerLabel:  RemoteTrackingDisplayName(b.config),
+		TrackerLabel:  ActiveTrackingDisplayName(b.config),
 		ProviderLabel: strings.Join(ConfiguredProviderNames(b.config), ", "),
 	}
 }
@@ -1072,45 +1072,7 @@ func shortAgeRating(raw string) string {
 	return s
 }
 
-func (b *TUIBridge) FetchEpisodes(ctx context.Context, item tui.AnimeItem) ([]tui.EpisodeItem, []tui.EpisodeItem, string, string, error) {
-	qualifiedID := strings.TrimSpace(item.ProviderID)
-	provName := strings.TrimSpace(item.ProviderName)
-
-	// Check saved local history mapping first.
-	if qualifiedID == "" && item.AnilistID > 0 && b.databaseAnimes != nil {
-		if saved := LocalFindAnime(*b.databaseAnimes, item.AnilistID, ""); saved != nil && saved.ProviderId != "" {
-			qualifiedID = saved.ProviderId
-			provName = saved.ProviderName
-		}
-	}
-
-	// Non-interactive provider stack match if not mapped yet.
-	if qualifiedID == "" {
-		animeObj := animeFromTUIItem(item)
-		results, _, err := stackedSearchWithExpansion(b.config, &animeObj, item.DisplayTitle(), b.config.SubOrDub)
-		if err != nil && len(results) == 0 {
-			return nil, nil, "", "", err
-		}
-		scope := identityScope{
-			query:    item.DisplayTitle(),
-			episodes: item.TotalEpisodes,
-			format:   item.Format,
-			mode:     b.config.SubOrDub,
-		}
-		if matched, ok := identityMatchProviderOption(results, &animeObj, scope); ok {
-			qualifiedID = matched.Key
-			provName, _, _ = ParseProviderQualifiedID(matched.Key)
-		} else if len(results) > 0 {
-			ranked := rankProviderSearchOptions(results, &animeObj, item.DisplayTitle(), nil)
-			qualifiedID = ranked[0].Key
-			provName, _, _ = ParseProviderQualifiedID(ranked[0].Key)
-		}
-	}
-	if qualifiedID == "" {
-		return nil, nil, "", "", fmt.Errorf("no provider match found for %q", item.DisplayTitle())
-	}
-
-	// Fetch sub and dub episode lists concurrently.
+func fetchEpisodesPair(qualifiedID string) ([]string, []string, error) {
 	var (
 		subRaw []string
 		dubRaw []string
@@ -1128,12 +1090,123 @@ func (b *TUIBridge) FetchEpisodes(ctx context.Context, item tui.AnimeItem) ([]tu
 		dubRaw, dubErr = EpisodesList(qualifiedID, "dub")
 	}()
 	wg.Wait()
-
 	if subErr != nil && dubErr != nil {
-		return nil, nil, qualifiedID, provName, subErr
+		return nil, nil, subErr
+	}
+	if len(subRaw) == 0 && len(dubRaw) == 0 {
+		if subErr != nil {
+			return nil, nil, subErr
+		}
+		if dubErr != nil {
+			return nil, nil, dubErr
+		}
+		return nil, nil, fmt.Errorf("no episodes returned")
+	}
+	return subRaw, dubRaw, nil
+}
+
+func (b *TUIBridge) FetchEpisodes(ctx context.Context, item tui.AnimeItem) ([]tui.EpisodeItem, []tui.EpisodeItem, string, string, error) {
+	type epCandidate struct {
+		qualifiedID string
+		provName    string
+	}
+	var candidates []epCandidate
+	seenProv := make(map[string]bool)
+	addCandidate := func(qid, pname string) {
+		qid = strings.TrimSpace(qid)
+		if qid == "" {
+			return
+		}
+		if pname == "" {
+			pname, _, _ = ParseProviderQualifiedID(qid)
+		}
+		key := strings.ToLower(strings.TrimSpace(pname)) + "::" + qid
+		if seenProv[key] {
+			return
+		}
+		seenProv[key] = true
+		candidates = append(candidates, epCandidate{qualifiedID: qid, provName: pname})
 	}
 
-	return parseEpisodeItems(subRaw, "sub"), parseEpisodeItems(dubRaw, "dub"), qualifiedID, provName, nil
+	if qid := strings.TrimSpace(item.ProviderID); qid != "" {
+		addCandidate(qid, strings.TrimSpace(item.ProviderName))
+	}
+
+	// Check saved local history mapping first.
+	if len(candidates) == 0 && item.AnilistID > 0 && b.databaseAnimes != nil {
+		if saved := LocalFindAnime(*b.databaseAnimes, item.AnilistID, ""); saved != nil && saved.ProviderId != "" {
+			addCandidate(saved.ProviderId, saved.ProviderName)
+		}
+	}
+
+	// Try initial candidate first if we already have one; if it fails (e.g. stale ID or 404),
+	// fall back to stacked provider search across remaining enabled providers.
+	var lastErr error
+	var lastID, lastProv string
+	triedProviders := make(map[string]bool)
+
+	if len(candidates) > 0 {
+		c := candidates[0]
+		triedProviders[strings.ToLower(c.provName)] = true
+		subRaw, dubRaw, err := fetchEpisodesPair(c.qualifiedID)
+		if err == nil {
+			return parseEpisodeItems(subRaw, "sub"), parseEpisodeItems(dubRaw, "dub"), c.qualifiedID, c.provName, nil
+		}
+		lastErr, lastID, lastProv = err, c.qualifiedID, c.provName
+	}
+
+	// Non-interactive provider stack match (or fallback when first provider returned 404/empty).
+	animeObj := animeFromTUIItem(item)
+	results, _, searchErr := stackedSearchWithExpansion(b.config, &animeObj, item.DisplayTitle(), b.config.SubOrDub)
+	if searchErr != nil && len(results) == 0 {
+		if lastErr != nil {
+			return nil, nil, lastID, lastProv, lastErr
+		}
+		return nil, nil, "", "", searchErr
+	}
+
+	scope := identityScope{
+		query:    item.DisplayTitle(),
+		episodes: item.TotalEpisodes,
+		format:   item.Format,
+		mode:     b.config.SubOrDub,
+	}
+	var fallbackList []epCandidate
+	seenFallbackProv := make(map[string]bool)
+	addFallback := func(opt SelectionOption) {
+		pn, _, _ := ParseProviderQualifiedID(opt.Key)
+		low := strings.ToLower(strings.TrimSpace(pn))
+		if low != "" && (triedProviders[low] || seenFallbackProv[low]) {
+			return
+		}
+		if low != "" {
+			seenFallbackProv[low] = true
+		}
+		fallbackList = append(fallbackList, epCandidate{qualifiedID: opt.Key, provName: pn})
+	}
+
+	if matched, ok := identityMatchProviderOption(results, &animeObj, scope); ok {
+		addFallback(matched)
+	}
+	for _, opt := range rankProviderSearchOptions(results, &animeObj, item.DisplayTitle(), nil) {
+		addFallback(opt)
+		if len(fallbackList) >= 4 {
+			break
+		}
+	}
+
+	for _, c := range fallbackList {
+		subRaw, dubRaw, err := fetchEpisodesPair(c.qualifiedID)
+		if err == nil {
+			return parseEpisodeItems(subRaw, "sub"), parseEpisodeItems(dubRaw, "dub"), c.qualifiedID, c.provName, nil
+		}
+		lastErr, lastID, lastProv = err, c.qualifiedID, c.provName
+	}
+
+	if lastErr != nil {
+		return nil, nil, lastID, lastProv, lastErr
+	}
+	return nil, nil, "", "", fmt.Errorf("no provider match found for %q", item.DisplayTitle())
 }
 
 func parseEpisodeItems(raw []string, mode string) []tui.EpisodeItem {
@@ -1880,7 +1953,10 @@ func (b *TUIBridge) Recommendations(ctx context.Context) (string, []tui.AnimeIte
 	}
 	rctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	return SourceHomepageRecommendations(rctx, b.LoadSources().Sources, sharedHTTPClient)
+	if src, items := SourceHomepageRecommendations(rctx, b.LoadSources().Sources, sharedHTTPClient); len(items) > 0 {
+		return src, items
+	}
+	return FetchAniListTrendingHomepage(rctx, HideMatureContentEnabled(b.config), sharedHTTPClient)
 }
 
 func animeFromTUIItem(item tui.AnimeItem) Anime {
