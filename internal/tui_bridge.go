@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -449,6 +450,136 @@ func isUnreleasedAnimeStatus(status string) bool {
 
 func (b *TUIBridge) SearchTracked(ctx context.Context, query string) ([]tui.AnimeItem, error) {
 	hideMature := HideMatureContentEnabled(b.config)
+	if EffectiveMetadataSource(b.config) == "myanimelist" {
+		if malItems, err := b.searchMyAnimeList(ctx, query, hideMature); err == nil && len(malItems) > 0 {
+			return malItems, nil
+		}
+	}
+	return b.searchAniList(ctx, query, hideMature)
+}
+
+func (b *TUIBridge) searchMyAnimeList(ctx context.Context, query string, hideMature bool) ([]tui.AnimeItem, error) {
+	u := fmt.Sprintf("%s/anime?q=%s&limit=20", strings.TrimRight(jikanBaseURL, "/"), url.QueryEscape(strings.TrimSpace(query)))
+	if hideMature {
+		u += "&sfw=true"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := jikanHTTPClient().Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("MyAnimeList search HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil, err
+	}
+	var parsed struct {
+		Data []struct {
+			MalID         int     `json:"mal_id"`
+			Title         string  `json:"title"`
+			TitleEnglish  string  `json:"title_english"`
+			TitleJapanese string  `json:"title_japanese"`
+			Type          string  `json:"type"`
+			Episodes      int     `json:"episodes"`
+			Status        string  `json:"status"`
+			Rating        string  `json:"rating"`
+			Score         float64 `json:"score"`
+			Year          int     `json:"year"`
+			Aired         struct {
+				Prop struct {
+					From struct {
+						Year int `json:"year"`
+					} `json:"from"`
+				} `json:"prop"`
+			} `json:"aired"`
+			Season   string `json:"season"`
+			Synopsis string `json:"synopsis"`
+			Images   struct {
+				JPG struct {
+					LargeImageURL string `json:"large_image_url"`
+					ImageURL      string `json:"image_url"`
+				} `json:"jpg"`
+			} `json:"images"`
+			Genres  []struct{ Name string `json:"name"` } `json:"genres"`
+			Studios []struct{ Name string `json:"name"` } `json:"studios"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return nil, err
+	}
+	lang := "english"
+	if b.config != nil {
+		lang = NormalizeAnimeNameLanguage(b.config.AnimeNameLanguage)
+	}
+	items := make([]tui.AnimeItem, 0, len(parsed.Data))
+	for _, m := range parsed.Data {
+		if strings.EqualFold(strings.TrimSpace(m.Status), "Not yet aired") {
+			continue
+		}
+		genres := make([]string, 0, len(m.Genres))
+		for _, g := range m.Genres {
+			if g.Name != "" {
+				genres = append(genres, g.Name)
+			}
+		}
+		isAdult := strings.Contains(strings.ToLower(m.Rating), "rx")
+		if hideMature && IsMatureContent(isAdult, m.Rating, genres) {
+			continue
+		}
+		studios := make([]string, 0, len(m.Studios))
+		for _, s := range m.Studios {
+			if s.Name != "" {
+				studios = append(studios, s.Name)
+			}
+		}
+		eng := strings.TrimSpace(m.TitleEnglish)
+		rom := strings.TrimSpace(m.Title)
+		disp := eng
+		if lang == "romaji" || disp == "" {
+			disp = rom
+		}
+		if disp == "" {
+			disp = eng
+		}
+		coverURL := m.Images.JPG.LargeImageURL
+		if coverURL == "" {
+			coverURL = m.Images.JPG.ImageURL
+		}
+		yr := m.Year
+		if yr <= 0 {
+			yr = m.Aired.Prop.From.Year
+		}
+		items = append(items, tui.AnimeItem{
+			ID:             fmt.Sprintf("mal:%d", m.MalID),
+			MalID:          m.MalID,
+			Title:          disp,
+			EnglishTitle:   eng,
+			RomajiTitle:    rom,
+			CoverURL:       coverURL,
+			TotalEpisodes:  m.Episodes,
+			CommunityScore: m.Score,
+			Format:         m.Type,
+			Status:         m.Status,
+			Rating:         m.Rating,
+			Year:           yr,
+			Season:         strings.ToUpper(m.Season),
+			Genres:         genres,
+			Studios:        studios,
+			Description:    m.Synopsis,
+			IsAdult:        isAdult,
+		})
+	}
+	return items, nil
+}
+
+func (b *TUIBridge) searchAniList(ctx context.Context, query string, hideMature bool) ([]tui.AnimeItem, error) {
 	gql := `query ($search: String, $isAdult: Boolean) {
 		Page(page: 1, perPage: 20) {
 			media(search: $search, type: ANIME, isAdult: $isAdult, status_not_in: [NOT_YET_RELEASED, CANCELLED], sort: SEARCH_MATCH) {

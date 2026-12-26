@@ -19,7 +19,9 @@
     isAndroid: false,
     playbackRate: 1,
     subtitlesEnabled: true,
-    searchMode: "anilist",
+    searchBackend: (() => {
+      try { return localStorage.getItem("kaidy-web-search-backend") || ""; } catch { return ""; }
+    })(),
     searchSort: (() => {
       try { return localStorage.getItem("kaidy-web-search-sort") || "relevance"; } catch { return "relevance"; }
     })(),
@@ -1669,6 +1671,34 @@
       form.appendChild(row);
     });
 
+    // Search Backend preference (Auto / AniList / MyAnimeList / Direct Sources)
+    const backendRow = document.createElement("div");
+    backendRow.className = "pref-row";
+    const curBackend = state.searchBackend === "providers"
+      ? "providers"
+      : (state.settings.MetadataSource || "auto").toLowerCase();
+    const backendOpts = [
+      ["auto", "Auto (AniList / Tracker)"],
+      ["anilist", "AniList"],
+      ["myanimelist", "MyAnimeList"],
+      ["providers", "Direct Sources"],
+    ];
+    backendRow.innerHTML = `<label>Search Backend</label><select>${backendOpts.map(([v, lbl]) => `<option value="${v}" ${v === curBackend ? "selected" : ""}>${lbl}</option>`).join("")}</select>`;
+    backendRow.querySelector("select").onchange = (e) => {
+      const val = e.target.value;
+      const lbl = e.target.options[e.target.selectedIndex].text;
+      if (val === "providers") {
+        state.searchBackend = "providers";
+        try { localStorage.setItem("kaidy-web-search-backend", "providers"); } catch {}
+        showToast(`Search Backend → ${lbl}`);
+      } else {
+        state.searchBackend = val;
+        try { localStorage.removeItem("kaidy-web-search-backend"); } catch {}
+        saveSettings({ MetadataSource: val }, `Search Backend → ${lbl}`);
+      }
+    };
+    form.appendChild(backendRow);
+
     // Default Search Sort preference (persisted locally per device)
     const sortRow = document.createElement("div");
     sortRow.className = "pref-row";
@@ -1694,19 +1724,15 @@
     document.querySelectorAll(".nav-pill, .dock-btn").forEach((b) => { b.onclick = () => switchView(b.dataset.view); });
     document.querySelectorAll("[data-jump]").forEach((b) => { b.onclick = () => switchView(b.dataset.jump); });
 
-    $("#search-mode-btn").onclick = () => {
-      state.searchMode = state.searchMode === "anilist" ? "providers" : "anilist";
-      $("#search-mode-btn").textContent = state.searchMode === "anilist" ? "AniList" : "Sources";
-    };
-
     $("#search-form").onsubmit = async (e) => {
       e.preventDefault();
       const q = $("#search-input").value.trim();
       if (!q) return;
       switchView("home");
       $("#main-grid-title").textContent = `Searching "${q}"...`;
+      const modeParam = state.searchBackend === "providers" ? "providers" : "catalog";
       try {
-        const res = await api(`/api/search?q=${encodeURIComponent(q)}&mode=${state.searchMode}`);
+        const res = await api(`/api/search?q=${encodeURIComponent(q)}&mode=${modeParam}`);
         state.searchItems = res.items || [];
         state.searchQuery = q;
         renderHome();
