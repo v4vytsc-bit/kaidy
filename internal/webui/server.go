@@ -44,6 +44,12 @@ type cachedSkip struct {
 	fetchedAt time.Time
 }
 
+type cachedServerProbe struct {
+	providers  []string
+	byProvider map[string]ResolvedPlayback
+	fetchedAt  time.Time
+}
+
 // Server serves Kaidy's embedded Anikoto-style streaming web app and local HLS/MP4 proxy on localhost.
 type Server struct {
 	backend    Backend
@@ -54,9 +60,10 @@ type Server struct {
 	shutdownCh chan struct{}
 	closeOnce  sync.Once
 
-	cacheMu      sync.RWMutex
-	detailsCache map[string]cachedDetails
-	skipCache    map[string]cachedSkip
+	cacheMu          sync.RWMutex
+	detailsCache     map[string]cachedDetails
+	skipCache        map[string]cachedSkip
+	serverProbeCache map[string]cachedServerProbe
 }
 
 // NewServer creates a ready-to-serve Web UI server bound to backend.
@@ -65,12 +72,13 @@ func NewServer(backend Backend, client *http.Client) (*Server, error) {
 		return nil, fmt.Errorf("nil webui backend")
 	}
 	s := &Server{
-		backend:      backend,
-		proxy:        newStreamProxy(client),
-		mux:          http.NewServeMux(),
-		shutdownCh:   make(chan struct{}),
-		detailsCache: make(map[string]cachedDetails, 32),
-		skipCache:    make(map[string]cachedSkip, 64),
+		backend:          backend,
+		proxy:            newStreamProxy(client),
+		mux:              http.NewServeMux(),
+		shutdownCh:       make(chan struct{}),
+		detailsCache:     make(map[string]cachedDetails, 32),
+		skipCache:        make(map[string]cachedSkip, 64),
+		serverProbeCache: make(map[string]cachedServerProbe, 32),
 	}
 	if err := s.registerRoutes(); err != nil {
 		return nil, err
@@ -105,6 +113,7 @@ func (s *Server) registerRoutes() error {
 	s.mux.HandleFunc("/api/library", s.handleLibrary)
 	s.mux.HandleFunc("/api/anime/details", s.handleAnimeDetails)
 	s.mux.HandleFunc("/api/stream/resolve", s.guardPOST(s.handleResolveStream))
+	s.mux.HandleFunc("/api/stream/servers", s.guardPOST(s.handleProbeServers))
 	s.mux.HandleFunc("/api/aniskip", s.handleAniSkip)
 	s.mux.HandleFunc("/api/play/external", s.guardPOST(s.handlePlayExternal))
 	s.mux.HandleFunc("/api/progress", s.guardPOST(s.handleUpdateProgress))
@@ -370,6 +379,10 @@ func (s *Server) handleAnimeDetails(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, payload)
 }
 
+func serverProbeKey(item tui.AnimeItem, ep int, mode string) string {
+	return fmt.Sprintf("%d|%d|%s|%d|%s", item.AnilistID, item.MalID, strings.ToLower(strings.TrimSpace(item.DisplayTitle())), ep, strings.ToLower(strings.TrimSpace(mode)))
+}
+
 func (s *Server) handleResolveStream(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Anime    tui.AnimeItem `json:"anime"`
@@ -388,18 +401,37 @@ func (s *Server) handleResolveStream(w http.ResponseWriter, r *http.Request) {
 	if req.Mode != "dub" {
 		req.Mode = "sub"
 	}
-	if prov := strings.TrimSpace(req.Provider); prov != "" {
-		req.Anime.ProviderName = prov
+	requestedProv := strings.TrimSpace(req.Provider)
+	if requestedProv != "" {
+		req.Anime.ProviderName = requestedProv
 		req.Anime.ProviderID = ""
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
-	defer cancel()
+	probeKey := serverProbeKey(req.Anime, req.Episode, req.Mode)
+	var (
+		resolved ResolvedPlayback
+		err      error
+		fromHit  bool
+	)
+	if requestedProv != "" {
+		s.cacheMu.RLock()
+		if hit, ok := s.serverProbeCache[probeKey]; ok && time.Since(hit.fetchedAt) < 10*time.Minute {
+			if cachedRes, found := hit.byProvider[strings.ToLower(requestedProv)]; found && len(cachedRes.Streams) > 0 {
+				resolved = cachedRes
+				fromHit = true
+			}
+		}
+		s.cacheMu.RUnlock()
+	}
 
-	resolved, err := s.backend.ResolveEpisodePlayback(ctx, req.Anime, req.Episode, req.Mode, req.Quality)
-	if err != nil {
-		writeJSONError(w, http.StatusBadGateway, err.Error())
-		return
+	if !fromHit {
+		ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+		defer cancel()
+		resolved, err = s.backend.ResolveEpisodePlayback(ctx, req.Anime, req.Episode, req.Mode, req.Quality)
+		if err != nil {
+			writeJSONError(w, http.StatusBadGateway, err.Error())
+			return
+		}
 	}
 
 	type proxiedStream struct {
@@ -428,35 +460,131 @@ func (s *Server) handleResolveStream(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	srcState := s.backend.LoadSources()
-	availProviders := make([]string, 0, len(srcState.Sources)+1)
+	// Only return providers already verified as working for this specific anime & episode.
+	verifiedProviders := []string{}
 	seenProv := make(map[string]bool)
-	if activeP := strings.TrimSpace(resolved.ProviderName); activeP != "" {
-		availProviders = append(availProviders, activeP)
-		seenProv[strings.ToLower(activeP)] = true
-	}
-	for _, src := range srcState.Sources {
-		if !src.Enabled {
-			continue
-		}
-		name := strings.TrimSpace(src.Name)
+	addProv := func(name string) {
+		name = strings.TrimSpace(name)
 		low := strings.ToLower(name)
 		if name == "" || seenProv[low] {
-			continue
+			return
 		}
 		seenProv[low] = true
-		availProviders = append(availProviders, name)
+		verifiedProviders = append(verifiedProviders, name)
 	}
+	addProv(resolved.ProviderName)
+	s.cacheMu.RLock()
+	if hit, ok := s.serverProbeCache[probeKey]; ok && time.Since(hit.fetchedAt) < 10*time.Minute {
+		for _, p := range hit.providers {
+			addProv(p)
+		}
+	}
+	s.cacheMu.RUnlock()
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"providerId":   resolved.ProviderID,
 		"providerName": resolved.ProviderName,
-		"providers":    availProviders,
+		"providers":    verifiedProviders,
 		"mode":         resolved.Mode,
 		"episode":      resolved.Episode,
 		"selectedIdx":  resolved.SelectedIdx,
 		"streams":      proxied,
 	})
+}
+
+func (s *Server) handleProbeServers(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Anime          tui.AnimeItem `json:"anime"`
+		Episode        int           `json:"episode"`
+		Mode           string        `json:"mode"`
+		Quality        string        `json:"quality"`
+		ActiveProvider string        `json:"activeProvider"`
+	}
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if req.Episode < 1 {
+		req.Episode = 1
+	}
+	if req.Mode != "dub" {
+		req.Mode = "sub"
+	}
+
+	probeKey := serverProbeKey(req.Anime, req.Episode, req.Mode)
+	s.cacheMu.RLock()
+	if hit, ok := s.serverProbeCache[probeKey]; ok && time.Since(hit.fetchedAt) < 10*time.Minute {
+		provs := append([]string(nil), hit.providers...)
+		s.cacheMu.RUnlock()
+		writeJSON(w, http.StatusOK, map[string]any{"providers": provs})
+		return
+	}
+	s.cacheMu.RUnlock()
+
+	srcState := s.backend.LoadSources()
+	activeLow := strings.ToLower(strings.TrimSpace(req.ActiveProvider))
+	candidates := make([]string, 0, len(srcState.Sources))
+	for _, src := range srcState.Sources {
+		if !src.Enabled {
+			continue
+		}
+		name := strings.TrimSpace(src.Name)
+		if name == "" || strings.ToLower(name) == activeLow {
+			continue
+		}
+		candidates = append(candidates, name)
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	type probeOut struct {
+		name string
+		res  ResolvedPlayback
+		ok   bool
+	}
+	results := make([]probeOut, len(candidates))
+	var wg sync.WaitGroup
+	for i, name := range candidates {
+		wg.Add(1)
+		go func(idx int, pName string) {
+			defer wg.Done()
+			item := req.Anime
+			item.ProviderName = pName
+			item.ProviderID = ""
+			res, err := s.backend.ResolveEpisodePlayback(ctx, item, req.Episode, req.Mode, req.Quality)
+			if err == nil && len(res.Streams) > 0 && strings.EqualFold(strings.TrimSpace(res.ProviderName), pName) {
+				results[idx] = probeOut{name: pName, res: res, ok: true}
+			}
+		}(i, name)
+	}
+	wg.Wait()
+
+	working := make([]string, 0, len(candidates)+1)
+	byProv := make(map[string]ResolvedPlayback, len(candidates))
+	if ap := strings.TrimSpace(req.ActiveProvider); ap != "" {
+		working = append(working, ap)
+	}
+	for _, out := range results {
+		if !out.ok {
+			continue
+		}
+		working = append(working, out.name)
+		byProv[strings.ToLower(out.name)] = out.res
+	}
+
+	s.cacheMu.Lock()
+	if len(s.serverProbeCache) >= 64 {
+		s.serverProbeCache = make(map[string]cachedServerProbe, 32)
+	}
+	s.serverProbeCache[probeKey] = cachedServerProbe{
+		providers:  working,
+		byProvider: byProv,
+		fetchedAt:  time.Now(),
+	}
+	s.cacheMu.Unlock()
+
+	writeJSON(w, http.StatusOK, map[string]any{"providers": working})
 }
 
 func (s *Server) handleAniSkip(w http.ResponseWriter, r *http.Request) {
@@ -797,6 +925,7 @@ func (s *Server) handleSources(w http.ResponseWriter, r *http.Request) {
 		}
 		s.cacheMu.Lock()
 		s.detailsCache = make(map[string]cachedDetails, 32)
+		s.serverProbeCache = make(map[string]cachedServerProbe, 32)
 		s.cacheMu.Unlock()
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":      true,

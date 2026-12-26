@@ -45,6 +45,7 @@
       streamIdx: 0,
       providers: [],
       activeProvider: "",
+      serverProbeSeq: 0,
       skipTimes: {},
       markedCurrent: false,
       hasSubtitles: false,
@@ -620,6 +621,7 @@
         return;
       }
       playSelectedStream(state.watch.streamIdx);
+      probeWorkingServers(epNo, state.watch.audio, state.watch.activeProvider);
     } catch (err) {
       showPlayerOverlay(
         state.isAndroid
@@ -628,6 +630,30 @@
         true
       );
     }
+  }
+
+  async function probeWorkingServers(epNo, mode, activeProvider) {
+    const seq = ++state.watch.serverProbeSeq;
+    const anime = state.watch.anime;
+    if (!anime) return;
+    try {
+      const res = await api("/api/stream/servers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          anime,
+          episode: epNo,
+          mode,
+          quality: state.settings.StreamQuality || "best",
+          activeProvider: activeProvider || "",
+        }),
+      });
+      if (seq !== state.watch.serverProbeSeq || state.view !== "watch" || state.watch.episode !== epNo || state.watch.audio !== mode) return;
+      if (Array.isArray(res.providers)) {
+        state.watch.providers = res.providers;
+        renderServerPills();
+      }
+    } catch {}
   }
 
   function renderServerPills() {
