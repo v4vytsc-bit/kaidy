@@ -45,7 +45,9 @@
       streamIdx: 0,
       providers: [],
       activeProvider: "",
+      preferredProvider: "",
       serverProbeSeq: 0,
+      probedAnimeKey: "",
       skipTimes: {},
       markedCurrent: false,
       hasSubtitles: false,
@@ -416,6 +418,10 @@
     state.watch.subEps = [];
     state.watch.dubEps = [];
     state.watch.streams = [];
+    state.watch.providers = [];
+    state.watch.activeProvider = "";
+    state.watch.preferredProvider = "";
+    state.watch.probedAnimeKey = "";
     state.watch.skipTimes = {};
     state.watch.markedCurrent = false;
     state.watch.rangeIdx = 0;
@@ -490,7 +496,11 @@
     `;
     wrap.querySelectorAll(".pill").forEach((btn) => {
       btn.onclick = () => {
+        if (state.watch.audio === btn.dataset.audio) return;
         state.watch.audio = btn.dataset.audio;
+        state.watch.providers = [];
+        state.watch.probedAnimeKey = "";
+        state.watch.preferredProvider = "";
         renderAudioPills();
         renderEpisodePanel();
         loadEpisodeStream(state.watch.episode);
@@ -576,32 +586,64 @@
     state.watch.skipTimes = {};
     $("#skip-btn").hidden = true;
     if (!opts.quiet) renderEpisodePanel();
+
+    const targetProvider = opts.provider !== undefined
+      ? opts.provider
+      : (state.watch.preferredProvider || "");
+
     showPlayerOverlay(
-      opts.provider
-        ? `Switching to ${opts.provider} (Episode ${epNo})...`
+      targetProvider
+        ? `Loading ${targetProvider} (Episode ${epNo})...`
         : `Resolving Episode ${epNo} (${state.watch.audio.toUpperCase()})...`
     );
 
+    const resolveWith = async (provName) => api("/api/stream/resolve", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        anime: state.watch.anime,
+        episode: epNo,
+        mode: state.watch.audio,
+        quality: state.settings.StreamQuality || "best",
+        provider: provName || "",
+      }),
+    });
+
     try {
-      const [streamRes, skipRes] = await Promise.all([
-        api("/api/stream/resolve", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            anime: state.watch.anime,
-            episode: epNo,
-            mode: state.watch.audio,
-            quality: state.settings.StreamQuality || "best",
-            provider: opts.provider || "",
-          }),
-        }),
-        api(`/api/aniskip?malId=${state.watch.anime.MalID || 0}&anilistId=${state.watch.anime.AnilistID || 0}&episode=${epNo}`).catch(() => ({})),
-      ]);
+      const skipPromise = api(`/api/aniskip?malId=${state.watch.anime.MalID || 0}&anilistId=${state.watch.anime.AnilistID || 0}&episode=${epNo}`).catch(() => ({}));
+      let streamRes;
+      try {
+        streamRes = await resolveWith(targetProvider);
+      } catch (provErr) {
+        // If user's sticky preferred server lacks this episode, fall back to Auto Stack cleanly.
+        if (targetProvider && opts.provider === undefined) {
+          state.watch.preferredProvider = "";
+          streamRes = await resolveWith("");
+        } else {
+          throw provErr;
+        }
+      }
+      const skipRes = await skipPromise;
 
       state.watch.streams = streamRes.streams || [];
       state.watch.streamIdx = streamRes.selectedIdx || 0;
-      state.watch.providers = streamRes.providers || [];
       state.watch.activeProvider = streamRes.providerName || "";
+
+      // Merge any newly confirmed providers into the stable list without shrinking or reordering existing working servers.
+      const incoming = Array.isArray(streamRes.providers) ? streamRes.providers : [];
+      const curList = state.watch.providers.slice();
+      const seen = new Set(curList.map((p) => p.toLowerCase()));
+      for (const p of incoming) {
+        if (p && !seen.has(p.toLowerCase())) {
+          seen.add(p.toLowerCase());
+          curList.push(p);
+        }
+      }
+      if (state.watch.activeProvider && !seen.has(state.watch.activeProvider.toLowerCase())) {
+        curList.push(state.watch.activeProvider);
+      }
+      state.watch.providers = curList;
+
       state.watch.skipTimes = skipRes || {};
       if (streamRes.providerName) $("#watch-provider-pill").textContent = streamRes.providerName;
       renderServerPills();
@@ -615,7 +657,10 @@
         return;
       }
       playSelectedStream(state.watch.streamIdx);
-      probeWorkingServers(epNo, state.watch.audio, state.watch.activeProvider);
+      const animeModeKey = `${animeTitle(state.watch.anime)}::${state.watch.audio}`;
+      if (state.watch.probedAnimeKey !== animeModeKey) {
+        probeWorkingServers(epNo, state.watch.audio, state.watch.activeProvider, animeModeKey);
+      }
     } catch (err) {
       showPlayerOverlay(
         state.isAndroid
@@ -626,7 +671,7 @@
     }
   }
 
-  async function probeWorkingServers(epNo, mode, activeProvider) {
+  async function probeWorkingServers(epNo, mode, activeProvider, animeModeKey) {
     const seq = ++state.watch.serverProbeSeq;
     const anime = state.watch.anime;
     if (!anime) return;
@@ -642,9 +687,21 @@
           activeProvider: activeProvider || "",
         }),
       });
-      if (seq !== state.watch.serverProbeSeq || state.view !== "watch" || state.watch.episode !== epNo || state.watch.audio !== mode) return;
-      if (Array.isArray(res.providers)) {
-        state.watch.providers = res.providers;
+      if (seq !== state.watch.serverProbeSeq || state.view !== "watch" || state.watch.audio !== mode) return;
+      if (Array.isArray(res.providers) && res.providers.length) {
+        state.watch.probedAnimeKey = animeModeKey;
+        const merged = [];
+        const seen = new Set();
+        for (const p of res.providers) {
+          if (p && !seen.has(p.toLowerCase())) {
+            seen.add(p.toLowerCase());
+            merged.push(p);
+          }
+        }
+        if (state.watch.activeProvider && !seen.has(state.watch.activeProvider.toLowerCase())) {
+          merged.push(state.watch.activeProvider);
+        }
+        state.watch.providers = merged;
         renderServerPills();
       }
     } catch {}
@@ -653,31 +710,52 @@
   function renderServerPills() {
     const wrap = $("#server-pills");
     wrap.innerHTML = "";
-    state.watch.streams.forEach((st, i) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = `pill ${i === state.watch.streamIdx ? "active" : ""}`;
-      btn.textContent = st.label;
-      btn.onclick = () => playSelectedStream(i);
-      wrap.appendChild(btn);
-    });
     const activeLow = (state.watch.activeProvider || "").toLowerCase();
-    const otherProviders = (state.watch.providers || []).filter((p) => p && p.toLowerCase() !== activeLow);
-    otherProviders.forEach((pName) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "pill";
-      btn.textContent = pName;
-      btn.title = `Switch server to ${pName}`;
-      btn.onclick = () => {
-        const vid = $("#video-player");
-        if (vid && vid.currentTime > 5 && state.watch.anime) {
-          savePosition(state.watch.anime, state.watch.episode, vid.currentTime);
-        }
-        loadEpisodeStream(state.watch.episode, { provider: pName });
-      };
-      wrap.appendChild(btn);
+    const list = state.watch.providers.length
+      ? state.watch.providers
+      : (state.watch.activeProvider ? [state.watch.activeProvider] : []);
+
+    // Render servers in their fixed stable order; expand active server's stream pills in-place!
+    let renderedActive = false;
+    list.forEach((pName) => {
+      if (pName.toLowerCase() === activeLow && state.watch.streams.length) {
+        renderedActive = true;
+        state.watch.streams.forEach((st, i) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = `pill ${i === state.watch.streamIdx ? "active" : ""}`;
+          btn.textContent = st.label;
+          btn.onclick = () => playSelectedStream(i);
+          wrap.appendChild(btn);
+        });
+      } else {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "pill";
+        btn.textContent = pName;
+        btn.title = `Switch server to ${pName}`;
+        btn.onclick = () => {
+          const vid = $("#video-player");
+          if (vid && vid.currentTime > 5 && state.watch.anime) {
+            savePosition(state.watch.anime, state.watch.episode, vid.currentTime);
+          }
+          state.watch.preferredProvider = pName;
+          loadEpisodeStream(state.watch.episode, { provider: pName });
+        };
+        wrap.appendChild(btn);
+      }
     });
+
+    if (!renderedActive) {
+      state.watch.streams.forEach((st, i) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `pill ${i === state.watch.streamIdx ? "active" : ""}`;
+        btn.textContent = st.label;
+        btn.onclick = () => playSelectedStream(i);
+        wrap.appendChild(btn);
+      });
+    }
   }
 
   function parseVTTTimestamp(ts) {

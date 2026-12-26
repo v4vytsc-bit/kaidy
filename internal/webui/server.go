@@ -460,7 +460,8 @@ func (s *Server) handleResolveStream(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	// Only return providers already verified as working for this specific anime & episode.
+	// Only return providers already verified as working for this specific anime & episode,
+	// preserving their stable probe order so pills never jump around when switching servers.
 	verifiedProviders := []string{}
 	seenProv := make(map[string]bool)
 	addProv := func(name string) {
@@ -472,7 +473,6 @@ func (s *Server) handleResolveStream(w http.ResponseWriter, r *http.Request) {
 		seenProv[low] = true
 		verifiedProviders = append(verifiedProviders, name)
 	}
-	addProv(resolved.ProviderName)
 	s.cacheMu.RLock()
 	if hit, ok := s.serverProbeCache[probeKey]; ok && time.Since(hit.fetchedAt) < 10*time.Minute {
 		for _, p := range hit.providers {
@@ -480,6 +480,7 @@ func (s *Server) handleResolveStream(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.cacheMu.RUnlock()
+	addProv(resolved.ProviderName)
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"providerId":   resolved.ProviderID,
