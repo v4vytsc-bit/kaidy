@@ -96,7 +96,6 @@ type KaidyConfig struct {
 	UIScale                      string `config:"UIScale"`
 	StartTab                     string `config:"StartTab"`
 	DefaultMode                  string `config:"DefaultMode"`
-	ModernUI                     bool   `config:"-"`
 	WebUI                        bool   `config:"-"`
 }
 
@@ -907,28 +906,19 @@ func PopulateConfig(configMap map[string]string) KaidyConfig {
 	} else {
 		config.DefaultMode = NormalizeDefaultMode(config.DefaultMode)
 		switch config.DefaultMode {
-		case "mui":
-			config.ModernUI = true
-			config.WebUI = false
-			config.RofiSelection = false
-			config.ClassicTUI = false
 		case "web":
-			config.ModernUI = false
 			config.WebUI = true
 			config.RofiSelection = false
 			config.ClassicTUI = false
 		case "rofi":
-			config.ModernUI = false
 			config.WebUI = false
 			config.RofiSelection = true
 			config.ClassicTUI = false
 		case "classic":
-			config.ModernUI = false
 			config.WebUI = false
 			config.RofiSelection = false
 			config.ClassicTUI = true
 		default:
-			config.ModernUI = false
 			config.WebUI = false
 			config.RofiSelection = false
 			config.ClassicTUI = false
@@ -1009,11 +999,9 @@ func NormalizeUIScale(value string) string {
 	}
 }
 
-// NormalizeDefaultMode normalizes DefaultMode into "tui", "mui", "web", "rofi", or "classic".
+// NormalizeDefaultMode normalizes DefaultMode into "tui", "web", "rofi", or "classic".
 func NormalizeDefaultMode(value string) string {
 	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "mui", "modern":
-		return "mui"
 	case "web", "webui":
 		return "web"
 	case "rofi":

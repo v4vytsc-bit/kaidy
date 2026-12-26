@@ -1492,14 +1492,14 @@ var settingsRows = []settingRow{
 	{
 		label:       "Default Launch Mode",
 		category:    "Appearance",
-		description: "Interface opened when running kaidy with no mode flag: tui (dashboard), mui (modern terminal UI), web (local streaming web app), rofi (launcher), or classic (compact list). Override anytime with -tui, -mui, -web, -rofi, or -classic.",
-		hint:        "← / → or Enter to switch (tui / mui / web / rofi / classic)",
+		description: "Interface opened when running kaidy with no mode flag: tui (dashboard), web (local streaming web app), rofi (launcher), or classic (compact list). Override anytime with -tui, -web, -rofi, or -classic.",
+		hint:        "← / → or Enter to switch (tui / web / rofi / classic)",
 		value:       func(s SettingsState) string { return normalizeSettingsDefaultMode(s.DefaultMode) },
 		apply: func(s *SettingsState) {
-			s.DefaultMode = cycleOption(normalizeSettingsDefaultMode(s.DefaultMode), []string{"tui", "mui", "web", "rofi", "classic"}, 1, "tui")
+			s.DefaultMode = cycleOption(normalizeSettingsDefaultMode(s.DefaultMode), []string{"tui", "web", "rofi", "classic"}, 1, "tui")
 		},
 		step: func(s *SettingsState, dir int) {
-			s.DefaultMode = cycleOption(normalizeSettingsDefaultMode(s.DefaultMode), []string{"tui", "mui", "web", "rofi", "classic"}, dir, "tui")
+			s.DefaultMode = cycleOption(normalizeSettingsDefaultMode(s.DefaultMode), []string{"tui", "web", "rofi", "classic"}, dir, "tui")
 		},
 	},
 	{
@@ -3159,8 +3159,6 @@ func normalizeSettingsUIScale(v string) string {
 
 func normalizeSettingsDefaultMode(v string) string {
 	switch strings.ToLower(strings.TrimSpace(v)) {
-	case "mui", "modern":
-		return "mui"
 	case "web", "webui":
 		return "web"
 	case "rofi":

@@ -16,7 +16,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/v4vytsc-bit/kaidy/internal"
 	"github.com/v4vytsc-bit/kaidy/internal/desktop"
-	"github.com/v4vytsc-bit/kaidy/internal/mui"
 	"github.com/v4vytsc-bit/kaidy/internal/theme"
 	"github.com/v4vytsc-bit/kaidy/internal/tui"
 	"golang.org/x/term"
@@ -467,13 +466,7 @@ sessionLoop:
 			returnSnap := pendingReturnView
 			pendingReturnView = nil
 			for !selectedPlay {
-				var action tui.ActionResult
-				var runErr error
-				if userKaidyConfig.ModernUI {
-					action, runErr = mui.Run(bridge)
-				} else {
-					action, runErr = tui.RunWithSnapshot(bridge, returnSnap)
-				}
+				action, runErr := tui.RunWithSnapshot(bridge, returnSnap)
 				returnSnap = nil
 				if runErr != nil {
 					internal.Log("Dashboard error: " + runErr.Error())

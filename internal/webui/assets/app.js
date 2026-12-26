@@ -670,7 +670,7 @@
     });
 
     const selects = [
-      { key: "DefaultMode", label: "Default Launch Mode", opts: ["tui", "mui", "web", "rofi", "classic"] },
+      { key: "DefaultMode", label: "Default Launch Mode", opts: ["tui", "web", "rofi", "classic"] },
       { key: "StreamQuality", label: "Stream Quality", opts: ["best", "1080p", "720p", "480p", "360p", "worst"] },
       { key: "SubOrDub", label: "Preferred Audio", opts: ["sub", "dub"] },
       { key: "Player", label: "External Video Player", opts: ["mpv", "vlc", "iina"] },

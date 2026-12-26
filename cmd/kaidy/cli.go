@@ -21,7 +21,6 @@ type cliOptions struct {
 	VLC             bool
 	Private         bool
 	TUI             bool
-	MUI             bool
 	Web             bool
 	WebWindow       string
 	Classic         bool
@@ -72,7 +71,6 @@ var validQualities = map[string]bool{
 
 var reservedSubcommandHints = map[string]string{
 	"tui":     "-tui",
-	"mui":     "-mui",
 	"web":     "-web",
 	"rofi":    "-rofi",
 	"classic": "-classic",
@@ -108,7 +106,6 @@ func newKaidyFlagSet(progName string, cfg *internal.KaidyConfig, opts *cliOption
 	fs.BoolVar(&cfg.CheckUpdates, "check-updates", cfg.CheckUpdates, "Check for kaidy updates in the background when idle (true/false)")
 	fs.BoolVar(&cfg.ShowNewEpisodes, "show-new-episodes", cfg.ShowNewEpisodes, "Show new episode indicators in currently watching list (true/false)")
 	fs.BoolVar(&opts.TUI, "tui", false, "Use full multi-pane TUI dashboard (overrides DefaultMode)")
-	fs.BoolVar(&opts.MUI, "mui", false, "Launch Modern UI (Anikoto-style terminal UI; overrides DefaultMode)")
 	fs.BoolVar(&opts.Web, "web", false, "Launch local Web Streaming UI in your browser / app window (overrides DefaultMode)")
 	fs.StringVar(&opts.WebWindow, "web-window", "app", "Window style for -web (app, browser, none)")
 	fs.BoolVar(&opts.Classic, "classic", false, "Use classic compact fuzzy-list TUI instead of the multi-pane dashboard (overrides DefaultMode)")
@@ -311,7 +308,7 @@ func parseAndValidateCLI(progName string, args []string, cfg *internal.KaidyConf
 
 	// Check mutually exclusive flags.
 	modeFlags := []string{}
-	for _, mf := range []string{"tui", "mui", "web", "rofi", "classic"} {
+	for _, mf := range []string{"tui", "web", "rofi", "classic"} {
 		if explicit[mf] {
 			modeFlags = append(modeFlags, "-"+mf)
 		}
@@ -396,63 +393,45 @@ func parseAndValidateCLI(progName string, args []string, cfg *internal.KaidyConf
 	return opts, 0, nil
 }
 
-// applyLaunchMode resolves the effective session mode (ModernUI / WebUI / RofiSelection / ClassicTUI)
-// from cfg.DefaultMode and explicit CLI overrides (-tui, -mui, -web, -rofi, -classic, -no-rofi).
+// applyLaunchMode resolves the effective session mode (WebUI / RofiSelection / ClassicTUI)
+// from cfg.DefaultMode and explicit CLI overrides (-tui, -web, -rofi, -classic, -no-rofi).
 func applyLaunchMode(cfg *internal.KaidyConfig, cli cliOptions, goos string) {
 	if cfg == nil {
 		return
 	}
 	cfg.DefaultMode = internal.NormalizeDefaultMode(cfg.DefaultMode)
 	switch cfg.DefaultMode {
-	case "mui":
-		cfg.ModernUI = true
-		cfg.WebUI = false
-		cfg.RofiSelection = false
-		cfg.ClassicTUI = false
 	case "web":
-		cfg.ModernUI = false
 		cfg.WebUI = true
 		cfg.RofiSelection = false
 		cfg.ClassicTUI = false
 	case "rofi":
-		cfg.ModernUI = false
 		cfg.WebUI = false
 		cfg.RofiSelection = true
 		cfg.ClassicTUI = false
 	case "classic":
-		cfg.ModernUI = false
 		cfg.WebUI = false
 		cfg.RofiSelection = false
 		cfg.ClassicTUI = true
 	default:
-		cfg.ModernUI = false
 		cfg.WebUI = false
 		cfg.RofiSelection = false
 		cfg.ClassicTUI = false
 	}
 
 	if cli.TUI {
-		cfg.ModernUI = false
-		cfg.WebUI = false
-		cfg.RofiSelection = false
-		cfg.ClassicTUI = false
-	} else if cli.MUI {
-		cfg.ModernUI = true
 		cfg.WebUI = false
 		cfg.RofiSelection = false
 		cfg.ClassicTUI = false
 	} else if cli.Web {
-		cfg.ModernUI = false
 		cfg.WebUI = true
 		cfg.RofiSelection = false
 		cfg.ClassicTUI = false
 	} else if cli.Classic {
-		cfg.ModernUI = false
 		cfg.WebUI = false
 		cfg.RofiSelection = false
 		cfg.ClassicTUI = true
 	} else if cli.Rofi {
-		cfg.ModernUI = false
 		cfg.WebUI = false
 		cfg.RofiSelection = true
 		cfg.ClassicTUI = false

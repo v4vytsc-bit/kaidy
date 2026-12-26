@@ -29,7 +29,6 @@ func TestParseAndValidateCLIRejectsInvalidAndConflictingArgs(t *testing.T) {
 		{"leading space dash", []string{" -"}},
 		{"leading space flag", []string{" -rofi"}},
 		{"undashed tui", []string{"tui"}},
-		{"undashed mui", []string{"mui"}},
 		{"undashed web", []string{"web"}},
 		{"undashed rofi", []string{"rofi"}},
 		{"undashed classic", []string{"classic"}},
@@ -54,13 +53,9 @@ func TestParseAndValidateCLIRejectsInvalidAndConflictingArgs(t *testing.T) {
 		{"n huge", []string{"-n", "999999", "Frieren"}},
 		{"n without title", []string{"-n", "5"}},
 		{"n with blank title", []string{"-n", "5", ""}},
-		{"conflict tui mui", []string{"-tui", "-mui"}},
 		{"conflict web tui", []string{"-web", "-tui"}},
-		{"conflict web mui", []string{"-web", "-mui"}},
 		{"conflict web rofi", []string{"-web", "-rofi"}},
 		{"bad web-window", []string{"-web", "-web-window", "invalid"}},
-		{"conflict mui rofi", []string{"-mui", "-rofi"}},
-		{"conflict mui classic", []string{"-mui", "-classic"}},
 		{"conflict tui rofi", []string{"-tui", "-rofi"}},
 		{"conflict tui classic", []string{"-tui", "-classic"}},
 		{"conflict rofi classic", []string{"-rofi", "-classic"}},
@@ -106,7 +101,6 @@ func TestParseAndValidateCLIAcceptsValidFlagsAndHelpClean(t *testing.T) {
 		{"-version"},
 		{"--version"},
 		{"-tui"},
-		{"-mui"},
 		{"-web"},
 		{"-web", "-web-window", "browser"},
 		{"-rofi"},
@@ -134,30 +128,26 @@ func TestDefaultModeConfigAndCLIOverrides(t *testing.T) {
 		cfgMap      map[string]string
 		args        []string
 		goos        string
-		wantMUI     bool
 		wantWeb     bool
 		wantRofi    bool
 		wantClassic bool
 		wantDefault string
 	}{
-		{"default tui", map[string]string{}, nil, "linux", false, false, false, false, "tui"},
-		{"config mui", map[string]string{"DefaultMode": "mui"}, nil, "linux", true, false, false, false, "mui"},
-		{"config web", map[string]string{"DefaultMode": "web"}, nil, "linux", false, true, false, false, "web"},
-		{"config rofi", map[string]string{"DefaultMode": "rofi"}, nil, "linux", false, false, true, false, "rofi"},
-		{"config classic", map[string]string{"DefaultMode": "classic"}, nil, "linux", false, false, false, true, "classic"},
-		{"config tui", map[string]string{"DefaultMode": "tui"}, nil, "linux", false, false, false, false, "tui"},
-		{"legacy rofi fallback", map[string]string{"RofiSelection": "true"}, nil, "linux", false, false, true, false, "rofi"},
-		{"legacy classic fallback", map[string]string{"ClassicTUI": "true"}, nil, "linux", false, false, false, true, "classic"},
-		{"mui overrides config tui", map[string]string{"DefaultMode": "tui"}, []string{"-mui"}, "linux", true, false, false, false, "tui"},
-		{"web overrides config tui", map[string]string{"DefaultMode": "tui"}, []string{"-web"}, "linux", false, true, false, false, "tui"},
-		{"tui overrides config web", map[string]string{"DefaultMode": "web"}, []string{"-tui"}, "linux", false, false, false, false, "web"},
-		{"tui overrides config mui", map[string]string{"DefaultMode": "mui"}, []string{"-tui"}, "linux", false, false, false, false, "mui"},
-		{"tui overrides config rofi", map[string]string{"DefaultMode": "rofi"}, []string{"-tui"}, "linux", false, false, false, false, "rofi"},
-		{"tui overrides config classic", map[string]string{"DefaultMode": "classic"}, []string{"-tui"}, "linux", false, false, false, false, "classic"},
-		{"classic overrides config rofi", map[string]string{"DefaultMode": "rofi"}, []string{"-classic"}, "linux", false, false, false, true, "rofi"},
-		{"rofi overrides config classic", map[string]string{"DefaultMode": "classic"}, []string{"-rofi"}, "linux", false, false, true, false, "classic"},
-		{"no-rofi overrides config rofi", map[string]string{"DefaultMode": "rofi"}, []string{"-no-rofi"}, "linux", false, false, false, false, "rofi"},
-		{"windows disables rofi default", map[string]string{"DefaultMode": "rofi"}, nil, "windows", false, false, false, false, "rofi"},
+		{"default tui", map[string]string{}, nil, "linux", false, false, false, "tui"},
+		{"config web", map[string]string{"DefaultMode": "web"}, nil, "linux", true, false, false, "web"},
+		{"config rofi", map[string]string{"DefaultMode": "rofi"}, nil, "linux", false, true, false, "rofi"},
+		{"config classic", map[string]string{"DefaultMode": "classic"}, nil, "linux", false, false, true, "classic"},
+		{"config tui", map[string]string{"DefaultMode": "tui"}, nil, "linux", false, false, false, "tui"},
+		{"legacy rofi fallback", map[string]string{"RofiSelection": "true"}, nil, "linux", false, true, false, "rofi"},
+		{"legacy classic fallback", map[string]string{"ClassicTUI": "true"}, nil, "linux", false, false, true, "classic"},
+		{"web overrides config tui", map[string]string{"DefaultMode": "tui"}, []string{"-web"}, "linux", true, false, false, "tui"},
+		{"tui overrides config web", map[string]string{"DefaultMode": "web"}, []string{"-tui"}, "linux", false, false, false, "web"},
+		{"tui overrides config rofi", map[string]string{"DefaultMode": "rofi"}, []string{"-tui"}, "linux", false, false, false, "rofi"},
+		{"tui overrides config classic", map[string]string{"DefaultMode": "classic"}, []string{"-tui"}, "linux", false, false, false, "classic"},
+		{"classic overrides config rofi", map[string]string{"DefaultMode": "rofi"}, []string{"-classic"}, "linux", false, false, true, "rofi"},
+		{"rofi overrides config classic", map[string]string{"DefaultMode": "classic"}, []string{"-rofi"}, "linux", false, true, false, "classic"},
+		{"no-rofi overrides config rofi", map[string]string{"DefaultMode": "rofi"}, []string{"-no-rofi"}, "linux", false, false, false, "rofi"},
+		{"windows disables rofi default", map[string]string{"DefaultMode": "rofi"}, nil, "windows", false, false, false, "rofi"},
 	}
 
 	for _, tc := range cases {
@@ -169,10 +159,10 @@ func TestDefaultModeConfigAndCLIOverrides(t *testing.T) {
 				t.Fatalf("parse failed: rc=%d err=%v out=%q", rc, err, out.String())
 			}
 			applyLaunchMode(&cfg, opts, tc.goos)
-			if cfg.ModernUI != tc.wantMUI || cfg.WebUI != tc.wantWeb || cfg.RofiSelection != tc.wantRofi || cfg.ClassicTUI != tc.wantClassic || cfg.DefaultMode != tc.wantDefault {
-				t.Fatalf("got MUI=%v Web=%v Rofi=%v Classic=%v DefaultMode=%q; want MUI=%v Web=%v Rofi=%v Classic=%v DefaultMode=%q",
-					cfg.ModernUI, cfg.WebUI, cfg.RofiSelection, cfg.ClassicTUI, cfg.DefaultMode,
-					tc.wantMUI, tc.wantWeb, tc.wantRofi, tc.wantClassic, tc.wantDefault)
+			if cfg.WebUI != tc.wantWeb || cfg.RofiSelection != tc.wantRofi || cfg.ClassicTUI != tc.wantClassic || cfg.DefaultMode != tc.wantDefault {
+				t.Fatalf("got Web=%v Rofi=%v Classic=%v DefaultMode=%q; want Web=%v Rofi=%v Classic=%v DefaultMode=%q",
+					cfg.WebUI, cfg.RofiSelection, cfg.ClassicTUI, cfg.DefaultMode,
+					tc.wantWeb, tc.wantRofi, tc.wantClassic, tc.wantDefault)
 			}
 		})
 	}

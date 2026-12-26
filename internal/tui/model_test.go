@@ -2061,12 +2061,8 @@ func TestDefaultLaunchModeSettingCycle(t *testing.T) {
 	m.settingsCursor = settingRowIndex(t, "Default Launch Mode")
 
 	m, _ = sendKey(m, "right")
-	if m.settings.DefaultMode != "mui" {
-		t.Fatalf("expected DefaultMode tui -> mui, got %q", m.settings.DefaultMode)
-	}
-	m, _ = sendKey(m, "right")
 	if m.settings.DefaultMode != "web" {
-		t.Fatalf("expected DefaultMode mui -> web, got %q", m.settings.DefaultMode)
+		t.Fatalf("expected DefaultMode tui -> web, got %q", m.settings.DefaultMode)
 	}
 	m, _ = sendKey(m, "right")
 	if m.settings.DefaultMode != "rofi" {
@@ -2080,7 +2076,7 @@ func TestDefaultLaunchModeSettingCycle(t *testing.T) {
 	if m.settings.DefaultMode != "tui" {
 		t.Fatalf("expected DefaultMode classic -> tui, got %q", m.settings.DefaultMode)
 	}
-	if len(b.saved) < 5 || b.saved[len(b.saved)-5].DefaultMode != "mui" || b.saved[len(b.saved)-4].DefaultMode != "web" || b.saved[len(b.saved)-3].DefaultMode != "rofi" || b.saved[len(b.saved)-2].DefaultMode != "classic" || b.saved[len(b.saved)-1].DefaultMode != "tui" {
+	if len(b.saved) < 4 || b.saved[len(b.saved)-4].DefaultMode != "web" || b.saved[len(b.saved)-3].DefaultMode != "rofi" || b.saved[len(b.saved)-2].DefaultMode != "classic" || b.saved[len(b.saved)-1].DefaultMode != "tui" {
 		t.Fatalf("expected DefaultMode changes persisted to backend, got %+v", b.saved)
 	}
 }
