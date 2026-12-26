@@ -476,6 +476,11 @@ Dialogue: 0,0:00:05.00,0:00:06.00,Signs,,0,0,0,,{\p1}m 0 0 l 10 10
 	if strings.Contains(vtt, "m 0 0 l 10 10") {
 		t.Fatalf("expected vector drawing cue to be stripped, got %q", vtt)
 	}
+	vttWithMap := "WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:137261,LOCAL:00:00:00.000\n\n00:02.000 --> 00:04.000\nHi\n"
+	cleaned := convertSubtitleToVTT(vttWithMap)
+	if strings.Contains(cleaned, "X-TIMESTAMP-MAP") || !strings.Contains(cleaned, "00:02.000 --> 00:04.000") {
+		t.Fatalf("expected X-TIMESTAMP-MAP stripped, got %q", cleaned)
+	}
 }
 
 func TestWebUISourcesEndpoints(t *testing.T) {

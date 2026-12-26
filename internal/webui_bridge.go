@@ -142,7 +142,7 @@ func (b *webUIBridge) ResolveEpisodePlayback(ctx context.Context, item tui.Anime
 	// Dub streams usually omit closed captions; borrow the English subtitle track from
 	// the matching Sub episode best-effort so captions work in both Sub and Dub modes.
 	if cfg.SubOrDub == "dub" && !hasAnySub {
-		subURL, subRef := b.fetchFallbackEnglishSubtitle(ctx, cfg, animeObj, title, episode)
+		subURL, subRef := fetchFallbackEnglishSubtitleForAnime(ctx, cfg, animeObj, title, episode)
 		if subURL != "" {
 			for i := range streams {
 				streams[i].SubtitleURL = subURL
@@ -166,7 +166,7 @@ func (b *webUIBridge) ResolveEpisodePlayback(ctx context.Context, item tui.Anime
 	}, nil
 }
 
-func (b *webUIBridge) fetchFallbackEnglishSubtitle(ctx context.Context, baseCfg KaidyConfig, animeObj Anime, title string, episode int) (string, string) {
+func fetchFallbackEnglishSubtitleForAnime(ctx context.Context, baseCfg KaidyConfig, animeObj Anime, title string, episode int) (string, string) {
 	subCfg := baseCfg
 	subCfg.SubOrDub = "sub"
 	subCfg.SubStyle = "soft"

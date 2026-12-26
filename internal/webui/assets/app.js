@@ -41,6 +41,8 @@
       skipTimes: {},
       markedCurrent: false,
       hasSubtitles: false,
+      cues: [],
+      subFetchSeq: 0,
       hls: null,
     },
     dlTimer: null,
@@ -472,6 +474,9 @@
     video.removeAttribute("src");
     video.innerHTML = "";
     video.load();
+    state.watch.cues = [];
+    const subOv = $("#sub-overlay");
+    if (subOv) { subOv.hidden = true; subOv.innerHTML = ""; }
     $("#skip-btn").hidden = true;
     if (!state.isAndroid) {
       fetch("/api/presence", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ active: false }) }).catch(() => {});
@@ -539,12 +544,87 @@
     });
   }
 
+  function parseVTTTimestamp(ts) {
+    const clean = String(ts || "").trim().replace(",", ".");
+    const parts = clean.split(":").map(Number);
+    if (parts.some((n) => !Number.isFinite(n))) return NaN;
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    if (parts.length === 2) return parts[0] * 60 + parts[1];
+    return NaN;
+  }
+
+  function parseWebVTT(raw) {
+    const text = String(raw || "").replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+    const blocks = text.split(/\n{2,}/);
+    const cues = [];
+    const seen = new Set();
+    for (const block of blocks) {
+      const lines = block.split("\n").map((l) => l.trimEnd());
+      const arrowIdx = lines.findIndex((l) => l.includes("-->"));
+      if (arrowIdx < 0) continue;
+      const timing = lines[arrowIdx].split("-->");
+      if (timing.length < 2) continue;
+      const start = parseVTTTimestamp(timing[0].trim().split(/\s+/)[0]);
+      const end = parseVTTTimestamp(timing[1].trim().split(/\s+/)[0]);
+      if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
+      const rawText = lines.slice(arrowIdx + 1).join("\n")
+        .replace(/<[^>]+>/g, "")
+        .replace(/&amp;/g, "&")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;/g, "'")
+        .replace(/&nbsp;/g, " ")
+        .trim();
+      if (!rawText) continue;
+      const key = `${Math.round(start * 10)}|${Math.round(end * 10)}|${rawText}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      cues.push({ start, end, text: rawText });
+    }
+    cues.sort((a, b) => a.start - b.start);
+    return cues;
+  }
+
+  function isNativeVideoFullscreen() {
+    const video = $("#video-player");
+    const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+    return !!(video && (fsEl === video || video.webkitDisplayingFullscreen));
+  }
+
+  function renderSubOverlay(t) {
+    const ov = $("#sub-overlay");
+    if (!ov) return;
+    if (!state.subtitlesEnabled || isNativeVideoFullscreen() || !state.watch.cues.length) {
+      ov.hidden = true;
+      if (ov.childElementCount) ov.innerHTML = "";
+      return;
+    }
+    const active = [];
+    for (let i = 0; i < state.watch.cues.length; i++) {
+      const c = state.watch.cues[i];
+      if (c.start > t) break;
+      if (t >= c.start && t <= c.end) {
+        if (!active.includes(c.text)) active.push(c.text);
+      }
+    }
+    if (!active.length) {
+      ov.hidden = true;
+      if (ov.childElementCount) ov.innerHTML = "";
+      return;
+    }
+    ov.innerHTML = active.map((txt) => `<span class="sub-cue">${esc(txt)}</span>`).join("");
+    ov.hidden = false;
+  }
+
   function syncSubtitleTracks(video, hls) {
     const ccBtn = $("#cc-btn");
     const enabled = !!state.subtitlesEnabled;
     const st = state.watch.streams[state.watch.streamIdx];
     const hasExternal = !!(st && st.subtitleUrl);
-    let foundAny = hasExternal;
+    const hasParsedCues = state.watch.cues.length > 0;
+    const nativeFS = isNativeVideoFullscreen();
+    let foundAny = hasExternal || hasParsedCues;
 
     if (hls && Array.isArray(hls.subtitleTracks) && hls.subtitleTracks.length > 0) {
       foundAny = true;
@@ -587,9 +667,13 @@
       }
       if (targetIdx < 0) targetIdx = 0;
 
+      // Use custom HTML overlay (#sub-overlay) in normal mode to guarantee rendering across
+      // Chromium MSE/hls.js and Android WebView, and switch native <track> to "showing"
+      // inside native <video> fullscreen (or when cues couldn't be fetched directly).
+      const showNative = enabled && (!hasParsedCues || nativeFS);
       tracks.forEach((tr, i) => {
         if (i === targetIdx) {
-          tr.mode = enabled ? "showing" : "hidden";
+          tr.mode = showNative ? "showing" : "hidden";
         } else {
           tr.mode = "disabled";
         }
@@ -608,6 +692,7 @@
         ccBtn.classList.toggle("active", enabled);
       }
     }
+    if (video) renderSubOverlay(video.currentTime || 0);
   }
 
   function playSelectedStream(idx) {
@@ -617,6 +702,10 @@
     if (!st) return;
 
     state.subtitlesEnabled = state.watch.audio === "dub" ? !state.settings.DisableDubSubtitles : true;
+    state.watch.cues = [];
+    const fetchSeq = ++state.watch.subFetchSeq;
+    const subOv = $("#sub-overlay");
+    if (subOv) { subOv.hidden = true; subOv.innerHTML = ""; }
 
     const video = $("#video-player");
     if (state.watch.hls) {
@@ -636,6 +725,15 @@
         track.default = !!state.subtitlesEnabled;
         track.addEventListener("load", () => syncSubtitleTracks(video, state.watch.hls));
         video.appendChild(track);
+
+        fetch(st.subtitleUrl)
+          .then((r) => (r.ok ? r.text() : ""))
+          .then((vtt) => {
+            if (fetchSeq !== state.watch.subFetchSeq || !vtt) return;
+            state.watch.cues = parseWebVTT(vtt);
+            syncSubtitleTracks(video, state.watch.hls);
+          })
+          .catch(() => {});
       }
       syncSubtitleTracks(video, state.watch.hls);
       setTimeout(() => syncSubtitleTracks(video, state.watch.hls), 300);
@@ -1695,8 +1793,12 @@
     skipBtn.onclick = () => { if (activeSkipEnd > 0) video.currentTime = activeSkipEnd; skipBtn.hidden = true; };
 
     let lastPosSave = 0;
+    video.onseeked = () => renderSubOverlay(video.currentTime || 0);
+    document.addEventListener("fullscreenchange", () => syncSubtitleTracks(video, state.watch.hls));
+    document.addEventListener("webkitfullscreenchange", () => syncSubtitleTracks(video, state.watch.hls));
     video.ontimeupdate = () => {
       const t = video.currentTime || 0;
+      renderSubOverlay(t);
       const dur = video.duration || 0;
       const now = Date.now();
       if (dur > 30 && state.watch.anime) {

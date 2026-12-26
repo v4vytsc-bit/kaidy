@@ -182,11 +182,33 @@ func applyStreamPlaybackHints(anime *Anime, links []string, hints map[string]Str
 	if anime == nil || len(links) == 0 {
 		return
 	}
-	selected := PrioritizeLink(links)
+	quality := ""
+	if cfg := GetGlobalConfig(); cfg != nil {
+		quality = cfg.StreamQuality
+	}
+	selected := PrioritizeLinkForQuality(links, quality)
+	if selected == "" {
+		selected = PrioritizeLink(links)
+	}
 	if hint, ok := hints[selected]; ok {
 		anime.Ep.StreamReferrer = hint.Referrer
 		anime.Ep.SubtitleURL = hint.Subtitle
+		if anime.Ep.SubtitleURL == "" {
+			for _, h := range hints {
+				if h.Subtitle != "" {
+					anime.Ep.SubtitleURL = h.Subtitle
+					break
+				}
+			}
+		}
 		return
+	}
+	for _, h := range hints {
+		if h.Referrer != "" || h.Subtitle != "" {
+			anime.Ep.StreamReferrer = h.Referrer
+			anime.Ep.SubtitleURL = h.Subtitle
+			return
+		}
 	}
 	anime.Ep.StreamReferrer = ""
 	anime.Ep.SubtitleURL = ""

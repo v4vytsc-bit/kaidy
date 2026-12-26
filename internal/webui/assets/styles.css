@@ -573,6 +573,22 @@ video::cue {
 .seek-badge.left { left: 14%; }
 .seek-badge.right { right: 14%; }
 .seek-badge[hidden] { display: none; }
+.sub-overlay {
+  position: absolute; left: 50%; bottom: 52px; transform: translateX(-50%);
+  max-width: 92%; z-index: 4; pointer-events: none;
+  display: flex; flex-direction: column; align-items: center; gap: 0.2rem;
+  text-align: center;
+}
+.sub-overlay[hidden] { display: none; }
+.sub-cue {
+  display: inline-block;
+  padding: 0.24rem 0.68rem; border-radius: 7px;
+  background: rgba(8, 9, 14, 0.82); color: #ffffff;
+  font-family: var(--font-body); font-size: clamp(0.86rem, 2.2vw, 1.15rem);
+  font-weight: 600; line-height: 1.32;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95);
+  white-space: pre-line;
+}
 
 .mobile-dock { display: none; }
 

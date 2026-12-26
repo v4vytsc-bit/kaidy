@@ -162,6 +162,17 @@ func prepareLocalSubtitleFile(subtitleURL, referrer string) string {
 	}
 	sum := sha256.Sum256([]byte(subURL))
 	ext := sniffSubtitleExtension(data, subURL)
+	if ext == ".vtt" && bytes.Contains(data, []byte("X-TIMESTAMP-MAP")) {
+		lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
+		cleaned := make([]string, 0, len(lines))
+		for _, l := range lines {
+			if strings.HasPrefix(strings.TrimSpace(l), "X-TIMESTAMP-MAP") {
+				continue
+			}
+			cleaned = append(cleaned, l)
+		}
+		data = []byte(strings.Join(cleaned, "\n"))
+	}
 	outPath := filepath.Join(dir, "sub-"+hex.EncodeToString(sum[:8])+ext)
 	if err := writeFileAtomic(outPath, data, 0o600); err != nil {
 		return subURL
@@ -516,6 +527,17 @@ func StartVideo(link string, args []string, title string, anime *Anime) (string,
 		}
 	}
 	subtitleURL := strings.TrimSpace(anime.Ep.SubtitleURL)
+	isDub := strings.EqualFold(strings.TrimSpace(userConfig.SubOrDub), "dub")
+	if isDub && userConfig.DisableDubSubtitles {
+		subtitleURL = ""
+	} else if isDub && subtitleURL == "" && !callerHasSubtitleArg && anime.Ep.Number > 0 {
+		if subU, subRef := fetchFallbackEnglishSubtitleForAnime(context.Background(), *userConfig, *anime, GetAnimeName(*anime), anime.Ep.Number); subU != "" {
+			subtitleURL = subU
+			if subRef != "" {
+				referrer = subRef
+			}
+		}
+	}
 	subtitlePath := ""
 	if subtitleURL != "" && !callerHasSubtitleArg {
 		subtitlePath = prepareLocalSubtitleFile(subtitleURL, referrer)

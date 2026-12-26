@@ -309,7 +309,7 @@ func convertSubtitleToVTT(raw string) string {
 	text = strings.ReplaceAll(text, "\r", "\n")
 	trimmed := strings.TrimSpace(text)
 	if strings.HasPrefix(trimmed, "WEBVTT") {
-		return text
+		return stripVTTTimestampMap(text)
 	}
 	if strings.Contains(trimmed, "[Events]") || strings.Contains(trimmed, "Dialogue:") || strings.HasPrefix(trimmed, "[Script Info]") {
 		if converted := convertASSToVTT(text); converted != "" {
@@ -334,6 +334,21 @@ func convertSubtitleToVTT(raw string) string {
 // convertSRTToVTT preserves compatibility with existing callers/tests.
 func convertSRTToVTT(raw string) string {
 	return convertSubtitleToVTT(raw)
+}
+
+func stripVTTTimestampMap(vtt string) string {
+	if !strings.Contains(vtt, "X-TIMESTAMP-MAP") {
+		return vtt
+	}
+	lines := strings.Split(vtt, "\n")
+	out := make([]string, 0, len(lines))
+	for _, l := range lines {
+		if strings.HasPrefix(strings.TrimSpace(l), "X-TIMESTAMP-MAP") {
+			continue
+		}
+		out = append(out, l)
+	}
+	return strings.Join(out, "\n")
 }
 
 func formatASSTime(raw string) string {
