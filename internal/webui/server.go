@@ -372,10 +372,11 @@ func (s *Server) handleAnimeDetails(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleResolveStream(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Anime   tui.AnimeItem `json:"anime"`
-		Episode int           `json:"episode"`
-		Mode    string        `json:"mode"`
-		Quality string        `json:"quality"`
+		Anime    tui.AnimeItem `json:"anime"`
+		Episode  int           `json:"episode"`
+		Mode     string        `json:"mode"`
+		Quality  string        `json:"quality"`
+		Provider string        `json:"provider"`
 	}
 	if err := decodeJSONBody(r, &req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid request body")
@@ -386,6 +387,10 @@ func (s *Server) handleResolveStream(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Mode != "dub" {
 		req.Mode = "sub"
+	}
+	if prov := strings.TrimSpace(req.Provider); prov != "" {
+		req.Anime.ProviderName = prov
+		req.Anime.ProviderID = ""
 	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
@@ -423,9 +428,30 @@ func (s *Server) handleResolveStream(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
+	srcState := s.backend.LoadSources()
+	availProviders := make([]string, 0, len(srcState.Sources)+1)
+	seenProv := make(map[string]bool)
+	if activeP := strings.TrimSpace(resolved.ProviderName); activeP != "" {
+		availProviders = append(availProviders, activeP)
+		seenProv[strings.ToLower(activeP)] = true
+	}
+	for _, src := range srcState.Sources {
+		if !src.Enabled {
+			continue
+		}
+		name := strings.TrimSpace(src.Name)
+		low := strings.ToLower(name)
+		if name == "" || seenProv[low] {
+			continue
+		}
+		seenProv[low] = true
+		availProviders = append(availProviders, name)
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		"providerId":   resolved.ProviderID,
 		"providerName": resolved.ProviderName,
+		"providers":    availProviders,
 		"mode":         resolved.Mode,
 		"episode":      resolved.Episode,
 		"selectedIdx":  resolved.SelectedIdx,

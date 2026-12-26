@@ -74,6 +74,14 @@ func (b *webUIBridge) ResolveEpisodePlayback(ctx context.Context, item tui.Anime
 	}
 	animeObj.Ep.Number = episode
 
+	// When the user explicitly switches servers in the Web UI, pin resolution to that server.
+	forcedProvider := ""
+	if strings.TrimSpace(item.ProviderName) != "" && strings.TrimSpace(item.ProviderID) == "" {
+		forcedProvider = strings.TrimSpace(item.ProviderName)
+		cfg.Provider = forcedProvider
+		animeObj.ProviderName = forcedProvider
+	}
+
 	if animeObj.ProviderId == "" {
 		results, _, err := stackedSearchWithExpansion(&cfg, &animeObj, title, cfg.SubOrDub)
 		if err != nil && len(results) == 0 {

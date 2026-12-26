@@ -554,7 +554,6 @@ video::cue {
 .spot-content { animation: spotIn 0.3s cubic-bezier(0.22, 1, 0.36, 1) both; }
 .spot-bg { animation: spotBgIn 0.38s ease both; }
 .seek-badge { animation: seekPop 0.16s cubic-bezier(0.22, 1, 0.36, 1) both; }
-.sub-cue { animation: cueIn 0.12s ease both; }
 .cta-btn, .tb-btn, .pill, .chip-btn, .dock-btn, .ep-tile, .spot-arrow, .nav-pill, .mini-pill, .swatch, .src-icon-btn {
   transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), background 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease, filter 0.16s ease;
 }
