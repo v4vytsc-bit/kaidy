@@ -102,19 +102,18 @@
           </div>
 
           <div class="player-toolbar">
-            <div class="tb-group">
+            <div class="tb-group tb-playback">
               <button class="tb-btn" id="ep-prev-btn" type="button">‹ Prev</button>
               <button class="tb-btn" id="ep-next-btn" type="button">Next ›</button>
-              <button class="tb-btn" id="speed-btn" type="button" title="Playback speed">1x</button>
+              <button class="tb-btn mono" id="speed-btn" type="button" title="Playback speed">1x</button>
               <button class="tb-btn active" id="cc-btn" type="button" title="Toggle subtitles">CC: ON</button>
-              <label class="toggle-chip"><input type="checkbox" id="opt-autonext" checked /> Auto Next</label>
-              <label class="toggle-chip"><input type="checkbox" id="opt-autoskip" checked /> Auto Skip</label>
             </div>
-            <div class="tb-group">
-              <button class="tb-btn" id="cc-toggle-btn" type="button" title="Toggle subtitles">CC: ON</button>
+            <div class="tb-group tb-secondary">
+              <label class="toggle-chip"><input type="checkbox" id="opt-autonext" checked /><span class="toggle-dot"></span>Auto Next</label>
+              <label class="toggle-chip"><input type="checkbox" id="opt-autoskip" checked /><span class="toggle-dot"></span>Auto Skip</label>
               <button class="tb-btn accent desktop-only" id="open-mpv-btn" type="button">▶ Open in MPV</button>
               <button class="tb-btn" id="download-ep-btn" type="button">⬇ Download</button>
-              <button class="tb-btn" id="mark-watched-btn" type="button">✓ Mark Watched</button>
+              <button class="tb-btn" id="mark-watched-btn" type="button">✓ Watched</button>
             </div>
           </div>
 

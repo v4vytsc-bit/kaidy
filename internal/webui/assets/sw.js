@@ -1,6 +1,6 @@
 // Minimal PWA service worker for Kaidy Web (-web).
 // Never caches /api/* requests so streams, proxies, and live tracker data stay fresh.
-const CACHE_NAME = "kaidy-web-shell-v9";
+const CACHE_NAME = "kaidy-web-shell-v10";
 const SHELL = ["./", "./index.html", "./styles.css", "./app.js", "./kaidy.png", "./manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {
