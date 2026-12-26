@@ -15,7 +15,7 @@ import (
 )
 
 var (
-	videoPathRE = regexp.MustCompile(`/video/(\d+)/(sub|dub)`)
+	videoPathRE = regexp.MustCompile(`(?i)/video/(\d+)/(sub|dub)`)
 	dataIDRE    = regexp.MustCompile(`data-id="(\d+)"`)
 )
 
@@ -128,7 +128,7 @@ func parseVideoLink(videoLink string) (embedID, mode string, err error) {
 		return "", "", fmt.Errorf("unsupported video link %q", videoLink)
 	}
 	embedID = matches[1]
-	mode = matches[2]
+	mode = strings.ToLower(matches[2])
 	if _, err := strconv.Atoi(embedID); err != nil {
 		return "", "", fmt.Errorf("invalid embed id %q", embedID)
 	}

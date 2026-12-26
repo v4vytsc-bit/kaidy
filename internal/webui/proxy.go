@@ -248,7 +248,7 @@ func (p *streamProxy) ServeMedia(w http.ResponseWriter, r *http.Request) {
 	defer resp.Body.Close()
 
 	ct := resp.Header.Get("Content-Type")
-	if resp.StatusCode == http.StatusOK && r.Method == http.MethodGet &&
+	if (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusPartialContent) && r.Method == http.MethodGet &&
 		(strings.Contains(strings.ToLower(entry.targetURL), ".m3u8") ||
 			strings.Contains(strings.ToLower(ct), "mpegurl") ||
 			strings.Contains(strings.ToLower(ct), "text/plain") ||
@@ -263,6 +263,21 @@ func (p *streamProxy) ServeMedia(w http.ResponseWriter, r *http.Request) {
 			if resp.Request != nil && resp.Request.URL != nil {
 				finalURL = resp.Request.URL.String()
 			}
+			// If a Range header caused a truncated 206 manifest response, re-fetch the complete playlist.
+			if resp.StatusCode == http.StatusPartialContent {
+				fullReq, fErr := http.NewRequestWithContext(r.Context(), http.MethodGet, finalURL, nil)
+				if fErr == nil {
+					applyUpstreamHeaders(fullReq, entry)
+					if fullResp, doErr := p.client.Do(fullReq); doErr == nil {
+						if fullResp.StatusCode == http.StatusOK {
+							if fullRaw, rErr := io.ReadAll(io.LimitReader(fullResp.Body, maxManifestBytes+1)); rErr == nil && len(fullRaw) <= maxManifestBytes {
+								raw = fullRaw
+							}
+						}
+						fullResp.Body.Close()
+					}
+				}
+			}
 			rewritten := p.rewriteHLSPlaylist(finalURL, string(raw), entry)
 			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl; charset=utf-8")
 			w.Header().Set("Cache-Control", "no-store")
@@ -275,6 +290,9 @@ func (p *streamProxy) ServeMedia(w http.ResponseWriter, r *http.Request) {
 		}
 		if ar := resp.Header.Get("Accept-Ranges"); ar != "" {
 			w.Header().Set("Accept-Ranges", ar)
+		}
+		if cr := resp.Header.Get("Content-Range"); cr != "" {
+			w.Header().Set("Content-Range", cr)
 		}
 		w.WriteHeader(resp.StatusCode)
 		_, _ = w.Write(raw)

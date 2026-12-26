@@ -535,30 +535,39 @@ func (s *Server) handleProbeServers(w http.ResponseWriter, r *http.Request) {
 		candidates = append(candidates, name)
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 7*time.Second)
 	defer cancel()
 
 	type probeOut struct {
+		idx  int
 		name string
 		res  ResolvedPlayback
 		ok   bool
 	}
-	results := make([]probeOut, len(candidates))
-	var wg sync.WaitGroup
+	ch := make(chan probeOut, len(candidates))
 	for i, name := range candidates {
-		wg.Add(1)
 		go func(idx int, pName string) {
-			defer wg.Done()
 			item := req.Anime
 			item.ProviderName = pName
 			item.ProviderID = ""
 			res, err := s.backend.ResolveEpisodePlayback(ctx, item, req.Episode, req.Mode, req.Quality)
-			if err == nil && len(res.Streams) > 0 && strings.EqualFold(strings.TrimSpace(res.ProviderName), pName) {
-				results[idx] = probeOut{name: pName, res: res, ok: true}
-			}
+			ok := err == nil && len(res.Streams) > 0 && strings.EqualFold(strings.TrimSpace(res.ProviderName), pName)
+			ch <- probeOut{idx: idx, name: pName, res: res, ok: ok}
 		}(i, name)
 	}
-	wg.Wait()
+
+	results := make([]probeOut, len(candidates))
+	received := 0
+probeLoop:
+	for received < len(candidates) {
+		select {
+		case out := <-ch:
+			results[out.idx] = out
+			received++
+		case <-ctx.Done():
+			break probeLoop
+		}
+	}
 
 	working := make([]string, 0, len(candidates)+1)
 	byProv := make(map[string]ResolvedPlayback, len(candidates))
