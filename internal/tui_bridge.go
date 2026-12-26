@@ -49,6 +49,11 @@ type TUIBridge struct {
 	detailsMu    sync.RWMutex
 	detailsCache map[string]tui.AnimeItem
 	userMu       sync.RWMutex
+
+	recMu        sync.RWMutex
+	recSource    string
+	recItems     []tui.AnimeItem
+	recFetchedAt time.Time
 }
 
 // SetStartTab selects the initial dashboard tab (e.g. "library").
@@ -1956,15 +1961,36 @@ func (b *TUIBridge) UpdateNotices() <-chan string { return b.updateCh }
 func (b *TUIBridge) PrivateMode() bool            { return IsPrivateSession() }
 
 func (b *TUIBridge) Recommendations(ctx context.Context) (string, []tui.AnimeItem) {
+	b.recMu.RLock()
+	if len(b.recItems) > 0 && time.Since(b.recFetchedAt) < 10*time.Minute {
+		src := b.recSource
+		items := append([]tui.AnimeItem(nil), b.recItems...)
+		b.recMu.RUnlock()
+		return src, items
+	}
+	b.recMu.RUnlock()
+
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	rctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	rctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	if src, items := SourceHomepageRecommendations(rctx, b.LoadSources().Sources, sharedHTTPClient); len(items) > 0 {
-		return src, items
+
+	var src string
+	var items []tui.AnimeItem
+	if s, it := SourceHomepageRecommendations(rctx, b.LoadSources().Sources, sharedHTTPClient); len(it) > 0 {
+		src, items = s, it
+	} else {
+		src, items = FetchAniListTrendingHomepage(rctx, HideMatureContentEnabled(b.config), sharedHTTPClient)
 	}
-	return FetchAniListTrendingHomepage(rctx, HideMatureContentEnabled(b.config), sharedHTTPClient)
+	if len(items) > 0 {
+		b.recMu.Lock()
+		b.recSource = src
+		b.recItems = append([]tui.AnimeItem(nil), items...)
+		b.recFetchedAt = time.Now()
+		b.recMu.Unlock()
+	}
+	return src, items
 }
 
 func animeFromTUIItem(item tui.AnimeItem) Anime {

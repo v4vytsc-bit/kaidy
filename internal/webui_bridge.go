@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/v4vytsc-bit/kaidy/internal/providers"
 	"github.com/v4vytsc-bit/kaidy/internal/theme"
@@ -20,12 +21,22 @@ type webUIBridge struct {
 // RunWebUI starts Kaidy's local Anikoto-style streaming web app (-web) and blocks until closed.
 func RunWebUI(ctx context.Context, config *KaidyConfig, configPath string, user *User, databaseAnimes *[]Anime, version, windowMode string) error {
 	_ = theme.EnsureDefaultFile(filepath.Dir(configPath))
-	if err := InitializeUserAnimeList(config, user); err != nil {
-		Log("Warning initializing anime list for Web UI: " + err.Error())
-	}
 
 	tb := NewTUIBridge(config, configPath, user, databaseAnimes, version)
 	defer tb.Close()
+
+	// Pre-warm AniList/MAL library & Trending feed asynchronously while the window opens
+	// so startup is instantaneous instead of blocking before the HTTP server binds.
+	go func() {
+		if err := InitializeUserAnimeList(config, user); err != nil {
+			Log("Warning initializing anime list for Web UI: " + err.Error())
+		}
+	}()
+	go func() {
+		pctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		defer cancel()
+		_, _ = tb.Recommendations(pctx)
+	}()
 
 	bridge := &webUIBridge{TUIBridge: tb}
 	return webui.Run(ctx, bridge, webui.Options{

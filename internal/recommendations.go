@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/v4vytsc-bit/kaidy/internal/tui"
 )
@@ -159,7 +160,8 @@ query ($isAdult: Boolean) {
 }
 
 // SourceHomepageRecommendations fetches deduplicated catalog/homepage titles
-// strictly from the currently enabled sources (works in both normal and -nh mode).
+// from user-configured custom web sources (never burning startup latency scraping
+// built-in streaming provider referer domains).
 func SourceHomepageRecommendations(ctx context.Context, sources []tui.SourceEntry, client *http.Client) (string, []tui.AnimeItem) {
 	if client == nil {
 		client = sharedHTTPClient
@@ -169,17 +171,16 @@ func SourceHomepageRecommendations(ctx context.Context, sources []tui.SourceEntr
 	var firstSource string
 
 	for _, src := range sources {
-		if !src.Enabled {
+		if !src.Enabled || !src.Custom || !strings.EqualFold(strings.TrimSpace(src.Type), "web") {
 			continue
 		}
 		baseURL := strings.TrimRight(strings.TrimSpace(src.BaseURL), "/")
-		if baseURL == "" {
-			baseURL = strings.TrimRight(strings.TrimSpace(src.Referrer), "/")
-		}
 		if baseURL == "" || (!strings.HasPrefix(baseURL, "http://") && !strings.HasPrefix(baseURL, "https://")) {
 			continue
 		}
-		_, body, reason := fetchWebHTML(ctx, client, baseURL+"/")
+		srcCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		_, body, reason := fetchWebHTML(srcCtx, client, baseURL+"/")
+		cancel()
 		if reason != "" || body == "" {
 			continue
 		}

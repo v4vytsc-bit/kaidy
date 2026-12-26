@@ -273,10 +273,12 @@
     state.watch.audio = (state.settings.SubOrDub || "sub").toLowerCase() === "dub" ? "dub" : "sub";
     switchView("watch");
 
+    const targetEp = Math.max(1, (animeItem.Progress || 0) + 1);
+    state.watch.episode = targetEp;
     $("#watch-crumb-title").textContent = animeTitle(animeItem);
     $("#watch-provider-pill").textContent = animeItem.ProviderName || "Auto Stack";
     $("#ep-grid").innerHTML = `<p class="muted small">Loading episodes...</p>`;
-    showPlayerOverlay("Loading episode list & details...");
+    showPlayerOverlay(`Loading Episode ${targetEp}...`);
     renderWatchDetails(animeItem);
 
     const qs = new URLSearchParams({
@@ -291,8 +293,13 @@
       malId: String(animeItem.MalID || 0),
     });
 
+    // Fire details+episodes AND first-episode stream resolution IN PARALLEL for instant video startup!
+    const detailsPromise = api(`/api/anime/details?${qs}`);
+    const streamPromise = loadEpisodeStream(targetEp, { quiet: true });
+
     try {
-      const data = await api(`/api/anime/details?${qs}`);
+      const data = await detailsPromise;
+      if (state.view !== "watch" || animeTitle(state.watch.anime) !== animeTitle(animeItem)) return;
       state.watch.anime = { ...animeItem, ...data.anime };
       state.watch.subEps = data.subEpisodes || [];
       state.watch.dubEps = data.dubEpisodes || [];
@@ -308,12 +315,15 @@
       renderRelated(state.watch.anime.Related || []);
 
       const activeEps = currentEpisodes();
-      const targetEp = Math.max(1, (state.watch.anime.Progress || 0) + 1);
       const found = activeEps.find((e) => e.Number >= targetEp) || activeEps[0];
-      state.watch.episode = found ? found.Number : targetEp;
+      const resolvedEp = found ? found.Number : targetEp;
       renderAudioPills();
       renderEpisodePanel();
-      await loadEpisodeStream(state.watch.episode);
+
+      await streamPromise;
+      if (resolvedEp !== targetEp || !state.watch.streams.length) {
+        await loadEpisodeStream(resolvedEp);
+      }
     } catch (err) {
       showPlayerOverlay(`Failed to load episodes: ${err.message}`);
     }
@@ -401,12 +411,12 @@
     fetch("/api/presence", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ active: false }) }).catch(() => {});
   }
 
-  async function loadEpisodeStream(epNo) {
+  async function loadEpisodeStream(epNo, opts = {}) {
     state.watch.episode = epNo;
     state.watch.markedCurrent = false;
     state.watch.skipTimes = {};
     $("#skip-btn").hidden = true;
-    renderEpisodePanel();
+    if (!opts.quiet) renderEpisodePanel();
     showPlayerOverlay(`Resolving Episode ${epNo} (${state.watch.audio.toUpperCase()})...`);
 
     try {
@@ -890,10 +900,30 @@
     };
   }
 
+  function renderHomeSkeletons() {
+    $("#spotlight-wrap").innerHTML = `<div class="spotlight-skeleton"></div>`;
+    $("#home-grid").innerHTML = Array.from({ length: 8 }, () => `<div class="skel-card"></div>`).join("");
+  }
+
   async function init() {
     wireEvents();
+
+    // Instant first paint from localStorage cache (0ms on repeat opens!) while fresh data loads.
+    let paintedCached = false;
     try {
-      const boot = await api("/api/bootstrap");
+      const cached = JSON.parse(localStorage.getItem("kaidy-web-home-v1") || "null");
+      if (cached && Array.isArray(cached.trending) && cached.trending.length) {
+        state.spotlight = cached.spotlight || cached.trending.slice(0, 6);
+        state.trending = cached.trending;
+        state.continueWatching = cached.continueWatching || [];
+        renderHome();
+        paintedCached = true;
+      }
+    } catch {}
+    if (!paintedCached) renderHomeSkeletons();
+
+    try {
+      const [boot, home] = await Promise.all([api("/api/bootstrap"), api("/api/home")]);
       state.settings = boot.settings || {};
       state.themes = boot.themes || [];
       state.privateMode = !!boot.privateMode;
@@ -901,12 +931,21 @@
       $("#private-pill").hidden = !state.privateMode;
       applyTheme(state.settings.Theme || "kaizen");
 
-      const home = await api("/api/home");
       state.spotlight = home.spotlight || [];
       state.trending = home.trending || [];
       state.continueWatching = home.continueWatching || [];
       renderHome();
       resetSpotlightTimer();
+
+      if (!state.privateMode && state.trending.length) {
+        try {
+          localStorage.setItem("kaidy-web-home-v1", JSON.stringify({
+            spotlight: state.spotlight,
+            trending: state.trending,
+            continueWatching: state.continueWatching,
+          }));
+        } catch {}
+      }
     } catch (err) {
       showToast(`Bootstrap error: ${err.message}`);
     }

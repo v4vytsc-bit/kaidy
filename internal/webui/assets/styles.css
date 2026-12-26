@@ -138,7 +138,24 @@ code { font-family: var(--font-mono); font-size: 0.85em; background: var(--surfa
   margin-bottom: 1.8rem;
   box-shadow: 0 20px 54px var(--shadow);
 }
-.spotlight-skeleton { padding: 4rem; text-align: center; color: var(--muted); }
+.spotlight-skeleton {
+  height: 330px;
+  background: linear-gradient(100deg, var(--surface) 25%, var(--surface-2) 50%, var(--surface) 75%);
+  background-size: 220% 100%;
+  animation: shimmer 1.1s linear infinite;
+}
+.skel-card {
+  border-radius: 14px;
+  aspect-ratio: 2 / 3.45;
+  border: 1px solid var(--border-soft);
+  background: linear-gradient(100deg, var(--surface) 25%, var(--surface-2) 50%, var(--surface) 75%);
+  background-size: 220% 100%;
+  animation: shimmer 1.1s linear infinite;
+}
+@keyframes shimmer {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
 .spot-bg {
   position: absolute; inset: 0;
   background-size: cover; background-position: center 22%;

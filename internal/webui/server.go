@@ -33,6 +33,16 @@ type Options struct {
 	OnReady    func(url string)
 }
 
+type cachedDetails struct {
+	payload   map[string]any
+	fetchedAt time.Time
+}
+
+type cachedSkip struct {
+	times     SkipTimes
+	fetchedAt time.Time
+}
+
 // Server serves Kaidy's embedded Anikoto-style streaming web app and local HLS/MP4 proxy on localhost.
 type Server struct {
 	backend    Backend
@@ -42,6 +52,10 @@ type Server struct {
 	baseURL    string
 	shutdownCh chan struct{}
 	closeOnce  sync.Once
+
+	cacheMu      sync.RWMutex
+	detailsCache map[string]cachedDetails
+	skipCache    map[string]cachedSkip
 }
 
 // NewServer creates a ready-to-serve Web UI server bound to backend.
@@ -50,10 +64,12 @@ func NewServer(backend Backend, client *http.Client) (*Server, error) {
 		return nil, fmt.Errorf("nil webui backend")
 	}
 	s := &Server{
-		backend:    backend,
-		proxy:      newStreamProxy(client),
-		mux:        http.NewServeMux(),
-		shutdownCh: make(chan struct{}),
+		backend:      backend,
+		proxy:        newStreamProxy(client),
+		mux:          http.NewServeMux(),
+		shutdownCh:   make(chan struct{}),
+		detailsCache: make(map[string]cachedDetails, 32),
+		skipCache:    make(map[string]cachedSkip, 64),
 	}
 	if err := s.registerRoutes(); err != nil {
 		return nil, err
@@ -269,6 +285,15 @@ func (s *Server) handleAnimeDetails(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	cacheKey := fmt.Sprintf("%d|%d|%s|%s", item.AnilistID, item.MalID, item.ProviderID, strings.ToLower(item.DisplayTitle()))
+	s.cacheMu.RLock()
+	if hit, ok := s.detailsCache[cacheKey]; ok && time.Since(hit.fetchedAt) < 10*time.Minute {
+		s.cacheMu.RUnlock()
+		writeJSON(w, http.StatusOK, hit.payload)
+		return
+	}
+	s.cacheMu.RUnlock()
+
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 
@@ -314,14 +339,24 @@ func (s *Server) handleAnimeDetails(w http.ResponseWriter, r *http.Request) {
 		epErrStr = epErr.Error()
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{
+	payload := map[string]any{
 		"anime":         details,
 		"subEpisodes":   subEps,
 		"dubEpisodes":   dubEps,
 		"providerId":    details.ProviderID,
 		"providerName":  details.ProviderName,
 		"episodesError": epErrStr,
-	})
+	}
+	if len(subEps) > 0 || len(dubEps) > 0 {
+		s.cacheMu.Lock()
+		if len(s.detailsCache) >= 64 {
+			s.detailsCache = make(map[string]cachedDetails, 32)
+		}
+		s.detailsCache[cacheKey] = cachedDetails{payload: payload, fetchedAt: time.Now()}
+		s.cacheMu.Unlock()
+	}
+
+	writeJSON(w, http.StatusOK, payload)
 }
 
 func (s *Server) handleResolveStream(w http.ResponseWriter, r *http.Request) {
@@ -391,9 +426,25 @@ func (s *Server) handleAniSkip(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, SkipTimes{})
 		return
 	}
+	skipKey := fmt.Sprintf("%d|%d|%d", malID, anilistID, ep)
+	s.cacheMu.RLock()
+	if hit, ok := s.skipCache[skipKey]; ok && time.Since(hit.fetchedAt) < 30*time.Minute {
+		s.cacheMu.RUnlock()
+		writeJSON(w, http.StatusOK, hit.times)
+		return
+	}
+	s.cacheMu.RUnlock()
+
 	ctx, cancel := context.WithTimeout(r.Context(), 7*time.Second)
 	defer cancel()
-	writeJSON(w, http.StatusOK, s.backend.FetchAniSkip(ctx, malID, anilistID, ep))
+	times := s.backend.FetchAniSkip(ctx, malID, anilistID, ep)
+	s.cacheMu.Lock()
+	if len(s.skipCache) >= 128 {
+		s.skipCache = make(map[string]cachedSkip, 64)
+	}
+	s.skipCache[skipKey] = cachedSkip{times: times, fetchedAt: time.Now()}
+	s.cacheMu.Unlock()
+	writeJSON(w, http.StatusOK, times)
 }
 
 func (s *Server) handlePlayExternal(w http.ResponseWriter, r *http.Request) {
