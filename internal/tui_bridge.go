@@ -459,7 +459,7 @@ func (b *TUIBridge) SearchTracked(ctx context.Context, query string) ([]tui.Anim
 }
 
 func (b *TUIBridge) searchMyAnimeList(ctx context.Context, query string, hideMature bool) ([]tui.AnimeItem, error) {
-	u := fmt.Sprintf("%s/anime?q=%s&limit=20", strings.TrimRight(jikanBaseURL, "/"), url.QueryEscape(strings.TrimSpace(query)))
+	u := fmt.Sprintf("%s/anime?q=%s&limit=25&order_by=members&sort=desc", strings.TrimRight(jikanBaseURL, "/"), url.QueryEscape(strings.TrimSpace(query)))
 	if hideMature {
 		u += "&sfw=true"
 	}
@@ -518,9 +518,13 @@ func (b *TUIBridge) searchMyAnimeList(ctx context.Context, query string, hideMat
 	if b.config != nil {
 		lang = NormalizeAnimeNameLanguage(b.config.AnimeNameLanguage)
 	}
+	wantMusic := strings.Contains(strings.ToLower(query), "music") || strings.Contains(strings.ToLower(query), "mv")
 	items := make([]tui.AnimeItem, 0, len(parsed.Data))
 	for _, m := range parsed.Data {
 		if strings.EqualFold(strings.TrimSpace(m.Status), "Not yet aired") {
+			continue
+		}
+		if !wantMusic && strings.EqualFold(strings.TrimSpace(m.Type), "Music") {
 			continue
 		}
 		genres := make([]string, 0, len(m.Genres))
@@ -581,8 +585,8 @@ func (b *TUIBridge) searchMyAnimeList(ctx context.Context, query string, hideMat
 
 func (b *TUIBridge) searchAniList(ctx context.Context, query string, hideMature bool) ([]tui.AnimeItem, error) {
 	gql := `query ($search: String, $isAdult: Boolean) {
-		Page(page: 1, perPage: 20) {
-			media(search: $search, type: ANIME, isAdult: $isAdult, status_not_in: [NOT_YET_RELEASED, CANCELLED], sort: SEARCH_MATCH) {
+		Page(page: 1, perPage: 40) {
+			media(search: $search, type: ANIME, isAdult: $isAdult, status_not_in: [NOT_YET_RELEASED, CANCELLED], sort: [POPULARITY_DESC]) {
 				id
 				idMal
 				episodes
@@ -642,9 +646,13 @@ func (b *TUIBridge) searchAniList(ctx context.Context, query string, hideMature 
 		return nil, err
 	}
 
+	wantMusic := strings.Contains(strings.ToLower(query), "music") || strings.Contains(strings.ToLower(query), "mv")
 	items := make([]tui.AnimeItem, 0, len(parsed.Data.Page.Media))
 	for _, m := range parsed.Data.Page.Media {
 		if isUnreleasedAnimeStatus(m.Status) {
+			continue
+		}
+		if !wantMusic && strings.EqualFold(strings.TrimSpace(m.Format), "MUSIC") {
 			continue
 		}
 		if hideMature && IsMatureContent(m.IsAdult, "", m.Genres) {

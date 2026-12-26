@@ -319,21 +319,17 @@
       .filter(Boolean);
     let best = 0;
     for (const t of titles) {
-      if (t === q) {
-        best = Math.max(best, 1000);
-        continue;
-      }
-      if (t.startsWith(q)) {
-        // Exact prefix match; shorter closer titles rank higher (e.g. main series before spinoffs)
-        best = Math.max(best, 760 - Math.min(180, (t.length - q.length) * 3));
+      if (t === q) return 1000;
+      if (t.startsWith(q + " ") || t.startsWith(q + ":") || t.startsWith(q)) {
+        best = Math.max(best, 700);
         continue;
       }
       if (t.includes(" " + q + " ") || t.endsWith(" " + q)) {
-        best = Math.max(best, 520 - Math.min(100, t.length - q.length));
+        best = Math.max(best, 500);
         continue;
       }
       if (t.includes(q)) {
-        best = Math.max(best, 400 - Math.min(100, t.length - q.length));
+        best = Math.max(best, 350);
         continue;
       }
       if (qTokens.length > 0) {
@@ -341,35 +337,32 @@
         for (const tok of qTokens) {
           if (t.includes(tok)) hits++;
         }
-        if (hits === qTokens.length) {
-          best = Math.max(best, 260 - Math.min(80, t.length));
-        } else if (hits > 0) {
-          best = Math.max(best, Math.round((hits / qTokens.length) * 160));
-        }
+        if (hits === qTokens.length) best = Math.max(best, 250);
+        else if (hits > 0) best = Math.max(best, 100);
       }
     }
     return best;
   }
 
   function sortSearchItems(items, query, sortMode) {
-    const arr = items.slice();
+    const indexed = items.map((item, idx) => ({ item, idx }));
     const scoreOf = (a) => (a.CommunityScore > 0 ? a.CommunityScore : (a.Score || 0));
     const yearOf = (a) => Number(a.Year) || 0;
     const epsOf = (a) => Number(a.TotalEpisodes) || 0;
 
     if (sortMode === "rating") {
-      arr.sort((a, b) => (scoreOf(b) - scoreOf(a)) || (scoreTitleMatch(b, query) - scoreTitleMatch(a, query)) || (yearOf(b) - yearOf(a)));
+      indexed.sort((a, b) => (scoreOf(b.item) - scoreOf(a.item)) || (a.idx - b.idx));
     } else if (sortMode === "year-desc") {
-      arr.sort((a, b) => (yearOf(b) - yearOf(a)) || (scoreOf(b) - scoreOf(a)) || (scoreTitleMatch(b, query) - scoreTitleMatch(a, query)));
+      indexed.sort((a, b) => (yearOf(b.item) - yearOf(a.item)) || (scoreOf(b.item) - scoreOf(a.item)) || (a.idx - b.idx));
     } else if (sortMode === "year-asc") {
-      arr.sort((a, b) => ((yearOf(a) || 9999) - (yearOf(b) || 9999)) || (scoreOf(b) - scoreOf(a)));
+      indexed.sort((a, b) => ((yearOf(a.item) || 9999) - (yearOf(b.item) || 9999)) || (scoreOf(b.item) - scoreOf(a.item)));
     } else if (sortMode === "episodes") {
-      arr.sort((a, b) => (epsOf(b) - epsOf(a)) || (scoreOf(b) - scoreOf(a)));
+      indexed.sort((a, b) => (epsOf(b.item) - epsOf(a.item)) || (scoreOf(b.item) - scoreOf(a.item)));
     } else {
-      // "relevance" — direct match at the top, breaking ties by rating then year
-      arr.sort((a, b) => (scoreTitleMatch(b, query) - scoreTitleMatch(a, query)) || (scoreOf(b) - scoreOf(a)) || (yearOf(b) - yearOf(a)));
+      // "relevance" — exact/prefix match tier first, then server popularity order (idx) & score
+      indexed.sort((a, b) => (scoreTitleMatch(b.item, query) - scoreTitleMatch(a.item, query)) || (a.idx - b.idx) || (scoreOf(b.item) - scoreOf(a.item)));
     }
-    return arr;
+    return indexed.map((x) => x.item);
   }
 
   function renderHome() {
