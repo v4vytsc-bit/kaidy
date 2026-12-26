@@ -941,17 +941,6 @@ main#top {
 }
 
 /* ── Install Box ──────────────────────────────────────────────────────── */
-.os-badge {
-  font-family: var(--font-mono);
-  font-size: 0.76rem;
-  font-weight: 600;
-  padding: 5px 12px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
-  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
-  color: var(--accent);
-}
-
 .install-box {
   background: var(--surface);
   border: 1px solid var(--border);

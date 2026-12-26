@@ -265,7 +265,6 @@ const installTabsWrap = document.getElementById('install-tabs');
 const cmdEl = document.querySelector('#install-cmd code');
 const hintEl = document.getElementById('install-hint');
 const osDirectDl = document.getElementById('os-direct-dl');
-const osPill = document.getElementById('os-detected-pill');
 const heroOsLabel = document.getElementById('hero-os-label');
 const heroCmdEl = document.getElementById('hero-cmd');
 const heroDlBtn = document.getElementById('hero-dl-btn');
@@ -310,10 +309,6 @@ document.querySelectorAll('#install-tabs .itab').forEach((tab) => {
 
 (() => {
   const os = detectVisitorOS();
-  if (os.label && osPill) {
-    osPill.textContent = `Detected · ${os.label}`;
-    osPill.hidden = false;
-  }
   const matchedTab = installTabsWrap && installTabsWrap.querySelector(`.itab[data-tab="${os.key}"]`);
   if (matchedTab) installTabsWrap.prepend(matchedTab);
 
