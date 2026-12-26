@@ -150,7 +150,7 @@
           state.spotlightIdx = (state.spotlightIdx + 1) % state.spotlight.length;
           renderSpotlight();
         }
-      }, 7000);
+      }, 4000);
     }
   }
 
