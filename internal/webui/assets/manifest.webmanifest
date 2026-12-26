@@ -1,0 +1,19 @@
+{
+  "name": "Kaidy — Anime Stream",
+  "short_name": "Kaidy",
+  "description": "Local Anikoto-style anime streaming web app powered by Kaidy.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0f1018",
+  "theme_color": "#0f1018",
+  "icons": [
+    {
+      "src": "./kaidy.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

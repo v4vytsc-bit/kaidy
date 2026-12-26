@@ -3,6 +3,11 @@
     view: "home",
     prevView: "home",
     settings: {},
+    tracker: null,
+    trackerBusy: false,
+    trackerShowMalCreds: false,
+    trackerShowMalCallback: false,
+    pendingSyncConfirm: null,
     themes: [],
     privateMode: false,
     searchMode: "anilist",
@@ -55,6 +60,8 @@
   function applyTheme(name) {
     const t = state.themes.find((x) => x.name === name) || state.themes[0];
     if (!t) return;
+    const mode = t.mode === "light" ? "light" : "dark";
+    document.documentElement.dataset.mode = mode;
     const r = document.documentElement.style;
     r.setProperty("--bg", t.bg);
     r.setProperty("--surface", t.surface);
@@ -71,6 +78,9 @@
     r.setProperty("--success", t.success);
     r.setProperty("--warning", t.warning);
     r.setProperty("--error", t.error);
+    r.setProperty("--shadow", mode === "light" ? "rgba(15, 23, 42, 0.10)" : "rgba(0, 0, 0, 0.42)");
+    const metaTheme = $("#meta-theme-color");
+    if (metaTheme) metaTheme.setAttribute("content", t.bg);
     $("#quick-theme-name").textContent = t.name;
     document.querySelectorAll(".swatch").forEach((s) => s.classList.toggle("selected", s.dataset.theme === t.name));
   }
@@ -82,7 +92,7 @@
     }
     state.view = next;
     document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${next}`));
-    document.querySelectorAll(".nav-pill").forEach((b) => b.classList.toggle("active", b.dataset.view === next));
+    document.querySelectorAll(".nav-pill, .dock-btn").forEach((b) => b.classList.toggle("active", b.dataset.view === next));
     if (next === "library") loadLibrary();
     if (next === "downloads") startDownloadPolling();
     else stopDownloadPolling();
@@ -649,7 +659,317 @@
     }
   }
 
+  async function refreshAfterTrackerChange() {
+    try {
+      const [home, lib] = await Promise.all([api("/api/home"), api("/api/library")]);
+      state.spotlight = home.spotlight || [];
+      state.trending = home.trending || [];
+      state.continueWatching = home.continueWatching || [];
+      state.library = lib || state.library;
+      if (state.view === "home" || !state.searchItems) renderHome();
+      if (state.view === "library") {
+        renderLibraryPills();
+        renderLibraryGrid();
+      }
+      if (!state.privateMode && state.trending.length) {
+        try {
+          localStorage.setItem("kaidy-web-home-v1", JSON.stringify({
+            spotlight: state.spotlight,
+            trending: state.trending,
+            continueWatching: state.continueWatching,
+          }));
+        } catch {}
+      }
+    } catch {}
+  }
+
+  async function trackerRequest(path, payload, fallbackMsg) {
+    if (state.trackerBusy) return;
+    state.trackerBusy = true;
+    renderTrackerPanel();
+    try {
+      const res = await api(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload || {}),
+      });
+      if (res.tracker) state.tracker = res.tracker;
+      else if (res.result && res.result.status) state.tracker = res.result.status;
+      state.pendingSyncConfirm = null;
+      showToast(res.notice || (res.result && res.result.message) || fallbackMsg || "Tracker updated");
+      await refreshAfterTrackerChange();
+    } catch (err) {
+      try {
+        const st = await api("/api/tracker");
+        if (st.tracker) state.tracker = st.tracker;
+      } catch {}
+      showToast(err.message || "Tracker action failed");
+    } finally {
+      state.trackerBusy = false;
+      renderTrackerPanel();
+    }
+  }
+
+  function renderTrackerPanel() {
+    const panel = $("#tracker-panel");
+    if (!panel) return;
+    const t = state.tracker || {
+      mode: "none",
+      displayName: "Local only",
+      privateMode: state.privateMode,
+      privateTrackingRemote: state.settings.PrivateTrackingRemote || "none",
+      aniListConnected: false,
+      myAnimeListConnected: false,
+      hasMalClientId: false,
+      malClientId: "",
+      hasMalClientSecret: false,
+      canCrossSync: false,
+      pendingMalAuth: false,
+      needsAuth: false,
+    };
+    const busy = state.trackerBusy;
+    const dis = busy ? "disabled" : "";
+
+    let badgeClass = "muted";
+    let badgeText = "Local Only";
+    if (t.privateMode) {
+      badgeClass = "warn";
+      badgeText = "Private (-nh)";
+    } else if (t.mode === "none") {
+      badgeClass = "muted";
+      badgeText = "Local Only";
+    } else if (t.needsAuth) {
+      badgeClass = "warn";
+      badgeText = "Sign in required";
+    } else {
+      badgeClass = "ok";
+      badgeText = `Connected · ${t.displayName}`;
+    }
+
+    const modes = [
+      { key: "none", label: "Local Only" },
+      { key: "anilist", label: "AniList" },
+      { key: "myanimelist", label: "MyAnimeList" },
+      { key: "anilist+myanimelist", label: "AniList + MAL" },
+    ];
+
+    const showCreds = state.trackerShowMalCreds || !t.hasMalClientId;
+    const showCallback = state.trackerShowMalCallback || t.pendingMalAuth;
+    const syncDisabled = busy || !t.canCrossSync ? "disabled" : "";
+
+    let confirmHtml = "";
+    if (state.pendingSyncConfirm) {
+      const label = state.pendingSyncConfirm === "anilist_to_mal"
+        ? "Replace MyAnimeList with AniList"
+        : "Replace AniList with MyAnimeList";
+      confirmHtml = `
+        <div class="tracker-confirm">
+          <span><strong>${esc(label)}?</strong> Overwrites the destination list after saving a local JSON backup.</span>
+          <div class="tb-group">
+            <button class="tb-btn accent" id="trk-confirm-yes" type="button" ${dis}>Confirm Replace</button>
+            <button class="tb-btn" id="trk-confirm-no" type="button" ${dis}>Cancel</button>
+          </div>
+        </div>
+      `;
+    }
+
+    panel.innerHTML = `
+      <div class="tracker-head">
+        <div>
+          <h2>Tracker Account &amp; Sync</h2>
+          <p class="muted small">Switch tracking mode, connect AniList or MyAnimeList, and sync lists without restarting Setup.</p>
+        </div>
+        <div class="tracker-head-actions">
+          <span class="status-badge ${badgeClass}">${esc(badgeText)}</span>
+          <button class="chip-btn" id="trk-refresh-btn" type="button" ${busy || t.needsAuth ? "disabled" : ""}>${busy ? "Working…" : "↻ Refresh List"}</button>
+        </div>
+      </div>
+
+      <div class="tracker-section">
+        <span class="tracker-label">Active Tracking Mode</span>
+        <div class="tracker-mode-row">
+          ${modes.map((m) => `<button class="pill ${t.mode === m.key ? "active" : ""}" data-trk-mode="${m.key}" type="button" ${dis}>${esc(m.label)}</button>`).join("")}
+        </div>
+      </div>
+
+      <div class="tracker-accounts">
+        <div class="tracker-acct-card">
+          <div class="tracker-acct-head">
+            <strong>AniList</strong>
+            <span class="status-badge ${t.aniListConnected ? "ok" : "muted"}">${t.aniListConnected ? "Connected" : "Not connected"}</span>
+          </div>
+          <p class="tracker-hint">Uses your browser OAuth flow on localhost:8000 and saves an encrypted local token.</p>
+          <div class="tracker-acct-actions">
+            ${t.aniListConnected
+              ? `<button class="tb-btn" id="trk-al-reconn" type="button" ${dis}>Reconnect</button>
+                 <button class="tb-btn danger-outline" id="trk-al-disc" type="button" ${dis}>Disconnect</button>`
+              : `<button class="tb-btn accent" id="trk-al-conn" type="button" ${dis}>Connect AniList</button>`}
+          </div>
+        </div>
+
+        <div class="tracker-acct-card">
+          <div class="tracker-acct-head">
+            <strong>MyAnimeList</strong>
+            <span class="status-badge ${t.myAnimeListConnected ? "ok" : (t.pendingMalAuth ? "warn" : "muted")}">${t.myAnimeListConnected ? "Connected" : (t.pendingMalAuth ? "Login pending" : "Not connected")}</span>
+          </div>
+          <p class="tracker-hint">${t.hasMalClientId ? `Client ID configured (${esc(t.malClientId.slice(0, 6))}…)${t.hasMalClientSecret ? " · Secret saved" : ""}.` : "Add your MyAnimeList API Client ID below to sign in."}</p>
+          <div class="tracker-acct-actions">
+            ${t.myAnimeListConnected
+              ? `<button class="tb-btn" id="trk-mal-reconn" type="button" ${dis}>Reconnect</button>
+                 <button class="tb-btn danger-outline" id="trk-mal-disc" type="button" ${dis}>Disconnect</button>`
+              : `<button class="tb-btn accent" id="trk-mal-conn" type="button" ${dis}>Connect MyAnimeList</button>`}
+            <button class="tb-btn" id="trk-mal-creds-toggle" type="button" ${dis}>${showCreds ? "Hide Credentials" : "API Credentials"}</button>
+            <button class="tb-btn" id="trk-mal-cb-toggle" type="button" ${dis}>${showCallback ? "Hide Callback" : "Paste Callback"}</button>
+          </div>
+
+          <div class="tracker-creds" id="trk-mal-creds-box" ${showCreds ? "" : "hidden"}>
+            <input class="tracker-input" id="trk-mal-id" type="text" placeholder="MyAnimeList Client ID" value="${esc(t.malClientId || "")}" autocomplete="off" />
+            <input class="tracker-input" id="trk-mal-secret" type="password" placeholder="${t.hasMalClientSecret ? "Client Secret saved (leave blank to keep)" : "Client Secret (optional)"}" autocomplete="off" />
+            <div class="tracker-acct-actions">
+              <button class="tb-btn accent" id="trk-mal-save-creds" type="button" ${dis}>Save Credentials</button>
+              ${t.hasMalClientSecret ? `<button class="tb-btn" id="trk-mal-clear-secret" type="button" ${dis}>Clear Secret</button>` : ""}
+            </div>
+          </div>
+
+          <div class="tracker-creds" id="trk-mal-cb-box" ${showCallback ? "" : "hidden"}>
+            <p class="tracker-hint">If your browser redirected to localhost:8123 without finishing automatically, paste the full callback URL or code here.</p>
+            <input class="tracker-input" id="trk-mal-callback" type="text" placeholder="http://localhost:8123/oauth/callback?code=..." autocomplete="off" />
+            <div class="tracker-acct-actions">
+              <button class="tb-btn accent" id="trk-mal-submit-cb" type="button" ${dis}>Finish MAL Login</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="tracker-section">
+        <span class="tracker-label">Cross-Tracker Sync ${t.canCrossSync ? "" : "(connect both AniList &amp; MyAnimeList to enable)"}</span>
+        <div class="tracker-sync-row">
+          <button class="tb-btn" id="trk-sync-merge" type="button" ${syncDisabled}>Merge Both</button>
+          <button class="tb-btn" id="trk-sync-al2mal" type="button" ${syncDisabled}>AniList → MAL</button>
+          <button class="tb-btn" id="trk-sync-mal2al" type="button" ${syncDisabled}>MAL → AniList</button>
+        </div>
+        ${confirmHtml}
+      </div>
+
+      <div class="tracker-section">
+        <div class="tracker-private-row">
+          <div>
+            <strong>Private Session Tracker (-nh)</strong>
+            <div class="muted small">Remembered remote tracker choice for <code>-nh</code> mode. Local history &amp; Discord stay off.</div>
+          </div>
+          <select id="trk-private-select" ${dis}>
+            ${[
+              ["none", "none (local only)"],
+              ["anilist", "anilist"],
+              ["myanimelist", "myanimelist"],
+              ["anilist+myanimelist", "anilist + myanimelist"],
+            ].map(([val, lbl]) => `<option value="${val}" ${val === (t.privateTrackingRemote || "none") ? "selected" : ""}>${lbl}</option>`).join("")}
+          </select>
+        </div>
+      </div>
+    `;
+
+    panel.querySelectorAll("[data-trk-mode]").forEach((btn) => {
+      btn.onclick = () => trackerRequest("/api/tracker/config", { mode: btn.dataset.trkMode }, "Tracking mode updated");
+    });
+
+    const refBtn = $("#trk-refresh-btn");
+    if (refBtn) refBtn.onclick = () => trackerRequest("/api/tracker/sync", { action: "refresh" }, "Library refreshed");
+
+    const alConn = $("#trk-al-conn");
+    if (alConn) alConn.onclick = () => {
+      showToast("Opening browser for AniList sign-in…");
+      trackerRequest("/api/tracker/connect", { provider: "anilist", force: false }, "AniList connected");
+    };
+    const alReconn = $("#trk-al-reconn");
+    if (alReconn) alReconn.onclick = () => {
+      showToast("Opening browser to reconnect AniList…");
+      trackerRequest("/api/tracker/connect", { provider: "anilist", force: true }, "AniList reconnected");
+    };
+    const alDisc = $("#trk-al-disc");
+    if (alDisc) alDisc.onclick = () => trackerRequest("/api/tracker/disconnect", { provider: "anilist" }, "AniList disconnected");
+
+    const malConn = $("#trk-mal-conn");
+    if (malConn) malConn.onclick = () => {
+      const idEl = $("#trk-mal-id");
+      const secEl = $("#trk-mal-secret");
+      showToast("Opening browser for MyAnimeList sign-in…");
+      trackerRequest("/api/tracker/connect", {
+        provider: "myanimelist",
+        force: false,
+        malClientId: idEl ? idEl.value.trim() : "",
+        malClientSecret: secEl ? secEl.value.trim() : "",
+      }, "MyAnimeList connected");
+    };
+    const malReconn = $("#trk-mal-reconn");
+    if (malReconn) malReconn.onclick = () => {
+      showToast("Opening browser to reconnect MyAnimeList…");
+      trackerRequest("/api/tracker/connect", { provider: "myanimelist", force: true }, "MyAnimeList reconnected");
+    };
+    const malDisc = $("#trk-mal-disc");
+    if (malDisc) malDisc.onclick = () => trackerRequest("/api/tracker/disconnect", { provider: "myanimelist" }, "MyAnimeList disconnected");
+
+    const credsToggle = $("#trk-mal-creds-toggle");
+    if (credsToggle) credsToggle.onclick = () => {
+      state.trackerShowMalCreds = !showCreds;
+      renderTrackerPanel();
+    };
+    const cbToggle = $("#trk-mal-cb-toggle");
+    if (cbToggle) cbToggle.onclick = () => {
+      state.trackerShowMalCallback = !showCallback;
+      renderTrackerPanel();
+    };
+
+    const saveCreds = $("#trk-mal-save-creds");
+    if (saveCreds) saveCreds.onclick = () => {
+      trackerRequest("/api/tracker/config", {
+        updateMalCreds: true,
+        malClientId: ($("#trk-mal-id")?.value || "").trim(),
+        malClientSecret: ($("#trk-mal-secret")?.value || "").trim(),
+      }, "MyAnimeList credentials saved");
+    };
+    const clearSecret = $("#trk-mal-clear-secret");
+    if (clearSecret) clearSecret.onclick = () => {
+      trackerRequest("/api/tracker/config", {
+        updateMalCreds: true,
+        malClientId: ($("#trk-mal-id")?.value || "").trim(),
+        clearMalSecret: true,
+      }, "Client secret cleared");
+    };
+
+    const submitCb = $("#trk-mal-submit-cb");
+    if (submitCb) submitCb.onclick = () => {
+      const cbVal = ($("#trk-mal-callback")?.value || "").trim();
+      if (!cbVal) {
+        showToast("Paste the MyAnimeList callback URL or code first");
+        return;
+      }
+      trackerRequest("/api/tracker/connect", {
+        provider: "myanimelist",
+        callbackInput: cbVal,
+      }, "MyAnimeList connected");
+    };
+
+    const mergeBtn = $("#trk-sync-merge");
+    if (mergeBtn) mergeBtn.onclick = () => trackerRequest("/api/tracker/sync", { action: "merge" }, "Merged AniList & MyAnimeList");
+    const al2mal = $("#trk-sync-al2mal");
+    if (al2mal) al2mal.onclick = () => { state.pendingSyncConfirm = "anilist_to_mal"; renderTrackerPanel(); };
+    const mal2al = $("#trk-sync-mal2al");
+    if (mal2al) mal2al.onclick = () => { state.pendingSyncConfirm = "mal_to_anilist"; renderTrackerPanel(); };
+    const confirmYes = $("#trk-confirm-yes");
+    if (confirmYes) confirmYes.onclick = () => trackerRequest("/api/tracker/sync", { action: state.pendingSyncConfirm }, "Tracker sync completed");
+    const confirmNo = $("#trk-confirm-no");
+    if (confirmNo) confirmNo.onclick = () => { state.pendingSyncConfirm = null; renderTrackerPanel(); };
+
+    const privSel = $("#trk-private-select");
+    if (privSel) privSel.onchange = (e) => {
+      state.settings.PrivateTrackingRemote = e.target.value;
+      trackerRequest("/api/tracker/config", { privateTrackingRemote: e.target.value }, "Private session tracker updated");
+    };
+  }
+
   function renderSettings() {
+    renderTrackerPanel();
     const tGrid = $("#settings-theme-grid");
     tGrid.innerHTML = "";
     state.themes.forEach((t) => {
@@ -704,7 +1024,7 @@
 
   function wireEvents() {
     $("#brand-home").onclick = () => { state.searchItems = null; switchView("home"); renderHome(); };
-    document.querySelectorAll(".nav-pill").forEach((b) => { b.onclick = () => switchView(b.dataset.view); });
+    document.querySelectorAll(".nav-pill, .dock-btn").forEach((b) => { b.onclick = () => switchView(b.dataset.view); });
     document.querySelectorAll("[data-jump]").forEach((b) => { b.onclick = () => switchView(b.dataset.jump); });
 
     $("#search-mode-btn").onclick = () => {
@@ -869,6 +1189,9 @@
 
   async function init() {
     wireEvents();
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("./sw.js").catch(() => {});
+    }
 
     // Instant first paint from localStorage cache (0ms on repeat opens!) while fresh data loads.
     let paintedCached = false;
@@ -887,6 +1210,7 @@
     try {
       const [boot, home] = await Promise.all([api("/api/bootstrap"), api("/api/home")]);
       state.settings = boot.settings || {};
+      state.tracker = boot.tracker || null;
       state.themes = boot.themes || [];
       state.privateMode = !!boot.privateMode;
       $("#ver-pill").textContent = `v${boot.version || "1.1.22"}`;

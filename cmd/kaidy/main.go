@@ -400,7 +400,7 @@ func main() {
 	// Handled before InstallTerminalInterruptHandler so SIGINT/SIGTERM triggers webui.Run's
 	// graceful HTTP shutdown and exits cleanly with status 0 (instead of exit 130).
 	if userKaidyConfig.WebUI && directQuery == "" && !*addNewAnime {
-		if err := internal.RunWebUI(context.Background(), &userKaidyConfig, configFilePath, &user, &databaseAnimes, resolvedVersion(), cli.WebWindow); err != nil {
+		if err := internal.RunWebUI(context.Background(), &userKaidyConfig, configFilePath, &user, &databaseAnimes, resolvedVersion(), cli.WebWindow, cli.WebPort); err != nil {
 			fmt.Fprintf(os.Stderr, "Error running Web UI (-web): %v\n", err)
 			os.Exit(1)
 		}

@@ -17,7 +17,12 @@ type mockWebBackend struct {
 	upstreamURL string
 	subURL      string
 	settings    tui.SettingsState
+	tracker     TrackerStatus
 	dm          *downloader.Manager
+	lastConfig  TrackerConfigUpdate
+	lastConnect TrackerConnectRequest
+	lastDisc    string
+	lastSync    string
 }
 
 func (m *mockWebBackend) LoadLibrary() tui.LibrarySnapshot {
@@ -66,7 +71,52 @@ func (m *mockWebBackend) SaveTrackerEntry(context.Context, tui.TrackerEntryUpdat
 }
 func (m *mockWebBackend) UpdateWatchingPresence(string, int, int, string, int, int) {}
 func (m *mockWebBackend) ClearWatchingPresence()                                    {}
-func (m *mockWebBackend) ContinueLast() (*tui.AnimeItem, int, bool)                 { return nil, 0, false }
+func (m *mockWebBackend) LoadTrackerStatus() TrackerStatus                          { return m.tracker }
+func (m *mockWebBackend) UpdateTrackerConfig(_ context.Context, req TrackerConfigUpdate) (TrackerStatus, string, error) {
+	m.lastConfig = req
+	if req.Mode != "" {
+		m.tracker.Mode = req.Mode
+		m.tracker.DisplayName = req.Mode
+	}
+	if req.PrivateTrackingRemote != "" {
+		m.tracker.PrivateTrackingRemote = req.PrivateTrackingRemote
+	}
+	if req.UpdateMALCreds {
+		m.tracker.MALClientID = req.MALClientID
+		m.tracker.HasMALClientID = req.MALClientID != ""
+		if req.ClearMALSecret {
+			m.tracker.HasMALClientSecret = false
+		} else if req.MALClientSecret != "" {
+			m.tracker.HasMALClientSecret = true
+		}
+	}
+	return m.tracker, "Tracker updated", nil
+}
+func (m *mockWebBackend) ConnectTracker(_ context.Context, req TrackerConnectRequest) (TrackerStatus, string, error) {
+	m.lastConnect = req
+	if req.Provider == "anilist" {
+		m.tracker.AniListConnected = true
+	} else if req.Provider == "myanimelist" {
+		m.tracker.MyAnimeListConnected = true
+	}
+	m.tracker.CanCrossSync = m.tracker.AniListConnected && m.tracker.MyAnimeListConnected
+	return m.tracker, "Connected " + req.Provider, nil
+}
+func (m *mockWebBackend) DisconnectTracker(_ context.Context, provider string) (TrackerStatus, string, error) {
+	m.lastDisc = provider
+	if provider == "anilist" {
+		m.tracker.AniListConnected = false
+	} else if provider == "myanimelist" {
+		m.tracker.MyAnimeListConnected = false
+	}
+	m.tracker.CanCrossSync = m.tracker.AniListConnected && m.tracker.MyAnimeListConnected
+	return m.tracker, "Disconnected " + provider, nil
+}
+func (m *mockWebBackend) SyncTrackers(_ context.Context, action string) (TrackerSyncResult, error) {
+	m.lastSync = action
+	return TrackerSyncResult{Action: action, Message: "Synced " + action, Status: m.tracker}, nil
+}
+func (m *mockWebBackend) ContinueLast() (*tui.AnimeItem, int, bool) { return nil, 0, false }
 func (m *mockWebBackend) LoadSettings() tui.SettingsState                           { return m.settings }
 func (m *mockWebBackend) SaveSettings(s tui.SettingsState) error {
 	m.settings = s
@@ -119,11 +169,18 @@ func TestWebUIServerHLSProxySubtitleAndCSRF(t *testing.T) {
 	}
 	h := srv.Handler()
 
-	// 1. Embedded assets serve cleanly.
+	// 1. Embedded assets (including PWA manifest & service worker) serve cleanly.
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Kaidy — Anime Stream") {
 		t.Fatalf("GET /: status=%d bodyLen=%d", rec.Code, rec.Body.Len())
+	}
+	for _, asset := range []string{"/manifest.webmanifest", "/sw.js"} {
+		aRec := httptest.NewRecorder()
+		h.ServeHTTP(aRec, httptest.NewRequest(http.MethodGet, asset, nil))
+		if aRec.Code != http.StatusOK || aRec.Body.Len() == 0 {
+			t.Fatalf("GET %s: status=%d bodyLen=%d", asset, aRec.Code, aRec.Body.Len())
+		}
 	}
 
 	// 2. Cross-origin POST is rejected (CSRF protection).
@@ -242,5 +299,90 @@ func TestWebUISubtitleProxyRetriesWithoutOriginOrReferer(t *testing.T) {
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/proxy/sub?tok="+tok, nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Clean subtitle!") {
 		t.Fatalf("expected 200 after header fallback, got status=%d body=%q", rec.Code, rec.Body.String())
+	}
+}
+
+func TestWebUITrackerRoutesAndCSRF(t *testing.T) {
+	dm := downloader.NewManager(downloader.Options{BaseDir: t.TempDir()})
+	defer dm.Close()
+	backend := &mockWebBackend{
+		settings: tui.SettingsState{Theme: "kaidy"},
+		tracker:  TrackerStatus{Mode: "anilist", DisplayName: "AniList", PrivateTrackingRemote: "none"},
+		dm:       dm,
+	}
+	srv, err := NewServer(backend, http.DefaultClient)
+	if err != nil {
+		t.Fatalf("NewServer failed: %v", err)
+	}
+	h := srv.Handler()
+
+	// Bootstrap includes tracker status.
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/bootstrap", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"tracker"`) || !strings.Contains(rec.Body.String(), `"mode":"anilist"`) {
+		t.Fatalf("GET /api/bootstrap missing tracker: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// GET /api/tracker works; POST returns 405.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/tracker", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"displayName":"AniList"`) {
+		t.Fatalf("GET /api/tracker failed: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/tracker", nil))
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("expected 405 for POST /api/tracker, got %d", rec.Code)
+	}
+
+	// Cross-origin POST to /api/tracker/config blocked.
+	csrf := httptest.NewRequest(http.MethodPost, "/api/tracker/config", strings.NewReader(`{"mode":"none"}`))
+	csrf.Header.Set("Origin", "https://evil.example")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, csrf)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 CSRF on /api/tracker/config, got %d", rec.Code)
+	}
+
+	// Config update with MAL credentials.
+	req := httptest.NewRequest(http.MethodPost, "/api/tracker/config", strings.NewReader(`{"mode":"anilist+myanimelist","privateTrackingRemote":"anilist","updateMalCreds":true,"malClientId":"cid123","malClientSecret":"sec456"}`))
+	req.Header.Set("Origin", "http://127.0.0.1:4321")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || backend.tracker.Mode != "anilist+myanimelist" || !backend.tracker.HasMALClientSecret {
+		t.Fatalf("POST /api/tracker/config failed: status=%d body=%s tracker=%+v", rec.Code, rec.Body.String(), backend.tracker)
+	}
+	if strings.Contains(rec.Body.String(), "sec456") {
+		t.Fatalf("MAL client secret leaked in JSON response: %s", rec.Body.String())
+	}
+
+	// Connect both trackers -> canCrossSync becomes true.
+	for _, p := range []string{"anilist", "myanimelist"} {
+		req = httptest.NewRequest(http.MethodPost, "/api/tracker/connect", strings.NewReader(`{"provider":"`+p+`","force":true}`))
+		req.Header.Set("Origin", "http://localhost:4321")
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("connect %s failed: status=%d body=%s", p, rec.Code, rec.Body.String())
+		}
+	}
+	if !backend.tracker.CanCrossSync {
+		t.Fatalf("expected canCrossSync=true after connecting both trackers")
+	}
+
+	// Sync action.
+	req = httptest.NewRequest(http.MethodPost, "/api/tracker/sync", strings.NewReader(`{"action":"merge"}`))
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || backend.lastSync != "merge" {
+		t.Fatalf("sync merge failed: status=%d body=%s lastSync=%q", rec.Code, rec.Body.String(), backend.lastSync)
+	}
+
+	// Disconnect AniList.
+	req = httptest.NewRequest(http.MethodPost, "/api/tracker/disconnect", strings.NewReader(`{"provider":"anilist"}`))
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || backend.tracker.AniListConnected || backend.tracker.CanCrossSync {
+		t.Fatalf("disconnect failed: status=%d body=%s tracker=%+v", rec.Code, rec.Body.String(), backend.tracker)
 	}
 }

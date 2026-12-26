@@ -23,6 +23,7 @@ type cliOptions struct {
 	TUI             bool
 	Web             bool
 	WebWindow       string
+	WebPort         int
 	Classic         bool
 	Rofi            bool
 	NoRofi          bool
@@ -58,6 +59,7 @@ var valueTakingFlags = map[string]bool{
 	"quality":                     true,
 	"n":                           true,
 	"web-window":                  true,
+	"web-port":                    true,
 }
 
 var validQualities = map[string]bool{
@@ -108,6 +110,7 @@ func newKaidyFlagSet(progName string, cfg *internal.KaidyConfig, opts *cliOption
 	fs.BoolVar(&opts.TUI, "tui", false, "Use full multi-pane TUI dashboard (overrides DefaultMode)")
 	fs.BoolVar(&opts.Web, "web", false, "Launch local Web Streaming UI in your browser / app window (overrides DefaultMode)")
 	fs.StringVar(&opts.WebWindow, "web-window", "app", "Window style for -web (app, browser, none)")
+	fs.IntVar(&opts.WebPort, "web-port", 0, "Fixed localhost TCP port for -web (1-65535; 0 picks a free port automatically)")
 	fs.BoolVar(&opts.Classic, "classic", false, "Use classic compact fuzzy-list TUI instead of the multi-pane dashboard (overrides DefaultMode)")
 	fs.StringVar(&cfg.Theme, "theme", cfg.Theme, "Dashboard color theme preset ("+strings.Join(theme.PresetNames(), ", ")+")")
 	fs.StringVar(&cfg.ImageProtocol, "image-protocol", cfg.ImageProtocol, "Inline cover image protocol (auto, kitty, sixel, ueberzug, halfblock, ascii, off)")
@@ -189,9 +192,9 @@ func preValidateRawArgs(fs *flag.FlagSet, args []string) (sawDoubleDash bool, er
 				}
 				next := args[i+1]
 				if strings.HasPrefix(next, "-") {
-					// Allow negative numbers to reach the numeric validator for -n / -percentage,
+					// Allow negative numbers to reach the numeric validator for -n / -percentage / -web-port,
 					// but reject flag-like values (e.g. -theme -rofi, -quality -sub, -quality -720p).
-					if name == "n" || name == "percentage-to-mark-complete" {
+					if name == "n" || name == "percentage-to-mark-complete" || name == "web-port" {
 						if _, numErr := strconv.Atoi(next); numErr != nil {
 							return false, fmt.Errorf("invalid value %q for flag -%s: looks like a flag", next, name)
 						}
@@ -328,6 +331,12 @@ func parseAndValidateCLI(progName string, args []string, cfg *internal.KaidyConf
 			return opts, 2, err
 		}
 		opts.WebWindow = w
+	}
+	if explicit["web-port"] && (opts.WebPort < 0 || opts.WebPort > 65535) {
+		err := fmt.Errorf("invalid value %d for flag -web-port (valid: 0 for auto, or 1-65535)", opts.WebPort)
+		fmt.Fprintln(out, err)
+		fs.Usage()
+		return opts, 2, err
 	}
 	if explicit["rofi"] && explicit["no-rofi"] {
 		err := fmt.Errorf("conflicting flags: -rofi and -no-rofi cannot be used together")

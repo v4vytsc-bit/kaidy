@@ -2,9 +2,15 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" id="meta-theme-color" content="#0f1018" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Kaidy" />
   <title>Kaidy — Anime Stream</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" href="./kaidy.png" type="image/png" />
+  <link rel="apple-touch-icon" href="./kaidy.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" media="print" onload="this.media='all'" />
@@ -164,6 +170,10 @@
     <!-- SETTINGS VIEW -->
     <section class="view" id="view-settings">
       <div class="settings-layout">
+        <div class="settings-card span-2">
+          <div id="tracker-panel"></div>
+        </div>
+
         <div class="settings-card">
           <div class="shelf-head wrap">
             <div>
@@ -181,6 +191,14 @@
       </div>
     </section>
   </main>
+
+  <!-- Mobile Bottom Navigation Dock -->
+  <nav class="mobile-dock" aria-label="Mobile navigation">
+    <button class="dock-btn active" data-view="home" type="button">Home</button>
+    <button class="dock-btn" data-view="library" type="button">Library</button>
+    <button class="dock-btn" data-view="downloads" type="button">Downloads</button>
+    <button class="dock-btn" data-view="settings" type="button">Settings</button>
+  </nav>
 
   <div class="toast" id="toast" hidden></div>
 

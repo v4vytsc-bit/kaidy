@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/v4vytsc-bit/kaidy/internal/providers"
@@ -16,10 +17,11 @@ import (
 
 type webUIBridge struct {
 	*TUIBridge
+	trackerMu sync.Mutex
 }
 
 // RunWebUI starts Kaidy's local Anikoto-style streaming web app (-web) and blocks until closed.
-func RunWebUI(ctx context.Context, config *KaidyConfig, configPath string, user *User, databaseAnimes *[]Anime, version, windowMode string) error {
+func RunWebUI(ctx context.Context, config *KaidyConfig, configPath string, user *User, databaseAnimes *[]Anime, version, windowMode string, webPort int) error {
 	_ = theme.EnsureDefaultFile(filepath.Dir(configPath))
 
 	tb := NewTUIBridge(config, configPath, user, databaseAnimes, version)
@@ -38,9 +40,14 @@ func RunWebUI(ctx context.Context, config *KaidyConfig, configPath string, user 
 		_, _ = tb.Recommendations(pctx)
 	}()
 
+	addr := ""
+	if webPort > 0 {
+		addr = fmt.Sprintf("127.0.0.1:%d", webPort)
+	}
 	bridge := &webUIBridge{TUIBridge: tb}
 	return webui.Run(ctx, bridge, webui.Options{
 		WindowMode: windowMode,
+		Addr:       addr,
 		HTTPClient: sharedHTTPClient,
 	})
 }
@@ -298,36 +305,351 @@ func (b *webUIBridge) ClearWatchingPresence() {
 	}()
 }
 
-// AllThemes returns all 18 Kaidy themes with derived dark/light web surfaces matching each preset.
-func (b *webUIBridge) AllThemes() []webui.ThemePalette {
-	names := theme.PresetNames()
-	surfaceOverrides := map[string][4]string{
-		"kaidy":           {"dark", "#0f1018", "#161724", "#1f2134"},
-		"catppuccin":      {"dark", "#181825", "#1e1e2e", "#292a3d"},
-		"tokyo-night":     {"dark", "#16161e", "#1a1b26", "#24283b"},
-		"nord":            {"dark", "#242933", "#2e3440", "#3b4252"},
-		"dracula":         {"dark", "#1e1f29", "#282a36", "#343746"},
-		"gruvbox":         {"dark", "#1d2021", "#282828", "#3c3836"},
-		"rose-pine":       {"dark", "#191724", "#1f1d2e", "#26233a"},
-		"kanagawa":        {"dark", "#16161d", "#1f1f28", "#2a2a37"},
-		"monokai":         {"dark", "#1e1f1c", "#272822", "#3e3d32"},
-		"latte":           {"light", "#eff1f5", "#ffffff", "#e6e9ef"},
-		"daylight":        {"light", "#f8fafc", "#ffffff", "#e2e8f0"},
-		"paper":           {"light", "#fbf9f5", "#ffffff", "#f1ede4"},
-		"sakura":          {"light", "#fff5f7", "#ffffff", "#fce4ec"},
-		"mint":            {"light", "#f0fdfa", "#ffffff", "#ddf1ec"},
-		"lavender":        {"light", "#f5f3ff", "#ffffff", "#ede9fe"},
-		"nord-light":      {"light", "#eceff4", "#ffffff", "#e5e9f0"},
-		"solarized-light": {"light", "#fdf6e3", "#fffdf5", "#eee8d5"},
-		"peach":           {"light", "#fff7ed", "#ffffff", "#ffedd5"},
+func normalizeWebTrackerMode(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "local", "none":
+		return TrackingRemoteNone, true
+	case "anilist":
+		return TrackingRemoteAniList, true
+	case "myanimelist", "mal":
+		return TrackingRemoteMyAnimeList, true
+	case "anilist+myanimelist", "both":
+		return TrackingRemoteBoth, true
+	default:
+		return "", false
+	}
+}
+
+func (b *webUIBridge) buildTrackerStatusLocked() webui.TrackerStatus {
+	if b.config == nil {
+		return webui.TrackerStatus{
+			Mode:                  TrackingRemoteNone,
+			DisplayName:           "Local only",
+			PrivateMode:           IsPrivateSession(),
+			PrivateTrackingRemote: TrackingRemoteNone,
+		}
 	}
 
+	mode := normalizeRemoteTracker(b.config.TrackingRemote)
+	alConnected := false
+	if tok, err := GetTokenFromFile(anilistTokenPath(b.config)); err == nil && strings.TrimSpace(tok) != "" {
+		alConnected = true
+	}
+
+	malConnected := false
+	if tok, err := loadToken(myAnimeListTokenPath(b.config)); err == nil && (isTokenValid(tok) || strings.TrimSpace(tok.RefreshToken) != "") {
+		malConnected = true
+	}
+
+	clientID, clientSecret := myAnimeListClientCredentials(b.config)
+	_, pendingErr := loadPendingMyAnimeListAuth(b.config)
+
+	needsAuth := (UsesAniListTracking(b.config) && !alConnected) || (UsesMyAnimeListTracking(b.config) && !malConnected)
+
+	return webui.TrackerStatus{
+		Mode:                  mode,
+		DisplayName:           ActiveTrackingDisplayName(b.config),
+		PrivateMode:           IsPrivateSession(),
+		PrivateTrackingRemote: EffectivePrivateTrackingRemote(b.config),
+		AniListConnected:      alConnected,
+		MyAnimeListConnected:  malConnected,
+		HasMALClientID:        clientID != "",
+		MALClientID:           clientID,
+		HasMALClientSecret:    clientSecret != "",
+		CanCrossSync:          alConnected && malConnected,
+		PendingMALAuth:        pendingErr == nil,
+		NeedsAuth:             needsAuth,
+	}
+}
+
+func (b *webUIBridge) LoadTrackerStatus() webui.TrackerStatus {
+	b.trackerMu.Lock()
+	defer b.trackerMu.Unlock()
+	return b.buildTrackerStatusLocked()
+}
+
+func (b *webUIBridge) refreshTrackerLibraryLocked() error {
+	if b.config == nil || b.user == nil {
+		return fmt.Errorf("tracker not initialized")
+	}
+
+	tok := ""
+	switch normalizeRemoteTracker(b.config.TrackingRemote) {
+	case TrackingRemoteAniList, TrackingRemoteBoth:
+		if stored, err := GetTokenFromFile(anilistTokenPath(b.config)); err == nil {
+			tok = stored
+		}
+	case TrackingRemoteMyAnimeList:
+		if stored, err := GetMyAnimeListAccessToken(b.config); err == nil {
+			tok = stored
+		}
+	}
+
+	// Build a fresh User (Id=0) so account switches always re-resolve user ID/username
+	// and never hold b.userMu across network I/O.
+	tmpUser := &User{Token: tok}
+	if err := RefreshUserAnimeList(b.config, tmpUser); err != nil {
+		return err
+	}
+
+	b.userMu.Lock()
+	b.user.Id = tmpUser.Id
+	b.user.Username = tmpUser.Username
+	b.user.Token = tmpUser.Token
+	b.user.AnimeList = tmpUser.AnimeList
+	if b.user.ListSync == nil {
+		b.user.ListSync = NewAnimeListSync(tmpUser.AnimeList)
+	} else {
+		b.user.ListSync.Replace(tmpUser.AnimeList, true)
+	}
+	b.user.ListSync.MarkRefreshDone()
+	b.userMu.Unlock()
+
+	b.detailsMu.Lock()
+	b.detailsCache = make(map[string]tui.AnimeItem)
+	b.detailsMu.Unlock()
+	return nil
+}
+
+func (b *webUIBridge) UpdateTrackerConfig(ctx context.Context, req webui.TrackerConfigUpdate) (webui.TrackerStatus, string, error) {
+	b.trackerMu.Lock()
+	defer b.trackerMu.Unlock()
+
+	if b.config == nil {
+		return webui.TrackerStatus{}, "", fmt.Errorf("missing config")
+	}
+
+	modeChanged := false
+	if strings.TrimSpace(req.Mode) != "" {
+		mode, ok := normalizeWebTrackerMode(req.Mode)
+		if !ok {
+			return b.buildTrackerStatusLocked(), "", fmt.Errorf("unsupported tracking mode: %s", req.Mode)
+		}
+		if normalizeRemoteTracker(b.config.TrackingRemote) != mode {
+			modeChanged = true
+		}
+		b.config.TrackingLocal = true
+		b.config.TrackingRemote = mode
+		b.config.TrackingConfigured = true
+		normalizeTrackingConfig(b.config)
+	}
+
+	if req.UpdateMALCreds {
+		b.config.MyAnimeListClientID = strings.TrimSpace(req.MALClientID)
+		if req.ClearMALSecret {
+			b.config.MyAnimeListClientSecret = ""
+		} else if strings.TrimSpace(req.MALClientSecret) != "" {
+			b.config.MyAnimeListClientSecret = strings.TrimSpace(req.MALClientSecret)
+		}
+	}
+
+	if strings.TrimSpace(req.PrivateTrackingRemote) != "" {
+		privMode, ok := normalizeWebTrackerMode(req.PrivateTrackingRemote)
+		if !ok {
+			return b.buildTrackerStatusLocked(), "", fmt.Errorf("unsupported private tracking mode: %s", req.PrivateTrackingRemote)
+		}
+		b.config.PrivateTrackingRemote = privMode
+		SetPrivateTrackerOverride(privMode)
+	}
+
+	if err := persistTrackingConfigAt(b.configPath, b.config); err != nil {
+		return b.buildTrackerStatusLocked(), "", fmt.Errorf("failed to save tracking config: %w", err)
+	}
+	SetGlobalConfig(b.config)
+
+	status := b.buildTrackerStatusLocked()
+	notice := "Tracker settings saved."
+	if modeChanged {
+		notice = fmt.Sprintf("Tracker switched to %s.", status.DisplayName)
+	} else if req.UpdateMALCreds {
+		notice = "MyAnimeList credentials saved."
+	}
+
+	if !status.NeedsAuth {
+		if err := b.refreshTrackerLibraryLocked(); err != nil {
+			Log("Failed to refresh library after tracker update: " + err.Error())
+			notice += " (Library refresh failed: " + err.Error() + ")"
+		}
+	} else if modeChanged {
+		notice += " Sign in below to sync your list."
+	}
+
+	return b.buildTrackerStatusLocked(), notice, nil
+}
+
+func (b *webUIBridge) ConnectTracker(ctx context.Context, req webui.TrackerConnectRequest) (webui.TrackerStatus, string, error) {
+	b.trackerMu.Lock()
+	defer b.trackerMu.Unlock()
+
+	if b.config == nil {
+		return webui.TrackerStatus{}, "", fmt.Errorf("missing config")
+	}
+
+	provider := strings.ToLower(strings.TrimSpace(req.Provider))
+	switch provider {
+	case "anilist":
+		tok, err := authenticateAniListWeb(ctx, anilistTokenPath(b.config), req.Force)
+		if err != nil {
+			return b.buildTrackerStatusLocked(), "", err
+		}
+		b.userMu.Lock()
+		if b.user != nil {
+			b.user.Token = tok
+		}
+		b.userMu.Unlock()
+		msg := "AniList connected."
+		if UsesAniListTracking(b.config) {
+			if err := b.refreshTrackerLibraryLocked(); err != nil {
+				Log("Failed to refresh library after AniList connect: " + err.Error())
+				msg = "AniList connected (refresh failed: " + err.Error() + ")."
+			}
+		}
+		return b.buildTrackerStatusLocked(), msg, nil
+
+	case "myanimelist", "mal":
+		credChanged := false
+		if strings.TrimSpace(req.MALClientID) != "" {
+			b.config.MyAnimeListClientID = strings.TrimSpace(req.MALClientID)
+			credChanged = true
+		}
+		if strings.TrimSpace(req.MALClientSecret) != "" {
+			b.config.MyAnimeListClientSecret = strings.TrimSpace(req.MALClientSecret)
+			credChanged = true
+		}
+		if credChanged {
+			if err := persistTrackingConfigAt(b.configPath, b.config); err != nil {
+				return b.buildTrackerStatusLocked(), "", fmt.Errorf("failed to save MyAnimeList credentials: %w", err)
+			}
+			SetGlobalConfig(b.config)
+		}
+
+		if _, err := authenticateMyAnimeListWeb(ctx, b.config, myAnimeListTokenPath(b.config), req.Force, req.CallbackInput); err != nil {
+			return b.buildTrackerStatusLocked(), "", err
+		}
+		msg := "MyAnimeList connected."
+		if UsesMyAnimeListTracking(b.config) {
+			if err := b.refreshTrackerLibraryLocked(); err != nil {
+				Log("Failed to refresh library after MyAnimeList connect: " + err.Error())
+				msg = "MyAnimeList connected (refresh failed: " + err.Error() + ")."
+			}
+		}
+		return b.buildTrackerStatusLocked(), msg, nil
+
+	default:
+		return b.buildTrackerStatusLocked(), "", fmt.Errorf("unsupported tracker provider: %s", req.Provider)
+	}
+}
+
+func (b *webUIBridge) DisconnectTracker(ctx context.Context, provider string) (webui.TrackerStatus, string, error) {
+	b.trackerMu.Lock()
+	defer b.trackerMu.Unlock()
+
+	if b.config == nil {
+		return webui.TrackerStatus{}, "", fmt.Errorf("missing config")
+	}
+
+	var msg string
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "anilist":
+		clearStoredTokenFile(anilistTokenPath(b.config))
+		b.userMu.Lock()
+		if b.user != nil {
+			b.user.Token = ""
+			b.user.Id = 0
+			b.user.Username = ""
+		}
+		b.userMu.Unlock()
+		msg = "AniList disconnected."
+	case "myanimelist", "mal":
+		clearStoredTokenFile(myAnimeListTokenPath(b.config))
+		clearPendingMyAnimeListAuth(b.config)
+		msg = "MyAnimeList disconnected."
+	default:
+		return b.buildTrackerStatusLocked(), "", fmt.Errorf("unsupported tracker provider: %s", provider)
+	}
+
+	status := b.buildTrackerStatusLocked()
+	if !status.NeedsAuth {
+		_ = b.refreshTrackerLibraryLocked()
+	}
+	return b.buildTrackerStatusLocked(), msg, nil
+}
+
+func (b *webUIBridge) SyncTrackers(ctx context.Context, action string) (webui.TrackerSyncResult, error) {
+	b.trackerMu.Lock()
+	defer b.trackerMu.Unlock()
+
+	if b.config == nil {
+		return webui.TrackerSyncResult{}, fmt.Errorf("missing config")
+	}
+
+	act := strings.ToLower(strings.TrimSpace(action))
+	if act == "" {
+		act = "refresh"
+	}
+
+	var (
+		backupPath string
+		msg        string
+		err        error
+	)
+
+	switch act {
+	case "refresh":
+		st := b.buildTrackerStatusLocked()
+		if st.NeedsAuth {
+			return webui.TrackerSyncResult{Action: act, Status: st}, fmt.Errorf("sign in to %s first to refresh your list", st.DisplayName)
+		}
+		if err = b.refreshTrackerLibraryLocked(); err != nil {
+			return webui.TrackerSyncResult{Action: act, Status: b.buildTrackerStatusLocked()}, err
+		}
+		msg = "Library refreshed from " + b.buildTrackerStatusLocked().DisplayName + "."
+
+	case "merge":
+		backupPath, err = mergeRemoteListsNonInteractive(b.config)
+		if err != nil {
+			return webui.TrackerSyncResult{Action: act, BackupPath: backupPath, Status: b.buildTrackerStatusLocked()}, err
+		}
+		_ = b.refreshTrackerLibraryLocked()
+		msg = "Merged AniList and MyAnimeList (backup saved)."
+
+	case "anilist_to_mal":
+		backupPath, err = replaceMyAnimeListWithAniListNonInteractive(b.config)
+		if err != nil {
+			return webui.TrackerSyncResult{Action: act, BackupPath: backupPath, Status: b.buildTrackerStatusLocked()}, err
+		}
+		_ = b.refreshTrackerLibraryLocked()
+		msg = "Replaced MyAnimeList with AniList (backup saved)."
+
+	case "mal_to_anilist":
+		backupPath, err = replaceAniListWithMyAnimeListNonInteractive(b.config)
+		if err != nil {
+			return webui.TrackerSyncResult{Action: act, BackupPath: backupPath, Status: b.buildTrackerStatusLocked()}, err
+		}
+		_ = b.refreshTrackerLibraryLocked()
+		msg = "Replaced AniList with MyAnimeList (backup saved)."
+
+	default:
+		return webui.TrackerSyncResult{Action: act, Status: b.buildTrackerStatusLocked()}, fmt.Errorf("unsupported sync action: %s", action)
+	}
+
+	return webui.TrackerSyncResult{
+		Action:     act,
+		Message:    msg,
+		BackupPath: backupPath,
+		Status:     b.buildTrackerStatusLocked(),
+	}, nil
+}
+
+// AllThemes returns all 18 Kaidy themes sourced directly from internal/theme presets.
+func (b *webUIBridge) AllThemes() []webui.ThemePalette {
+	names := theme.PresetNames()
 	out := make([]webui.ThemePalette, 0, len(names))
 	for _, name := range names {
 		p := theme.Preset(name)
-		meta, ok := surfaceOverrides[name]
-		if !ok {
-			meta = [4]string{"dark", "#11121a", "#171826", "#1f2133"}
+		mode := strings.TrimSpace(p.Mode)
+		if mode != "light" && mode != "dark" {
+			mode = "dark"
 		}
 		accent := p.BorderActive
 		if accent == "" {
@@ -339,10 +661,10 @@ func (b *webUIBridge) AllThemes() []webui.ThemePalette {
 		}
 		out = append(out, webui.ThemePalette{
 			Name:     name,
-			Mode:     meta[0],
-			Bg:       meta[1],
-			Surface:  meta[2],
-			Surface2: meta[3],
+			Mode:     mode,
+			Bg:       p.Background,
+			Surface:  p.Surface,
+			Surface2: p.Surface2,
 			Border:   p.BorderInactive,
 			Text:     p.Foreground,
 			Muted:    p.Muted,
