@@ -13,8 +13,8 @@
   --shadow: rgba(0, 0, 0, 0.42);
   --mode-alpha: 0.14;
 
-  /* Default Editorial Font Pairing */
-  --font-display: "Syne", ui-sans-serif, system-ui, sans-serif;
+  /* Default Editorial Font Pairing — crisp & highly readable */
+  --font-display: "Bricolage Grotesque", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-serif: "Instrument Serif", Georgia, "Times New Roman", serif;
   --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -29,9 +29,14 @@
 }
 
 html[data-font="geometric"] {
-  --font-display: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
-  --font-serif: "Instrument Serif", Georgia, serif;
+  --font-display: "Outfit", ui-sans-serif, system-ui, sans-serif;
+  --font-serif: "Outfit", ui-sans-serif, system-ui, sans-serif;
   --font-sans: "DM Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+}
+
+html[data-font="geometric"] .serif-accent {
+  font-style: normal;
+  font-weight: 700;
 }
 
 html[data-font="terminal"] {
@@ -320,10 +325,10 @@ code, kbd {
 }
 
 .hero-title {
-  font-size: clamp(2.55rem, 6.2vw, 4.45rem);
-  font-weight: 800;
-  letter-spacing: -0.04em;
-  line-height: 1.03;
+  font-size: clamp(2.45rem, 5.6vw, 4.15rem);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.08;
   margin-bottom: 1.05rem;
 }
 
@@ -490,10 +495,10 @@ code, kbd {
 }
 
 .section h2 {
-  font-size: clamp(1.7rem, 3.4vw, 2.35rem);
-  font-weight: 800;
-  letter-spacing: -0.03em;
-  line-height: 1.12;
+  font-size: clamp(1.7rem, 3.2vw, 2.3rem);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
   margin-bottom: 0.45rem;
 }
 .section h2 .serif-accent { font-size: 1.12em; }
