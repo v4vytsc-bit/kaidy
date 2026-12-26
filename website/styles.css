@@ -406,60 +406,14 @@ code, kbd {
   opacity: 0.85;
 }
 
-/* Framed Demo Showcase with Geometric Corner Brackets */
-.demo-stage {
-  position: relative;
-  padding: 8px;
-}
-
-.corner-mark {
-  position: absolute;
-  width: 28px;
-  height: 28px;
-  border-color: var(--accent);
-  border-style: solid;
-  pointer-events: none;
-  opacity: 0.75;
-}
-.corner-mark.tl {
-  top: 0;
-  left: 0;
-  border-width: 2px 0 0 2px;
-  border-top-left-radius: 10px;
-}
-.corner-mark.br {
-  bottom: 0;
-  right: 0;
-  border-width: 0 2px 2px 0;
-  border-bottom-right-radius: 10px;
-  border-color: var(--accent-2);
-}
-
+/* Framed Demo Showcase */
 .demo-frame {
-  border-radius: 18px;
+  border-radius: 16px;
   overflow: hidden;
-  border: 1px solid var(--border-soft);
+  border: 1px solid var(--border-strong);
   background: var(--surface);
-  box-shadow: 0 24px 64px var(--shadow);
+  box-shadow: 0 24px 64px var(--shadow), 0 0 0 4px var(--accent-soft);
 }
-
-.tui-titlebar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0.62rem 1rem;
-  background: var(--surface-2);
-  border-bottom: 1px solid var(--border-soft);
-  font-family: var(--font-mono);
-  font-size: 0.77rem;
-  color: var(--muted);
-}
-
-.dots { display: inline-flex; gap: 0.4rem; }
-.dots i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
-.dots i:nth-child(1) { background: #ef4444; }
-.dots i:nth-child(2) { background: #f59e0b; }
-.dots i:nth-child(3) { background: #22c55e; }
 .demo-frame img { display: block; width: 100%; height: auto; }
 
 /* ---------- Section Rhythm & Divider ---------- */
@@ -1168,7 +1122,6 @@ code, kbd {
   .bento-card { padding: 1.2rem; border-radius: 18px; }
   .ref-panel { padding: 1.05rem; border-radius: 16px; }
   .tab, .pill, .icon-btn, .copy-btn { min-height: 40px; }
-  .corner-mark { width: 20px; height: 20px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

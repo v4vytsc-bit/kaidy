@@ -99,8 +99,8 @@ function applyTheme(t, persist = false) {
   const metaTheme = document.getElementById('meta-theme-color');
   if (metaTheme) metaTheme.setAttribute('content', t.bg);
 
-  activeThemePill.textContent = t.id;
-  activeThemeName.textContent = t.id;
+  if (activeThemePill) activeThemePill.textContent = t.id;
+  if (activeThemeName) activeThemeName.textContent = t.id;
   if (activeThemeMode) activeThemeMode.textContent = t.mode;
   themeCliCmd.textContent = `kaidy -theme ${t.id}`;
   quickModeBtn.textContent = t.mode === 'light' ? '☀ Light' : '☾ Dark';
