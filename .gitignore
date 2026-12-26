@@ -1,5 +1,7 @@
 /kaidy
 /kaidy-*
 *.exe
+*.apk
 *.part
 debug.log
+kaidy-test-*/

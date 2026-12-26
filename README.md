@@ -161,7 +161,7 @@ nix run github:v4vytsc-bit/kaidy
 
 | Feature | What You Get |
 | :--- | :--- |
-| 🖥️ **Three UI Modes** | Multi-pane **Dashboard TUI** (`kaidy`), **Rofi `-show-icons`** cover grid (`kaidy -rofi`), and **Classic Fuzzy List** (`kaidy -classic`) sharing one core engine |
+| 🖥️ **Four UI Modes** | Multi-pane **Dashboard TUI** (`kaidy` / `-tui`), **Local Web Streaming App** (`kaidy -web` — standalone window or mobile-responsive PWA with built-in HLS/MP4 player, AniSkip & tracker sync), **Rofi `-show-icons`** cover grid (`kaidy -rofi`), and **Classic Fuzzy List** (`kaidy -classic`) — set any as your `DefaultMode` in Settings |
 | 🧭 **First-Boot Setup Wizard** | Guided **Setup Wizard** (`kaidy -setup` / <kbd>Shift</kbd>+<kbd>S</kbd>) configures **AniList**, **MyAnimeList**, **Dual-Sync**, or **Local** history, player, audio, quality, theme, and privacy |
 | 📡 **Smart & Custom Sources** | Automatic **Smart Sources** ranking by live latency and health (`Auto` or `Manual` order), per-anime **Remap Source**, **Easy Website URL** (<kbd>w</kbd> in Sources — tests 5 anime + episodes, merges split-card titles/posters & deduplicates repeated titles), plus Consumet (`TokenEnv` env-var bearer auth, HTTPS & same-origin checks) and CLI custom endpoints (<kbd>P</kbd> in Settings) |
 | 🔍 **Watch Homepage Auto-Load** | Opens with deduplicated catalog/homepage titles and covers loaded automatically from enabled sources (falls back cleanly to search when none are configured) |
@@ -315,16 +315,20 @@ download_accent: "#ff6699"
 ## ⚙️ CLI Flags & Architecture
 
 ```bash
-kaidy                         # Launch multi-pane dashboard TUI (opens on Watch)
-kaidy -setup                  # Open the interactive Setup Wizard
-kaidy -n 5 "solo leveling"    # Jump straight to Episode 5 without menus
-kaidy -nh                     # Private session (no AniList/MAL updates, no local history, no DRP)
-kaidy -no-discord             # Disable Discord Rich Presence for this session
-kaidy -rofi -image-preview    # Launch Rofi with cover art icon grid
-kaidy -vlc                    # Use VLC instead of MPV
-kaidy -c                      # Continue last watched anime
-kaidy -quality 720p           # Override preferred stream quality (default: best)
-kaidy -u                      # Self-update to the latest GitHub Release
+kaidy                                 # Launch your configured default mode (TUI by default)
+kaidy -web                            # Launch local Web Streaming App in a standalone window
+kaidy -web -web-window none -web-port 8090  # Headless local Web UI on a fixed port (low-resource / mobile PWA)
+kaidy -tui                            # Force full multi-pane dashboard TUI
+kaidy -rofi                           # Launch theme-synced Rofi UI with cover art grid
+kaidy -classic                        # Launch compact classic fuzzy-list TUI
+kaidy -setup                          # Open the interactive Setup Wizard
+kaidy -n 5 "solo leveling"            # Jump straight to Episode 5 without menus
+kaidy -nh                             # Private session (no AniList/MAL updates, no local history, no DRP)
+kaidy -no-discord                     # Disable Discord Rich Presence for this session
+kaidy -vlc                            # Use VLC instead of MPV
+kaidy -c                              # Continue last watched anime
+kaidy -quality 720p                   # Override preferred stream quality (default: best)
+kaidy -u                              # Self-update to the latest GitHub Release
 ```
 
 <details>
@@ -333,8 +337,12 @@ kaidy -u                      # Self-update to the latest GitHub Release
 | Flag | Default | Description |
 | :--- | :--- | :--- |
 | `-setup` | `false` | Run the interactive Setup Wizard |
-| `-classic` | `false` | Launch compact classic fuzzy-list TUI instead of the dashboard |
-| `-rofi` / `-no-rofi` | `false` | Enable / disable Rofi selection frontend |
+| `-tui` | `false` | Launch full multi-pane TUI dashboard (overrides `DefaultMode`) |
+| `-web` | `false` | Launch local Web Streaming App on `127.0.0.1` (overrides `DefaultMode`) |
+| `-web-window` | `app` | Window mode for `-web`: `app` (standalone window), `browser` (default browser tab), or `none` (headless) |
+| `-web-port` | `0` | Fixed localhost TCP port for `-web` (`1`–`65535`; `0` picks a free port automatically) |
+| `-classic` | `false` | Launch compact classic fuzzy-list TUI instead of the dashboard (overrides `DefaultMode`) |
+| `-rofi` / `-no-rofi` | `false` | Enable / disable theme-synced Rofi selection frontend |
 | `-image-preview` / `-no-image-preview` | `false` | Enable / disable Rofi cover art previews |
 | `-n` | `0` | Direct episode jump when paired with a query (e.g. `kaidy -n 5 "title"`) |
 | `-nh` / `-no-history` / `-private` | `false` | Private session: disables tracker sync, local history, and Discord RPC |
@@ -356,7 +364,7 @@ kaidy -u                      # Self-update to the latest GitHub Release
 | `-install-icon` / `-remove-icon` | `false` | Install or remove Kaidy's Start Menu / App Launcher icon |
 | `-storage-path` | `$HOME/.local/share/kaidy` | Data, history, stats, and cache directory |
 | `-new` / `-current` / `-c` | `false` | Add new anime · Open Watching list · Continue last watched |
-| `-e` / `-change-token` / `-u` / `-v` | `false` | Edit config · Re-auth tracker · Self-update · Print version & update status |
+| `-e` / `-change-token` / `-u` / `-v` / `-version` | `false` | Edit config · Re-auth tracker · Self-update · Print version & update status |
 
 </details>
 
@@ -365,11 +373,11 @@ kaidy -u                      # Self-update to the latest GitHub Release
 
 ```mermaid
 flowchart LR
-    UI["3 Frontends: Dashboard TUI · Rofi · Classic List"] --> Bridge["Core Engine & TUI Bridge"]
+    UI["4 Frontends: Dashboard TUI · Web App · Rofi · Classic List"] --> Bridge["Core Engine & TUI Bridge"]
     Bridge --> Resolvers["Smart & Custom Sources + HLSVerify"]
     Bridge --> Trackers["AniList · MyAnimeList · Dual-Sync · Local History"]
     Bridge --> DL["MP4 + HLS Downloader (AES-128 & ffmpeg remux)"]
-    Bridge --> Player["MPV · VLC · IINA · AniSkip · Jikan · Discord RPC"]
+    Bridge --> Player["In-Browser HLS/MP4 · MPV · VLC · IINA · AniSkip · Jikan · Discord RPC"]
 ```
 
 </details>
