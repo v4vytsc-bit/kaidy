@@ -20,6 +20,9 @@
     playbackRate: 1,
     subtitlesEnabled: true,
     searchMode: "anilist",
+    searchSort: (() => {
+      try { return localStorage.getItem("kaidy-web-search-sort") || "relevance"; } catch { return "relevance"; }
+    })(),
     spotlight: [],
     spotlightIdx: 0,
     spotlightTimer: null,
@@ -292,6 +295,75 @@
     return card;
   }
 
+  function normalizeMatchText(s) {
+    return String(s || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, " ")
+      .trim();
+  }
+
+  function scoreTitleMatch(anime, query) {
+    const q = normalizeMatchText(query);
+    if (!q) return 0;
+    const qTokens = q.split(/\s+/).filter(Boolean);
+    const titles = [anime.Title, anime.EnglishTitle, anime.RomajiTitle]
+      .map(normalizeMatchText)
+      .filter(Boolean);
+    let best = 0;
+    for (const t of titles) {
+      if (t === q) {
+        best = Math.max(best, 1000);
+        continue;
+      }
+      if (t.startsWith(q)) {
+        // Exact prefix match; shorter closer titles rank higher (e.g. main series before spinoffs)
+        best = Math.max(best, 760 - Math.min(180, (t.length - q.length) * 3));
+        continue;
+      }
+      if (t.includes(" " + q + " ") || t.endsWith(" " + q)) {
+        best = Math.max(best, 520 - Math.min(100, t.length - q.length));
+        continue;
+      }
+      if (t.includes(q)) {
+        best = Math.max(best, 400 - Math.min(100, t.length - q.length));
+        continue;
+      }
+      if (qTokens.length > 0) {
+        let hits = 0;
+        for (const tok of qTokens) {
+          if (t.includes(tok)) hits++;
+        }
+        if (hits === qTokens.length) {
+          best = Math.max(best, 260 - Math.min(80, t.length));
+        } else if (hits > 0) {
+          best = Math.max(best, Math.round((hits / qTokens.length) * 160));
+        }
+      }
+    }
+    return best;
+  }
+
+  function sortSearchItems(items, query, sortMode) {
+    const arr = items.slice();
+    const scoreOf = (a) => (a.CommunityScore > 0 ? a.CommunityScore : (a.Score || 0));
+    const yearOf = (a) => Number(a.Year) || 0;
+    const epsOf = (a) => Number(a.TotalEpisodes) || 0;
+
+    if (sortMode === "rating") {
+      arr.sort((a, b) => (scoreOf(b) - scoreOf(a)) || (scoreTitleMatch(b, query) - scoreTitleMatch(a, query)) || (yearOf(b) - yearOf(a)));
+    } else if (sortMode === "year-desc") {
+      arr.sort((a, b) => (yearOf(b) - yearOf(a)) || (scoreOf(b) - scoreOf(a)) || (scoreTitleMatch(b, query) - scoreTitleMatch(a, query)));
+    } else if (sortMode === "year-asc") {
+      arr.sort((a, b) => ((yearOf(a) || 9999) - (yearOf(b) || 9999)) || (scoreOf(b) - scoreOf(a)));
+    } else if (sortMode === "episodes") {
+      arr.sort((a, b) => (epsOf(b) - epsOf(a)) || (scoreOf(b) - scoreOf(a)));
+    } else {
+      // "relevance" — direct match at the top, breaking ties by rating then year
+      arr.sort((a, b) => (scoreTitleMatch(b, query) - scoreTitleMatch(a, query)) || (scoreOf(b) - scoreOf(a)) || (yearOf(b) - yearOf(a)));
+    }
+    return arr;
+  }
+
   function renderHome() {
     const searching = state.searchItems !== null;
     const spotWrap = $("#spotlight-wrap");
@@ -306,22 +378,35 @@
       if (state.continueWatching.length) {
         contSec.hidden = false;
         contRow.innerHTML = "";
-        state.continueWatching.forEach((a) => contRow.appendChild(makeAnimeCard(a, { showProgress: true })));
+        state.continueWatching.forEach((a, idx) => {
+          const card = makeAnimeCard(a, { showProgress: true });
+          card.style.setProperty("--i", String(idx));
+          contRow.appendChild(card);
+        });
       } else {
         contSec.hidden = true;
       }
     }
 
-    const items = searching ? state.searchItems : state.trending;
+    const items = searching ? sortSearchItems(state.searchItems, state.searchQuery, state.searchSort) : state.trending;
     $("#main-grid-title").textContent = searching ? `Search: "${state.searchQuery}" (${items.length})` : "Trending Now";
     $("#clear-search-btn").hidden = !searching;
+    const sortSel = $("#search-sort-select");
+    if (sortSel) {
+      sortSel.hidden = !searching;
+      sortSel.value = state.searchSort || "relevance";
+    }
 
     const grid = $("#home-grid");
     grid.innerHTML = "";
     if (!items.length) {
       grid.innerHTML = `<p class="muted">No anime found.</p>`;
     } else {
-      items.forEach((a) => grid.appendChild(makeAnimeCard(a)));
+      items.forEach((a, idx) => {
+        const card = makeAnimeCard(a);
+        card.style.setProperty("--i", String(idx));
+        grid.appendChild(card);
+      });
     }
   }
 
@@ -898,7 +983,11 @@
       grid.innerHTML = `<p class="muted">No anime in ${state.libCat}.</p>`;
       return;
     }
-    items.forEach((a) => grid.appendChild(makeAnimeCard(a, { showProgress: true, showPlus: true })));
+    items.forEach((a, idx) => {
+      const card = makeAnimeCard(a, { showProgress: true, showPlus: true });
+      card.style.setProperty("--i", String(idx));
+      grid.appendChild(card);
+    });
   }
 
   async function refreshDownloads() {
@@ -1579,6 +1668,25 @@
       row.querySelector("input").onchange = (e) => saveSettings({ [tg.key]: e.target.checked }, `${tg.label}: ${e.target.checked ? "ON" : "OFF"}`);
       form.appendChild(row);
     });
+
+    // Default Search Sort preference (persisted locally per device)
+    const sortRow = document.createElement("div");
+    sortRow.className = "pref-row";
+    const sortOpts = [
+      ["relevance", "Best Match (Direct First)"],
+      ["rating", "Top Rated"],
+      ["year-desc", "Year: Newest"],
+      ["year-asc", "Year: Oldest"],
+      ["episodes", "Most Episodes"],
+    ];
+    sortRow.innerHTML = `<label>Default Search Sort</label><select>${sortOpts.map(([v, lbl]) => `<option value="${v}" ${v === state.searchSort ? "selected" : ""}>${lbl}</option>`).join("")}</select>`;
+    sortRow.querySelector("select").onchange = (e) => {
+      state.searchSort = e.target.value;
+      try { localStorage.setItem("kaidy-web-search-sort", state.searchSort); } catch {}
+      showToast(`Default Search Sort → ${e.target.options[e.target.selectedIndex].text}`);
+      if (state.searchItems !== null) renderHome();
+    };
+    form.appendChild(sortRow);
   }
 
   function wireEvents() {
@@ -1612,6 +1720,14 @@
       $("#search-input").value = "";
       renderHome();
     };
+    const searchSortSel = $("#search-sort-select");
+    if (searchSortSel) {
+      searchSortSel.onchange = (e) => {
+        state.searchSort = e.target.value;
+        try { localStorage.setItem("kaidy-web-search-sort", state.searchSort); } catch {}
+        renderHome();
+      };
+    }
 
     $("#quick-theme-btn").onclick = () => {
       if (!state.themes.length) return;

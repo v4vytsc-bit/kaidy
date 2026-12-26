@@ -137,7 +137,15 @@ code { font-family: var(--font-mono); font-size: 0.85em; background: var(--surfa
 /* Main Container */
 .shell { width: min(1420px, 96%); margin: 1.25rem auto 3rem; }
 .view { display: none; }
-.view.active { display: block; }
+.view.active { display: block; animation: viewIn 0.24s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.shelf-actions { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.sort-select {
+  background: var(--surface-2); color: var(--text); border: 1px solid var(--border-soft);
+  border-radius: 999px; padding: 0.34rem 0.78rem; font-size: 0.8rem; font-weight: 600;
+  cursor: pointer; transition: border-color 0.16s ease, background 0.16s ease;
+}
+.sort-select:hover, .sort-select:focus { border-color: var(--accent); outline: none; }
+.sort-select[hidden] { display: none; }
 
 /* Anikoto Spotlight Hero */
 .spotlight {
@@ -261,21 +269,26 @@ code { font-family: var(--font-mono); font-size: 0.85em; background: var(--surfa
   background: var(--surface); border: 1px solid var(--border-soft);
   border-radius: 14px; overflow: hidden; cursor: pointer;
   display: flex; flex-direction: column;
-  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.18s ease, box-shadow 0.2s ease;
+  animation: cardIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(min(var(--i, 0), 10) * 18ms);
 }
 .anime-card:hover { transform: translateY(-4px); border-color: var(--accent); box-shadow: 0 14px 32px var(--shadow); }
+.anime-card:active { transform: translateY(-1px) scale(0.985); }
 .card-poster-wrap { position: relative; aspect-ratio: 2 / 3; background: var(--surface-2); overflow: hidden; }
-.card-poster { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform 0.25s ease; }
-.anime-card:hover .card-poster { transform: scale(1.05); }
+.card-poster { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1); }
+.anime-card:hover .card-poster { transform: scale(1.055); }
 .card-play-overlay {
   position: absolute; inset: 0; display: grid; place-items: center;
-  background: rgba(8, 9, 15, 0.48); opacity: 0; transition: opacity 0.18s;
+  background: rgba(8, 9, 15, 0.48); opacity: 0; transition: opacity 0.2s ease;
 }
 .anime-card:hover .card-play-overlay { opacity: 1; }
 .card-play-circle {
   width: 46px; height: 46px; border-radius: 50%; background: var(--accent); color: var(--accent-fg);
   display: grid; place-items: center; font-size: 1.15rem; font-weight: 800; box-shadow: 0 8px 20px var(--accent-glow);
+  transform: scale(0.84); transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
+.anime-card:hover .card-play-circle { transform: scale(1); }
 .card-badges-top { position: absolute; top: 0.48rem; left: 0.48rem; right: 0.48rem; display: flex; justify-content: space-between; gap: 0.3rem; }
 .card-badges-bot { position: absolute; bottom: 0.48rem; left: 0.48rem; right: 0.48rem; display: flex; gap: 0.3rem; flex-wrap: wrap; }
 .c-badge {
@@ -505,8 +518,56 @@ video::cue {
   background: var(--surface); color: var(--text); border: 1px solid var(--accent);
   border-radius: 12px; padding: 0.65rem 1rem; font-size: 0.86rem; font-weight: 600;
   box-shadow: 0 12px 30px var(--shadow);
+  animation: toastIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 .toast[hidden] { display: none; }
+
+/* Lightweight GPU-accelerated animations & micro-interactions */
+@keyframes viewIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes cardIn {
+  from { opacity: 0; transform: translateY(10px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes spotIn {
+  from { opacity: 0; transform: translateX(10px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes spotBgIn {
+  from { opacity: 0; }
+  to { opacity: 0.28; }
+}
+@keyframes toastIn {
+  from { opacity: 0; transform: translateY(12px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes seekPop {
+  from { opacity: 0; transform: translateY(-50%) scale(0.82); }
+  to { opacity: 1; transform: translateY(-50%) scale(1); }
+}
+@keyframes cueIn {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.spot-content { animation: spotIn 0.3s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.spot-bg { animation: spotBgIn 0.38s ease both; }
+.seek-badge { animation: seekPop 0.16s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.sub-cue { animation: cueIn 0.12s ease both; }
+.cta-btn, .tb-btn, .pill, .chip-btn, .dock-btn, .ep-tile, .spot-arrow, .nav-pill, .mini-pill, .swatch, .src-icon-btn {
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), background 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease, filter 0.16s ease;
+}
+.cta-btn:active, .tb-btn:active, .pill:active, .chip-btn:active, .dock-btn:active, .ep-tile:active, .spot-arrow:active, .mini-pill:active, .swatch:active, .src-icon-btn:active {
+  transform: scale(0.95);
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
 
 .tb-btn.active {
   border-color: var(--accent);
