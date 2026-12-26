@@ -139,3 +139,17 @@ func TestGetEpisodeStreamsRejectsBadInput(t *testing.T) {
 		t.Fatal("empty show id must error")
 	}
 }
+
+func TestPickAnimexSubtitle(t *testing.T) {
+	tracks := []map[string]any{
+		{"kind": "thumbnails", "file": "https://cdn.example/thumbs.vtt", "label": "Thumbnails"},
+		{"kind": "captions", "url": "https://cdn.example/es.vtt", "lang": "es", "label": "Spanish"},
+		{"kind": "captions", "file": "https://cdn.example/en.vtt", "lang": "en", "label": "English", "default": true},
+	}
+	if got := pickAnimexSubtitle(tracks, "sub"); got != "https://cdn.example/en.vtt" {
+		t.Fatalf("pickAnimexSubtitle sub = %q, want English track", got)
+	}
+	if got := pickAnimexSubtitle(tracks, "dub"); got != "" {
+		t.Fatalf("pickAnimexSubtitle dub = %q, want empty", got)
+	}
+}

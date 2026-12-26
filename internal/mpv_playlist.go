@@ -1168,8 +1168,12 @@ func consumePrefetchedNextEpisode(anime *Anime, clear bool) bool {
 		return false
 	}
 	anime.Ep.Links = anime.Ep.NextEpisode.Links
-	anime.Ep.StreamReferrer = ""
-	anime.Ep.SubtitleURL = ""
+	if len(anime.Ep.NextEpisode.LinkHints) > 0 {
+		applyStreamPlaybackHints(anime, anime.Ep.Links, anime.Ep.NextEpisode.LinkHints)
+	} else {
+		anime.Ep.StreamReferrer = ""
+		anime.Ep.SubtitleURL = ""
+	}
 	if anime.Ep.NextEpisode.ProviderName != "" {
 		anime.ProviderName = anime.Ep.NextEpisode.ProviderName
 		anime.ProviderId = anime.Ep.NextEpisode.ProviderId
@@ -1405,11 +1409,14 @@ func loadEpisodeInRunningMPV(socket, link, title string, anime *Anime) error {
 
 	if anime != nil {
 		sub := strings.TrimSpace(anime.Ep.SubtitleURL)
+		ref := strings.TrimSpace(anime.Ep.StreamReferrer)
 		if sub != "" {
-			go func() {
+			go func(subURL, referrer string) {
+				subPath := prepareLocalSubtitleFile(subURL, referrer)
 				_ = waitForMPVFileReady(socket, link, 12*time.Second)
-				_, _ = MPVSendCommand(socket, []interface{}{"sub-add", sub, "select"})
-			}()
+				_, _ = MPVSendCommand(socket, []interface{}{"sub-add", subPath, "select"})
+				_, _ = MPVSendCommand(socket, []interface{}{"set_property", "sub-visibility", true})
+			}(sub, ref)
 		}
 	}
 	return nil

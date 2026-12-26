@@ -24,7 +24,6 @@
         <button class="brand-btn" id="brand-home" type="button">
           <img src="./kaidy.png" alt="Kaidy" width="30" height="30" />
           <span class="brand-name">kaidy</span>
-          <span class="ver-pill" id="ver-pill">v1.1.22</span>
         </button>
         <nav class="main-nav" aria-label="Primary">
           <button class="nav-pill active" data-view="home" type="button">Home</button>
@@ -43,7 +42,7 @@
       <div class="top-right">
         <span class="priv-pill" id="private-pill" hidden>PRIVATE -nh</span>
         <button class="chip-btn" id="quick-theme-btn" type="button" title="Cycle Kaidy theme">◆ <span id="quick-theme-name">kaidy</span></button>
-        <button class="chip-btn danger" id="quit-btn" type="button" title="Stop Kaidy Web server">Quit</button>
+        <button class="chip-btn danger desktop-only" id="quit-btn" type="button" title="Stop Kaidy Web server">Quit</button>
       </div>
     </div>
   </header>
@@ -87,9 +86,11 @@
           <div class="player-stage">
             <video id="video-player" controls playsinline crossorigin="anonymous"></video>
             <div class="player-overlay" id="player-overlay">
-              <div class="spinner"></div>
+              <div class="spinner" id="player-spinner"></div>
               <span id="player-status">Resolving best stream...</span>
+              <button class="retry-btn" id="player-retry-btn" type="button" hidden>↻ Retry</button>
             </div>
+            <div class="seek-badge" id="seek-badge" hidden></div>
             <button class="skip-btn" id="skip-btn" type="button" hidden>Skip Intro →</button>
           </div>
 
@@ -97,11 +98,14 @@
             <div class="tb-group">
               <button class="tb-btn" id="ep-prev-btn" type="button">‹ Prev</button>
               <button class="tb-btn" id="ep-next-btn" type="button">Next ›</button>
+              <button class="tb-btn" id="speed-btn" type="button" title="Playback speed">1x</button>
+              <button class="tb-btn active" id="cc-btn" type="button" title="Toggle subtitles">CC: ON</button>
               <label class="toggle-chip"><input type="checkbox" id="opt-autonext" checked /> Auto Next</label>
               <label class="toggle-chip"><input type="checkbox" id="opt-autoskip" checked /> Auto Skip</label>
             </div>
             <div class="tb-group">
-              <button class="tb-btn accent" id="open-mpv-btn" type="button">▶ Open in MPV</button>
+              <button class="tb-btn" id="cc-toggle-btn" type="button" title="Toggle subtitles">CC: ON</button>
+              <button class="tb-btn accent desktop-only" id="open-mpv-btn" type="button">▶ Open in MPV</button>
               <button class="tb-btn" id="download-ep-btn" type="button">⬇ Download</button>
               <button class="tb-btn" id="mark-watched-btn" type="button">✓ Mark Watched</button>
             </div>
@@ -109,7 +113,7 @@
 
           <div class="server-bar">
             <div class="server-row">
-              <span class="srv-label">Audio</span>
+              <span class="srv-label">Version</span>
               <div class="pill-row" id="audio-pills">
                 <button class="pill active" data-audio="sub" type="button">SUB (0)</button>
                 <button class="pill" data-audio="dub" type="button">DUB (0)</button>
@@ -187,6 +191,10 @@
         <div class="settings-card">
           <h2>Preferences</h2>
           <div class="prefs-form" id="prefs-form"></div>
+        </div>
+
+        <div class="settings-card span-2">
+          <div id="sources-panel"></div>
         </div>
       </div>
     </section>

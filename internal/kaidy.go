@@ -1381,6 +1381,7 @@ func StartKaidy(userKaidyConfig *KaidyConfig, anime *Anime) string {
 				publishPrefetchedNextEpisode(anime, NextEpisode{
 					Number:       nextEpNum,
 					Links:        nextResult.Links,
+					LinkHints:    nextResult.LinkHints,
 					ProviderName: nextResult.ProviderName,
 					ProviderId:   nextResult.ProviderID,
 					Mode:         nextResult.Mode,

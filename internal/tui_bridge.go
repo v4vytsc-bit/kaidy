@@ -1570,6 +1570,7 @@ func (b *TUIBridge) LoadSettings() tui.SettingsState {
 		DiscordPreset:              tui.LoadDiscordRPCConfig(b.ThemeConfigDir()).Preset,
 		HideMatureContent:            HideMatureContentEnabled(b.config),
 		HideRestrictedCovers:         HideRestrictedCoversEnabled(b.config),
+		DisableDubSubtitles:          b.config.DisableDubSubtitles,
 		NoSaveCustomSourcesInPrivate: NoSaveCustomSourcesInPrivateEnabled(b.config),
 		UIScale:                      NormalizeUIScale(b.config.UIScale),
 		DownloadDir:                b.config.DownloadDir,
@@ -1635,6 +1636,7 @@ func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 	}
 	b.config.HideMatureContent = s.HideMatureContent
 	b.config.HideRestrictedCovers = s.HideRestrictedCovers
+	b.config.DisableDubSubtitles = s.DisableDubSubtitles
 	b.config.NoSaveCustomSourcesInPrivate = s.NoSaveCustomSourcesInPrivate
 	b.config.UIScale = NormalizeUIScale(s.UIScale)
 	b.config.DownloadToWorkingDirectory = s.DownloadToWorkingDirectory
@@ -1730,6 +1732,7 @@ func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 	}
 	cfgMap["HideMatureContent"] = strconv.FormatBool(s.HideMatureContent)
 	cfgMap["HideRestrictedCovers"] = strconv.FormatBool(s.HideRestrictedCovers)
+	cfgMap["DisableDubSubtitles"] = strconv.FormatBool(s.DisableDubSubtitles)
 	cfgMap["NoSaveCustomSourcesInPrivate"] = strconv.FormatBool(s.NoSaveCustomSourcesInPrivate)
 	cfgMap["UIScale"] = NormalizeUIScale(s.UIScale)
 	cfgMap["DownloadToWorkingDirectory"] = strconv.FormatBool(s.DownloadToWorkingDirectory)

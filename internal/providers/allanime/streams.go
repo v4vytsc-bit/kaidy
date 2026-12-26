@@ -451,6 +451,62 @@ func extractAllanimeClockReferer(rawBody []byte) string {
 }
 
 func extractAllanimeClockSubtitle(rawBody []byte) string {
+	type clockSubtitle struct {
+		Lang    string      `json:"lang"`
+		Label   string      `json:"label"`
+		Default interface{} `json:"default"`
+		Src     string      `json:"src"`
+		URL     string      `json:"url"`
+	}
+	type clockLink struct {
+		Subtitles []clockSubtitle `json:"subtitles"`
+	}
+	type clockPayload struct {
+		Links []clockLink `json:"links"`
+	}
+
+	var parsed clockPayload
+	if err := json.Unmarshal(rawBody, &parsed); err == nil {
+		var engFallback, anyFallback string
+		for _, link := range parsed.Links {
+			for _, sub := range link.Subtitles {
+				src := strings.TrimSpace(sub.Src)
+				if src == "" {
+					src = strings.TrimSpace(sub.URL)
+				}
+				if src == "" {
+					continue
+				}
+				lang := strings.ToLower(strings.TrimSpace(sub.Lang))
+				label := strings.ToLower(strings.TrimSpace(sub.Label))
+				isEng := lang == "en" || lang == "eng" || strings.Contains(label, "english") || strings.Contains(label, "eng")
+				isDef := false
+				switch v := sub.Default.(type) {
+				case bool:
+					isDef = v
+				case string:
+					lv := strings.ToLower(strings.TrimSpace(v))
+					isDef = lv == "default" || lv == "true" || lv == "1"
+				}
+				if isEng && isDef {
+					return src
+				}
+				if isEng && engFallback == "" {
+					engFallback = src
+				}
+				if anyFallback == "" {
+					anyFallback = src
+				}
+			}
+		}
+		if engFallback != "" {
+			return engFallback
+		}
+		if anyFallback != "" {
+			return anyFallback
+		}
+	}
+
 	if match := allanimeClockSubtitlePattern.FindSubmatch(rawBody); len(match) == 2 {
 		return string(match[1])
 	}

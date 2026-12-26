@@ -1,16 +1,20 @@
 package dev.kaidy.app
 
 import android.annotation.SuppressLint
+import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Rational
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -56,6 +60,7 @@ class MainActivity : AppCompatActivity() {
 
         window.statusBarColor = Color.parseColor("#0F1018")
         window.navigationBarColor = Color.parseColor("#0F1018")
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         rootContainer = FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor("#0F1018"))
@@ -187,6 +192,18 @@ class MainActivity : AppCompatActivity() {
         startKaidyBackend()
     }
 
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (customVideoView != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching {
+                val params = PictureInPictureParams.Builder()
+                    .setAspectRatio(Rational(16, 9))
+                    .build()
+                enterPictureInPictureMode(params)
+            }
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         val proc = kaidyProcess
@@ -233,6 +250,7 @@ class MainActivity : AppCompatActivity() {
         dataDir.mkdirs()
         downloadDir.mkdirs()
         val conf = File(kaidyCfgDir, "kaidy.conf")
+        val migMarker = File(kaidyCfgDir, ".android_defaults_v2")
         if (!conf.exists()) {
             conf.writeText(
                 """
@@ -244,6 +262,8 @@ class MainActivity : AppCompatActivity() {
                 TrackingRemote=none
                 PrivateTrackingRemote=none
                 DiscordPresence=false
+                HideMatureContent=false
+                HideRestrictedCovers=false
                 CheckUpdates=false
                 ImageProtocol=off
                 SetupCompleted=true
@@ -251,6 +271,18 @@ class MainActivity : AppCompatActivity() {
                 DownloadDir=${downloadDir.absolutePath}
                 """.trimIndent() + "\n"
             )
+            migMarker.writeText("1\n")
+        } else if (!migMarker.exists()) {
+            val lines = conf.readLines().toMutableList()
+            fun setKey(key: String, value: String) {
+                val idx = lines.indexOfFirst { it.trimStart().startsWith("$key=") }
+                if (idx >= 0) lines[idx] = "$key=$value" else lines.add("$key=$value")
+            }
+            setKey("HideMatureContent", "false")
+            setKey("HideRestrictedCovers", "false")
+            setKey("DiscordPresence", "false")
+            conf.writeText(lines.joinToString("\n") + "\n")
+            migMarker.writeText("1\n")
         }
     }
 
@@ -279,6 +311,7 @@ class MainActivity : AppCompatActivity() {
                 pb.redirectErrorStream(true)
                 pb.directory(filesDir)
                 pb.environment().apply {
+                    put("KAIDY_ANDROID", "1")
                     put("HOME", filesDir.absolutePath)
                     put("XDG_CONFIG_HOME", cfgDir.absolutePath)
                     put("XDG_DATA_HOME", File(filesDir, "data").absolutePath)

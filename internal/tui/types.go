@@ -246,6 +246,7 @@ type SettingsState struct {
 	DiscordPreset              string
 	HideMatureContent            bool
 	HideRestrictedCovers         bool
+	DisableDubSubtitles          bool
 	NoSaveCustomSourcesInPrivate bool
 	UIScale                      string
 	DownloadDir                string

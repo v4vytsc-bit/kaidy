@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -91,6 +92,7 @@ type KaidyConfig struct {
 	DownloadToWorkingDirectory bool     `config:"DownloadToWorkingDirectory"`
 	HideMatureContent            bool   `config:"HideMatureContent"`
 	HideRestrictedCovers         bool   `config:"HideRestrictedCovers"`
+	DisableDubSubtitles          bool   `config:"DisableDubSubtitles"`
 	NoSaveCustomSourcesInPrivate bool   `config:"NoSaveCustomSourcesInPrivate"`
 	StartMenuIcon                bool   `config:"StartMenuIcon"`
 	UIScale                      string `config:"UIScale"`
@@ -121,6 +123,11 @@ func GetStoragePath() string {
 
 // Default configuration values as a map
 func defaultConfigMap() map[string]string {
+	isAndroid := runtime.GOOS == "android" || os.Getenv("KAIDY_ANDROID") == "1"
+	desktopBool := "true"
+	if isAndroid {
+		desktopBool = "false"
+	}
 	return map[string]string{
 		"Player":                     "mpv",
 		"MpvArgs":                    "[]",
@@ -144,7 +151,7 @@ func defaultConfigMap() map[string]string {
 		"SaveMpvSpeed":               "true",
 		"AddMissingOptions":          "true",
 		"AlternateScreen":            "true",
-		"DiscordPresence":            "true",
+		"DiscordPresence":            desktopBool,
 		"DiscordDisableAdult":        "true",
 		"DiscordClientId":            "1581917325005688874",
 		"VimKeys":                    "false",
@@ -169,8 +176,9 @@ func defaultConfigMap() map[string]string {
 		"Theme":                      theme.DetectDefaultPreset(),
 		"DownloadDir":                "$HOME/Videos/kaidy",
 		"DownloadToWorkingDirectory": "false",
-		"HideMatureContent":          "true",
-		"HideRestrictedCovers":       "true",
+		"HideMatureContent":          desktopBool,
+		"HideRestrictedCovers":       desktopBool,
+		"DisableDubSubtitles":        "false",
 		"NoSaveCustomSourcesInPrivate": "true",
 		"StartMenuIcon":              "false",
 		"UIScale":                    "normal",

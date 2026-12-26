@@ -9,7 +9,16 @@
     trackerShowMalCallback: false,
     pendingSyncConfirm: null,
     themes: [],
+    sources: { OrderMode: "auto", Sources: [] },
+    sourcesBusy: false,
+    showAddSource: false,
+    sourceFormType: "web",
+    sourceProbeBusy: false,
+    sourceProbeRes: null,
     privateMode: false,
+    isAndroid: false,
+    playbackRate: 1,
+    subtitlesEnabled: true,
     searchMode: "anilist",
     spotlight: [],
     spotlightIdx: 0,
@@ -31,6 +40,7 @@
       streamIdx: 0,
       skipTimes: {},
       markedCurrent: false,
+      hasSubtitles: false,
       hls: null,
     },
     dlTimer: null,
@@ -40,6 +50,64 @@
   const esc = (s) => String(s || "").replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
   const cleanSynopsis = (s) => String(s || "").replace(/<br\s*\/?>/gi, " ").replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
   const animeTitle = (a) => (a && (a.Title || a.EnglishTitle || a.RomajiTitle)) || "Unknown Anime";
+  const SPEED_STEPS = [1, 1.25, 1.5, 2, 0.75];
+
+  function fmtTime(sec) {
+    const s = Math.max(0, Math.floor(sec || 0));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${m}:${String(r).padStart(2, "0")}`;
+  }
+
+  function posStorageKey(anime, ep) {
+    if (!anime) return "";
+    const id = anime.AnilistID || anime.MalID || anime.ID || animeTitle(anime);
+    return `kaidy-web-pos:${id}:ep${ep}`;
+  }
+
+  function getSavedPosition(anime, ep) {
+    if (state.privateMode) return 0;
+    const key = posStorageKey(anime, ep);
+    if (!key) return 0;
+    try {
+      const val = Number(localStorage.getItem(key) || "0");
+      return Number.isFinite(val) && val > 5 ? val : 0;
+    } catch { return 0; }
+  }
+
+  function savePosition(anime, ep, sec) {
+    if (state.privateMode || !anime || !Number.isFinite(sec) || sec < 5) return;
+    const key = posStorageKey(anime, ep);
+    if (!key) return;
+    try { localStorage.setItem(key, String(Math.floor(sec))); } catch {}
+  }
+
+  function clearSavedPosition(anime, ep) {
+    const key = posStorageKey(anime, ep);
+    if (!key) return;
+    try { localStorage.removeItem(key); } catch {}
+  }
+
+  function applyPlaybackRate(rate) {
+    const r = SPEED_STEPS.includes(rate) ? rate : 1;
+    state.playbackRate = r;
+    const video = $("#video-player");
+    if (video) video.playbackRate = r;
+    const btn = $("#speed-btn");
+    if (btn) btn.textContent = `${r}x`;
+    try { localStorage.setItem("kaidy-web-speed", String(r)); } catch {}
+  }
+
+  let seekBadgeTimer = null;
+  function showSeekBadge(delta) {
+    const badge = $("#seek-badge");
+    if (!badge) return;
+    badge.textContent = delta < 0 ? `« ${Math.abs(delta)}s` : `${delta}s »`;
+    badge.className = `seek-badge ${delta < 0 ? "left" : "right"}`;
+    badge.hidden = false;
+    clearTimeout(seekBadgeTimer);
+    seekBadgeTimer = setTimeout(() => { badge.hidden = true; }, 650);
+  }
 
   let toastTimer = null;
   function showToast(msg) {
@@ -129,22 +197,28 @@
           <span class="spot-rank">#${idx + 1} Spotlight</span>
           <h1 class="spot-title">${esc(title)}</h1>
           <div class="spot-meta">${meta.join("")}</div>
-          <p class="spot-syn">${esc(cleanSynopsis(a.Description) || "Stream in-page or via MPV with AniSkip, Discord RPC, and AniList/MAL sync.")}</p>
-          <div class="spot-actions">
+          <p class="spot-syn">${esc(cleanSynopsis(a.Description) || (state.isAndroid ? "Stream right in Kaidy with AniSkip and AniList/MAL sync." : "Stream in-page or via MPV with AniSkip, Discord RPC, and AniList/MAL sync."))}</p>
+          <div class="spot-actions desktop-spot-actions">
             <button class="cta-btn" id="spot-watch-btn" type="button">▶ Watch Now</button>
-            <button class="cta-btn secondary" id="spot-mpv-btn" type="button">Open in MPV</button>
+            ${state.isAndroid ? "" : `<button class="cta-btn secondary desktop-only" id="spot-mpv-btn" type="button">Open in MPV</button>`}
           </div>
         </div>
       </div>
       <div class="spot-nav">
         <div class="spot-dots">${dots}</div>
-        <button class="spot-arrow" id="spot-prev" type="button" aria-label="Previous">‹</button>
-        <button class="spot-arrow" id="spot-next" type="button" aria-label="Next">›</button>
+        <div class="spot-arrows-row">
+          <button class="spot-arrow" id="spot-prev" type="button" aria-label="Previous">‹</button>
+          <button class="cta-btn mobile-spot-watch" id="spot-watch-btn-mobile" type="button">▶ Watch Now</button>
+          <button class="spot-arrow" id="spot-next" type="button" aria-label="Next">›</button>
+        </div>
       </div>
     `;
 
     $("#spot-watch-btn").onclick = () => openWatch(a);
-    $("#spot-mpv-btn").onclick = () => launchExternal(a, Math.max(1, (a.Progress || 0) + 1), state.watch.audio);
+    const mobWatch = $("#spot-watch-btn-mobile");
+    if (mobWatch) mobWatch.onclick = () => openWatch(a);
+    const mpvBtn = $("#spot-mpv-btn");
+    if (mpvBtn) mpvBtn.onclick = () => launchExternal(a, Math.max(1, (a.Progress || 0) + 1), state.watch.audio);
     $("#spot-prev").onclick = () => { state.spotlightIdx--; renderSpotlight(); resetSpotlightTimer(); };
     $("#spot-next").onclick = () => { state.spotlightIdx++; renderSpotlight(); resetSpotlightTimer(); };
     wrap.querySelectorAll(".spot-dot").forEach((d) => {
@@ -217,20 +291,28 @@
   }
 
   function renderHome() {
-    renderSpotlight();
+    const searching = state.searchItems !== null;
+    const spotWrap = $("#spotlight-wrap");
     const contSec = $("#continue-section");
     const contRow = $("#continue-row");
-    if (state.continueWatching.length) {
-      contSec.hidden = false;
-      contRow.innerHTML = "";
-      state.continueWatching.forEach((a) => contRow.appendChild(makeAnimeCard(a, { showProgress: true })));
-    } else {
+    if (searching) {
+      spotWrap.hidden = true;
       contSec.hidden = true;
+    } else {
+      spotWrap.hidden = false;
+      renderSpotlight();
+      if (state.continueWatching.length) {
+        contSec.hidden = false;
+        contRow.innerHTML = "";
+        state.continueWatching.forEach((a) => contRow.appendChild(makeAnimeCard(a, { showProgress: true })));
+      } else {
+        contSec.hidden = true;
+      }
     }
 
-    const items = state.searchItems !== null ? state.searchItems : state.trending;
-    $("#main-grid-title").textContent = state.searchItems !== null ? `Search: "${state.searchQuery}" (${items.length})` : "Trending Now";
-    $("#clear-search-btn").hidden = state.searchItems === null;
+    const items = searching ? state.searchItems : state.trending;
+    $("#main-grid-title").textContent = searching ? `Search: "${state.searchQuery}" (${items.length})` : "Trending Now";
+    $("#clear-search-btn").hidden = !searching;
 
     const grid = $("#home-grid");
     grid.innerHTML = "";
@@ -367,8 +449,12 @@
     });
   }
 
-  function showPlayerOverlay(msg) {
+  function showPlayerOverlay(msg, canRetry = false) {
     $("#player-status").textContent = msg;
+    const sp = $("#player-spinner");
+    if (sp) sp.hidden = !!canRetry;
+    const rb = $("#player-retry-btn");
+    if (rb) rb.hidden = !canRetry;
     $("#player-overlay").hidden = false;
   }
 
@@ -387,7 +473,9 @@
     video.innerHTML = "";
     video.load();
     $("#skip-btn").hidden = true;
-    fetch("/api/presence", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ active: false }) }).catch(() => {});
+    if (!state.isAndroid) {
+      fetch("/api/presence", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ active: false }) }).catch(() => {});
+    }
   }
 
   async function loadEpisodeStream(epNo, opts = {}) {
@@ -419,12 +507,22 @@
       if (streamRes.providerName) $("#watch-provider-pill").textContent = streamRes.providerName;
       renderServerPills();
       if (!state.watch.streams.length) {
-        showPlayerOverlay("No streams found. Try switching SUB/DUB or click Open in MPV.");
+        showPlayerOverlay(
+          state.isAndroid
+            ? "No streams found. Try switching SUB/DUB or tap Retry."
+            : "No streams found. Try switching SUB/DUB or click Open in MPV.",
+          true
+        );
         return;
       }
       playSelectedStream(state.watch.streamIdx);
     } catch (err) {
-      showPlayerOverlay(`Stream failed: ${err.message} — try another audio mode or Open in MPV.`);
+      showPlayerOverlay(
+        state.isAndroid
+          ? `Stream failed: ${err.message} — try another audio mode or Retry.`
+          : `Stream failed: ${err.message} — try another audio mode or Open in MPV.`,
+        true
+      );
     }
   }
 
@@ -441,11 +539,84 @@
     });
   }
 
+  function syncSubtitleTracks(video, hls) {
+    const ccBtn = $("#cc-btn");
+    const enabled = !!state.subtitlesEnabled;
+    const st = state.watch.streams[state.watch.streamIdx];
+    const hasExternal = !!(st && st.subtitleUrl);
+    let foundAny = hasExternal;
+
+    if (hls && Array.isArray(hls.subtitleTracks) && hls.subtitleTracks.length > 0) {
+      foundAny = true;
+      if (!hasExternal) {
+        let pickIdx = hls.subtitleTracks.findIndex((tr) => {
+          const lang = String(tr.lang || "").toLowerCase();
+          const name = String(tr.name || "").toLowerCase();
+          return (tr.default || tr.autoselect) && (lang.startsWith("en") || name.includes("english") || name.includes("eng"));
+        });
+        if (pickIdx < 0) {
+          pickIdx = hls.subtitleTracks.findIndex((tr) => {
+            const lang = String(tr.lang || "").toLowerCase();
+            const name = String(tr.name || "").toLowerCase();
+            return lang.startsWith("en") || name.includes("english") || name.includes("eng");
+          });
+        }
+        if (pickIdx < 0) pickIdx = 0;
+        if (hls.subtitleTrack !== pickIdx) {
+          hls.subtitleTrack = pickIdx;
+        }
+        hls.subtitleDisplay = enabled;
+      } else {
+        hls.subtitleDisplay = false;
+      }
+    }
+
+    const tracks = video && video.textTracks ? Array.from(video.textTracks) : [];
+    if (tracks.length > 0) {
+      foundAny = true;
+      let targetIdx = -1;
+      if (hasExternal) {
+        targetIdx = tracks.findIndex((tr) => tr.label === "English" && tr.language === "en");
+      }
+      if (targetIdx < 0) {
+        targetIdx = tracks.findIndex((tr) => {
+          const lang = String(tr.language || "").toLowerCase();
+          const label = String(tr.label || "").toLowerCase();
+          return lang.startsWith("en") || label.includes("english") || label.includes("eng");
+        });
+      }
+      if (targetIdx < 0) targetIdx = 0;
+
+      tracks.forEach((tr, i) => {
+        if (i === targetIdx) {
+          tr.mode = enabled ? "showing" : "hidden";
+        } else {
+          tr.mode = "disabled";
+        }
+      });
+    }
+
+    state.watch.hasSubtitles = foundAny;
+    if (ccBtn) {
+      if (!foundAny) {
+        ccBtn.textContent = "CC: —";
+        ccBtn.disabled = true;
+        ccBtn.classList.remove("active");
+      } else {
+        ccBtn.textContent = enabled ? "CC: ON" : "CC: OFF";
+        ccBtn.disabled = false;
+        ccBtn.classList.toggle("active", enabled);
+      }
+    }
+  }
+
   function playSelectedStream(idx) {
     state.watch.streamIdx = idx;
     renderServerPills();
     const st = state.watch.streams[idx];
     if (!st) return;
+
+    state.subtitlesEnabled = state.watch.audio === "dub" ? !state.settings.DisableDubSubtitles : true;
 
     const video = $("#video-player");
     if (state.watch.hls) {
@@ -453,53 +624,90 @@
       state.watch.hls = null;
     }
     video.innerHTML = "";
-    if (st.subtitleUrl) {
-      const track = document.createElement("track");
-      track.kind = "subtitles";
-      track.label = "English";
-      track.srclang = "en";
-      track.src = st.subtitleUrl;
-      track.default = true;
-      video.appendChild(track);
-    }
+
+    const attachExternalTrack = () => {
+      video.querySelectorAll("track").forEach((el) => el.remove());
+      if (st.subtitleUrl) {
+        const track = document.createElement("track");
+        track.kind = "subtitles";
+        track.label = "English";
+        track.srclang = "en";
+        track.src = st.subtitleUrl;
+        track.default = !!state.subtitlesEnabled;
+        track.addEventListener("load", () => syncSubtitleTracks(video, state.watch.hls));
+        video.appendChild(track);
+      }
+      syncSubtitleTracks(video, state.watch.hls);
+      setTimeout(() => syncSubtitleTracks(video, state.watch.hls), 300);
+    };
+
+    const restorePlayback = () => {
+      video.playbackRate = state.playbackRate || 1;
+      const saved = getSavedPosition(state.watch.anime, state.watch.episode);
+      if (saved > 5 && (!Number.isFinite(video.duration) || saved < video.duration - 15)) {
+        try { video.currentTime = saved; } catch {}
+        showToast(`Resumed from ${fmtTime(saved)}`);
+      }
+    };
 
     if (st.isHls && window.Hls && window.Hls.isSupported()) {
-      const hls = new window.Hls({ enableWorker: true });
+      const hls = new window.Hls({ enableWorker: true, renderTextTracksNatively: true });
       state.watch.hls = hls;
       hls.loadSource(st.streamUrl);
       hls.attachMedia(video);
+      attachExternalTrack();
       hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
         hidePlayerOverlay();
+        restorePlayback();
+        syncSubtitleTracks(video, hls);
         video.play().catch(() => {});
+      });
+      hls.on(window.Hls.Events.SUBTITLE_TRACKS_UPDATED, () => {
+        syncSubtitleTracks(video, hls);
       });
       hls.on(window.Hls.Events.ERROR, (_, data) => {
         if (data.fatal) {
-          showPlayerOverlay("Stream error — switch Server below or click Open in MPV.");
+          showPlayerOverlay(
+            state.isAndroid
+              ? "Stream error — switch Server below or tap Retry."
+              : "Stream error — switch Server below or click Open in MPV.",
+            true
+          );
         }
       });
     } else {
       video.src = st.streamUrl;
+      attachExternalTrack();
       video.onloadedmetadata = () => {
         hidePlayerOverlay();
+        restorePlayback();
+        syncSubtitleTracks(video, null);
         video.play().catch(() => {});
       };
-      video.onerror = () => showPlayerOverlay("Browser cannot decode this stream — click Open in MPV.");
+      video.onerror = () => showPlayerOverlay(
+        state.isAndroid
+          ? "Could not decode this stream — switch Server below or tap Retry."
+          : "Browser cannot decode this stream — click Open in MPV.",
+        true
+      );
     }
 
-    const a = state.watch.anime;
-    fetch("/api/presence", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        active: true,
-        title: animeTitle(a),
-        episode: state.watch.episode,
-        total: a.TotalEpisodes || 0,
-        coverUrl: a.CoverURL || "",
-        anilistId: a.AnilistID || 0,
-        malId: a.MalID || 0,
-      }),
-    }).catch(() => {});
+    if (!state.isAndroid) {
+      const a = state.watch.anime;
+      fetch("/api/presence", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          active: true,
+          title: animeTitle(a),
+          episode: state.watch.episode,
+          total: a.TotalEpisodes || 0,
+          coverUrl: a.CoverURL || "",
+          anilistId: a.AnilistID || 0,
+          malId: a.MalID || 0,
+        }),
+      }).catch(() => {});
+    }
   }
 
   function renderWatchDetails(a) {
@@ -851,7 +1059,7 @@
         ${confirmHtml}
       </div>
 
-      <div class="tracker-section">
+      <div class="tracker-section desktop-only">
         <div class="tracker-private-row">
           <div>
             <strong>Private Session Tracker (-nh)</strong>
@@ -968,8 +1176,260 @@
     };
   }
 
+  async function saveSourcesState(nextSources, toastMsg) {
+    if (state.sourcesBusy) return;
+    state.sourcesBusy = true;
+    renderSourcesPanel();
+    try {
+      const res = await api("/api/sources", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(nextSources),
+      });
+      if (res.sources) state.sources = res.sources;
+      showToast(toastMsg || "Sources saved");
+    } catch (err) {
+      showToast(`Sources error: ${err.message}`);
+    } finally {
+      state.sourcesBusy = false;
+      renderSourcesPanel();
+    }
+  }
+
+  function renderSourcesPanel() {
+    const panel = $("#sources-panel");
+    if (!panel) return;
+    const st = state.sources || { OrderMode: "auto", Sources: [] };
+    const list = Array.isArray(st.Sources) ? st.Sources : [];
+    const dis = state.sourcesBusy ? "disabled" : "";
+    const orderMode = (st.OrderMode || "auto").toLowerCase();
+
+    const probeHtml = state.sourceProbeRes ? `
+      <div class="probe-box ${state.sourceProbeRes.OK ? "ok" : "err"}">
+        <strong>${state.sourceProbeRes.OK ? "✓ Website compatible" : "✕ Website probe failed"}</strong>
+        ${state.sourceProbeRes.Reason ? ` — ${esc(state.sourceProbeRes.Reason)}` : ""}
+        ${Array.isArray(state.sourceProbeRes.Samples) && state.sourceProbeRes.Samples.length
+          ? `<div class="muted small" style="margin-top:0.25rem">Found: ${state.sourceProbeRes.Samples.slice(0, 4).map((x) => esc(x.Title)).join(", ")}</div>`
+          : ""}
+      </div>
+    ` : "";
+
+    const typeOpts = state.isAndroid
+      ? [["web", "Website URL (Auto-Scrape)"], ["consumet", "Consumet API"]]
+      : [["web", "Website URL (Auto-Scrape)"], ["consumet", "Consumet API"], ["command", "CLI Command"]];
+
+    const addFormHtml = state.showAddSource ? `
+      <div class="custom-source-form" id="custom-source-form">
+        <div class="tracker-head">
+          <strong>Add Custom Source</strong>
+          <button class="tb-btn" id="src-cancel-add" type="button" ${dis}>Close</button>
+        </div>
+        <div class="custom-source-grid">
+          <select class="tracker-input" id="src-new-type" ${dis}>
+            ${typeOpts.map(([v, l]) => `<option value="${v}" ${v === state.sourceFormType ? "selected" : ""}>${l}</option>`).join("")}
+          </select>
+          <input class="tracker-input" id="src-new-name" type="text" placeholder="Source name (e.g. mysite)" value="${esc((state.sourceProbeRes && state.sourceProbeRes.Name) || "")}" autocomplete="off" />
+        </div>
+        ${state.sourceFormType === "command"
+          ? `<input class="tracker-input" id="src-new-cmd" type="text" placeholder="Command template (e.g. my-provider-cli)" autocomplete="off" />`
+          : `<div class="tb-group" style="width:100%">
+               <input class="tracker-input" id="src-new-url" type="url" style="flex:1" placeholder="${state.sourceFormType === "web" ? "https://example-anime-site.com" : "https://your-consumet-api.example"}" value="${esc((state.sourceProbeRes && state.sourceProbeRes.BaseURL) || "")}" autocomplete="off" />
+               ${state.sourceFormType === "web" ? `<button class="tb-btn" id="src-probe-btn" type="button" ${state.sourceProbeBusy ? "disabled" : ""}>${state.sourceProbeBusy ? "Testing…" : "Test & Auto-Fill"}</button>` : ""}
+             </div>`}
+        ${probeHtml}
+        ${state.sourceFormType === "web" ? `
+          <div class="custom-source-grid">
+            <input class="tracker-input" id="src-new-spath" type="text" placeholder="Search path (optional, e.g. /search)" value="${esc((state.sourceProbeRes && state.sourceProbeRes.SearchPath) || "")}" autocomplete="off" />
+            <input class="tracker-input" id="src-new-sparam" type="text" placeholder="Search param (optional, e.g. keyword)" value="${esc((state.sourceProbeRes && state.sourceProbeRes.SearchParam) || "")}" autocomplete="off" />
+          </div>
+        ` : ""}
+        <div class="custom-source-grid">
+          <input class="tracker-input" id="src-new-ref" type="text" placeholder="Referer header (optional)" autocomplete="off" />
+          <input class="tracker-input" id="src-new-tok" type="text" placeholder="Auth token env var (optional)" autocomplete="off" />
+        </div>
+        <div class="tracker-acct-actions">
+          <button class="tb-btn accent" id="src-save-new" type="button" ${dis}>+ Save Custom Source</button>
+        </div>
+      </div>
+    ` : "";
+
+    panel.innerHTML = `
+      <div class="tracker-head">
+        <div>
+          <h2>Streaming Sources &amp; Custom Sources</h2>
+          <p class="muted small">Enable, disable, reorder built-in providers, or add your own custom website / Consumet sources.</p>
+        </div>
+        <div class="tracker-head-actions">
+          <button class="chip-btn" id="src-reset-stats" type="button" ${dis}>↻ Reset Stats</button>
+          <button class="tb-btn accent" id="src-toggle-add" type="button" ${dis}>${state.showAddSource ? "Hide Form" : "+ Custom Source"}</button>
+        </div>
+      </div>
+
+      <div class="tracker-section">
+        <span class="tracker-label">Source Priority Order</span>
+        <div class="tracker-mode-row">
+          <button class="pill ${orderMode === "auto" ? "active" : ""}" data-src-order="auto" type="button" ${dis}>Smart Auto</button>
+          <button class="pill ${orderMode === "manual" ? "active" : ""}" data-src-order="manual" type="button" ${dis}>Manual Order</button>
+        </div>
+      </div>
+
+      ${addFormHtml}
+
+      <div class="sources-list">
+        ${list.length ? list.map((src, idx) => {
+          const statsBits = [];
+          if (src.Custom) statsBits.push(`custom · ${src.Type || "web"}`);
+          if (src.BaseURL) statsBits.push(src.BaseURL);
+          if (src.AvgLatencyMs > 0) statsBits.push(`${src.AvgLatencyMs}ms`);
+          if ((src.Successes || 0) + (src.Failures || 0) > 0) statsBits.push(`${src.SuccessRate}% ok`);
+          return `
+            <div class="source-row ${src.Enabled ? "" : "disabled"}">
+              <div class="source-main">
+                <input type="checkbox" data-src-toggle="${idx}" ${src.Enabled ? "checked" : ""} ${dis} aria-label="Toggle ${esc(src.Name)}" />
+                <div class="source-info">
+                  <div class="source-title-line">
+                    <strong>${esc(src.Name)}</strong>
+                    ${src.Custom ? `<span class="meta-pill sub">Custom</span>` : ""}
+                    <span class="status-badge ${src.Healthy === false ? "warn" : "ok"}">${src.Healthy === false ? "Degraded" : "Ready"}</span>
+                  </div>
+                  ${statsBits.length ? `<div class="source-sub">${esc(statsBits.join(" · "))}</div>` : ""}
+                </div>
+              </div>
+              <div class="source-actions">
+                <button class="src-icon-btn" data-src-up="${idx}" type="button" title="Move up" ${dis || idx === 0 ? "disabled" : ""}>↑</button>
+                <button class="src-icon-btn" data-src-down="${idx}" type="button" title="Move down" ${dis || idx === list.length - 1 ? "disabled" : ""}>↓</button>
+                ${src.Custom ? `<button class="src-icon-btn danger" data-src-del="${idx}" type="button" title="Remove custom source" ${dis}>✕</button>` : ""}
+              </div>
+            </div>
+          `;
+        }).join("") : `<p class="muted small">No sources loaded yet.</p>`}
+      </div>
+    `;
+
+    panel.querySelectorAll("[data-src-order]").forEach((btn) => {
+      btn.onclick = () => {
+        const next = { ...st, OrderMode: btn.dataset.srcOrder, Sources: list.slice() };
+        saveSourcesState(next, `Source order → ${btn.dataset.srcOrder}`);
+      };
+    });
+
+    const resetBtn = $("#src-reset-stats");
+    if (resetBtn) {
+      resetBtn.onclick = async () => {
+        try {
+          const res = await api("/api/sources/reset-stats", { method: "POST" });
+          if (res.sources) state.sources = res.sources;
+          renderSourcesPanel();
+          showToast("Source telemetry reset");
+        } catch (err) {
+          showToast(err.message);
+        }
+      };
+    }
+
+    const addBtn = $("#src-toggle-add");
+    if (addBtn) addBtn.onclick = () => { state.showAddSource = !state.showAddSource; state.sourceProbeRes = null; renderSourcesPanel(); };
+    const cancelAdd = $("#src-cancel-add");
+    if (cancelAdd) cancelAdd.onclick = () => { state.showAddSource = false; state.sourceProbeRes = null; renderSourcesPanel(); };
+
+    const typeSel = $("#src-new-type");
+    if (typeSel) typeSel.onchange = (e) => { state.sourceFormType = e.target.value; state.sourceProbeRes = null; renderSourcesPanel(); };
+
+    const probeBtn = $("#src-probe-btn");
+    if (probeBtn) {
+      probeBtn.onclick = async () => {
+        const rawUrl = ($("#src-new-url")?.value || "").trim();
+        if (!rawUrl) { showToast("Enter a website URL first"); return; }
+        state.sourceProbeBusy = true;
+        renderSourcesPanel();
+        try {
+          const res = await api("/api/sources/probe", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ url: rawUrl }),
+          });
+          state.sourceProbeRes = res.result || null;
+          showToast(state.sourceProbeRes && state.sourceProbeRes.OK ? "Website verified & auto-filled!" : "Probe finished");
+        } catch (err) {
+          showToast(`Probe failed: ${err.message}`);
+        } finally {
+          state.sourceProbeBusy = false;
+          renderSourcesPanel();
+        }
+      };
+    }
+
+    const saveNewBtn = $("#src-save-new");
+    if (saveNewBtn) {
+      saveNewBtn.onclick = () => {
+        const name = ($("#src-new-name")?.value || "").trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
+        const type = state.sourceFormType || "web";
+        const baseUrl = ($("#src-new-url")?.value || "").trim();
+        const cmd = ($("#src-new-cmd")?.value || "").trim();
+        if (!name) { showToast("Enter a source name"); return; }
+        if (type === "command" && !cmd) { showToast("Enter a CLI command"); return; }
+        if (type !== "command" && !baseUrl) { showToast("Enter a base URL"); return; }
+        const entry = {
+          Name: name,
+          Enabled: true,
+          Custom: true,
+          Type: type,
+          BaseURL: baseUrl,
+          Command: cmd,
+          Referrer: ($("#src-new-ref")?.value || "").trim(),
+          SearchPath: ($("#src-new-spath")?.value || "").trim(),
+          SearchParam: ($("#src-new-sparam")?.value || "").trim(),
+          TokenEnv: ($("#src-new-tok")?.value || "").trim(),
+          Healthy: true,
+        };
+        const updated = [entry, ...list.filter((x) => x.Name !== name)];
+        state.showAddSource = false;
+        state.sourceProbeRes = null;
+        saveSourcesState({ ...st, Sources: updated }, `Added custom source "${name}"`);
+      };
+    }
+
+    panel.querySelectorAll("[data-src-toggle]").forEach((cb) => {
+      cb.onchange = () => {
+        const idx = Number(cb.dataset.srcToggle);
+        const updated = list.map((x, i) => (i === idx ? { ...x, Enabled: cb.checked } : x));
+        saveSourcesState({ ...st, Sources: updated }, `${list[idx].Name}: ${cb.checked ? "Enabled" : "Disabled"}`);
+      };
+    });
+
+    panel.querySelectorAll("[data-src-up]").forEach((btn) => {
+      btn.onclick = () => {
+        const idx = Number(btn.dataset.srcUp);
+        if (idx <= 0) return;
+        const updated = list.slice();
+        [updated[idx - 1], updated[idx]] = [updated[idx], updated[idx - 1]];
+        saveSourcesState({ ...st, OrderMode: "manual", Sources: updated }, `Moved ${updated[idx - 1].Name} up`);
+      };
+    });
+
+    panel.querySelectorAll("[data-src-down]").forEach((btn) => {
+      btn.onclick = () => {
+        const idx = Number(btn.dataset.srcDown);
+        if (idx >= list.length - 1) return;
+        const updated = list.slice();
+        [updated[idx + 1], updated[idx]] = [updated[idx], updated[idx + 1]];
+        saveSourcesState({ ...st, OrderMode: "manual", Sources: updated }, `Moved ${updated[idx + 1].Name} down`);
+      };
+    });
+
+    panel.querySelectorAll("[data-src-del]").forEach((btn) => {
+      btn.onclick = () => {
+        const idx = Number(btn.dataset.srcDel);
+        const target = list[idx];
+        const updated = list.filter((_, i) => i !== idx);
+        saveSourcesState({ ...st, Sources: updated }, `Removed custom source "${target.Name}"`);
+      };
+    });
+  }
+
   function renderSettings() {
     renderTrackerPanel();
+    renderSourcesPanel();
     const tGrid = $("#settings-theme-grid");
     tGrid.innerHTML = "";
     state.themes.forEach((t) => {
@@ -990,18 +1450,19 @@
     });
 
     const selects = [
-      { key: "DefaultMode", label: "Default Launch Mode", opts: ["tui", "web", "rofi", "classic"] },
+      { key: "DefaultMode", label: "Default Launch Mode", opts: ["tui", "web", "rofi", "classic"], desktopOnly: true },
       { key: "StreamQuality", label: "Stream Quality", opts: ["best", "1080p", "720p", "480p", "360p", "worst"] },
-      { key: "SubOrDub", label: "Preferred Audio", opts: ["sub", "dub"] },
-      { key: "Player", label: "External Video Player", opts: ["mpv", "vlc", "iina"] },
+      { key: "SubOrDub", label: "Sub / Dub", opts: ["sub", "dub"] },
+      { key: "Player", label: "External Video Player", opts: ["mpv", "vlc", "iina"], desktopOnly: true },
       { key: "AnimeNameLanguage", label: "Anime Title Language", opts: ["english", "romaji"] },
-    ];
+    ].filter((s) => !(state.isAndroid && s.desktopOnly));
     const toggles = [
       { key: "SkipOp", label: "Auto-Skip Openings (AniSkip)" },
       { key: "SkipEd", label: "Auto-Skip Endings (AniSkip)" },
-      { key: "DiscordPresence", label: "Discord Rich Presence" },
+      { key: "DisableDubSubtitles", label: "Disable Subtitles in Dub Mode" },
+      { key: "DiscordPresence", label: "Discord Rich Presence", desktopOnly: true },
       { key: "HideMatureContent", label: "Hide 18+ / Mature Content" },
-    ];
+    ].filter((tg) => !(state.isAndroid && tg.desktopOnly));
 
     const form = $("#prefs-form");
     form.innerHTML = "";
@@ -1085,6 +1546,102 @@
     $("#open-mpv-btn").onclick = () => {
       if (state.watch.anime) launchExternal(state.watch.anime, state.watch.episode, state.watch.audio);
     };
+    const retryBtn = $("#player-retry-btn");
+    if (retryBtn) {
+      retryBtn.onclick = () => {
+        if (state.watch.anime) loadEpisodeStream(state.watch.episode);
+      };
+    }
+    const speedBtn = $("#speed-btn");
+    if (speedBtn) {
+      speedBtn.onclick = () => {
+        const idx = SPEED_STEPS.indexOf(state.playbackRate);
+        const next = SPEED_STEPS[(idx + 1) % SPEED_STEPS.length];
+        applyPlaybackRate(next);
+        showToast(`Speed: ${next}x`);
+      };
+    }
+
+    // Double-tap left/right edges of the video stage to seek -10s / +10s
+    const stage = $(".player-stage");
+    let lastTapTime = 0;
+    let lastTapSide = "";
+    if (stage) {
+      stage.addEventListener("touchend", (e) => {
+        if (e.target.closest("button")) return;
+        const touch = e.changedTouches && e.changedTouches[0];
+        if (!touch) return;
+        const rect = stage.getBoundingClientRect();
+        const relX = (touch.clientX - rect.left) / Math.max(1, rect.width);
+        const relY = (touch.clientY - rect.top) / Math.max(1, rect.height);
+        // Ignore taps near bottom native video control bar
+        if (relY > 0.78) return;
+        const side = relX < 0.38 ? "left" : (relX > 0.62 ? "right" : "");
+        if (!side) return;
+        const now = Date.now();
+        if (now - lastTapTime < 320 && lastTapSide === side) {
+          lastTapTime = 0;
+          lastTapSide = "";
+          const vid = $("#video-player");
+          if (vid && Number.isFinite(vid.duration) && vid.duration > 0) {
+            const delta = side === "left" ? -10 : 10;
+            vid.currentTime = Math.max(0, Math.min(vid.duration, (vid.currentTime || 0) + delta));
+            showSeekBadge(delta);
+          }
+        } else {
+          lastTapTime = now;
+          lastTapSide = side;
+        }
+      }, { passive: true });
+    }
+    const ccBtn = $("#cc-btn");
+    if (ccBtn) {
+      ccBtn.onclick = () => {
+        state.subtitlesEnabled = !state.subtitlesEnabled;
+        syncSubtitleTracks($("#video-player"), state.watch.hls);
+        showToast(state.subtitlesEnabled ? "Subtitles ON" : "Subtitles OFF");
+      };
+    }
+
+    // Touch & mouse swipe left/right on Spotlight carousel
+    const spotWrap = $("#spotlight-wrap");
+    if (spotWrap) {
+      let swX = 0, swY = 0, swActive = false;
+      spotWrap.addEventListener("touchstart", (e) => {
+        if (!e.touches || !e.touches.length) return;
+        swX = e.touches[0].clientX;
+        swY = e.touches[0].clientY;
+        swActive = true;
+      }, { passive: true });
+      spotWrap.addEventListener("touchend", (e) => {
+        if (!swActive || !e.changedTouches || !e.changedTouches.length) return;
+        swActive = false;
+        const dx = e.changedTouches[0].clientX - swX;
+        const dy = e.changedTouches[0].clientY - swY;
+        if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.2 && state.spotlight.length > 1) {
+          state.spotlightIdx += dx < 0 ? 1 : -1;
+          renderSpotlight();
+          resetSpotlightTimer();
+        }
+      }, { passive: true });
+      spotWrap.addEventListener("pointerdown", (e) => {
+        if (e.pointerType !== "mouse" || e.target.closest("button")) return;
+        swX = e.clientX;
+        swY = e.clientY;
+        swActive = true;
+      });
+      spotWrap.addEventListener("pointerup", (e) => {
+        if (!swActive || e.pointerType !== "mouse") return;
+        swActive = false;
+        const dx = e.clientX - swX;
+        const dy = e.clientY - swY;
+        if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.2 && state.spotlight.length > 1) {
+          state.spotlightIdx += dx < 0 ? 1 : -1;
+          renderSpotlight();
+          resetSpotlightTimer();
+        }
+      });
+    }
     $("#download-ep-btn").onclick = async () => {
       const a = state.watch.anime;
       if (!a) return;
@@ -1137,9 +1694,19 @@
     let activeSkipEnd = 0;
     skipBtn.onclick = () => { if (activeSkipEnd > 0) video.currentTime = activeSkipEnd; skipBtn.hidden = true; };
 
+    let lastPosSave = 0;
     video.ontimeupdate = () => {
       const t = video.currentTime || 0;
       const dur = video.duration || 0;
+      const now = Date.now();
+      if (dur > 30 && state.watch.anime) {
+        if ((t / dur) >= 0.92) {
+          clearSavedPosition(state.watch.anime, state.watch.episode);
+        } else if (now - lastPosSave >= 3000) {
+          lastPosSave = now;
+          savePosition(state.watch.anime, state.watch.episode, t);
+        }
+      }
       const st = state.watch.skipTimes || {};
       const autoSkip = $("#opt-autoskip").checked;
       let matched = null;
@@ -1174,6 +1741,7 @@
     };
 
     video.onended = () => {
+      if (state.watch.anime) clearSavedPosition(state.watch.anime, state.watch.episode);
       if ($("#opt-autonext").checked) {
         const eps = currentEpisodes();
         const idx = eps.findIndex((e) => e.Number === state.watch.episode);
@@ -1189,6 +1757,10 @@
 
   async function init() {
     wireEvents();
+    try {
+      const savedSpeed = Number(localStorage.getItem("kaidy-web-speed") || "1");
+      applyPlaybackRate(savedSpeed);
+    } catch {}
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("./sw.js").catch(() => {});
     }
@@ -1212,8 +1784,12 @@
       state.settings = boot.settings || {};
       state.tracker = boot.tracker || null;
       state.themes = boot.themes || [];
+      if (boot.sources) state.sources = boot.sources;
       state.privateMode = !!boot.privateMode;
-      $("#ver-pill").textContent = `v${boot.version || "1.1.22"}`;
+      state.isAndroid = !!boot.isAndroid;
+      document.documentElement.dataset.android = state.isAndroid ? "true" : "false";
+      const verEl = $("#ver-pill");
+      if (verEl) verEl.textContent = `v${boot.version || "1.1.22"}`;
       $("#private-pill").hidden = !state.privateMode;
       applyTheme(state.settings.Theme || "kaidy");
 

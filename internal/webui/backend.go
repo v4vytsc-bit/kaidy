@@ -9,11 +9,12 @@ import (
 
 // StreamOption represents one playable stream candidate returned by a provider.
 type StreamOption struct {
-	Label       string `json:"label"`
-	URL         string `json:"url"`
-	Referrer    string `json:"referrer,omitempty"`
-	SubtitleURL string `json:"subtitleUrl,omitempty"`
-	IsHLS       bool   `json:"isHls"`
+	Label            string `json:"label"`
+	URL              string `json:"url"`
+	Referrer         string `json:"referrer,omitempty"`
+	SubtitleURL      string `json:"subtitleUrl,omitempty"`
+	SubtitleReferrer string `json:"subtitleReferrer,omitempty"`
+	IsHLS            bool   `json:"isHls"`
 }
 
 // ResolvedPlayback holds all playable streams and hints for one episode.
@@ -137,6 +138,9 @@ type Backend interface {
 	LoadSettings() tui.SettingsState
 	SaveSettings(s tui.SettingsState) error
 	LoadSources() tui.SourcesState
+	SaveSources(s tui.SourcesState) error
+	ResetSourceStats() error
+	ProbeWebSource(ctx context.Context, rawURL string) tui.WebProbeResult
 	DownloadManager() *downloader.Manager
 	AllThemes() []ThemePalette
 	Version() string

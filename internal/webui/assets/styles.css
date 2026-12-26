@@ -149,7 +149,9 @@ code { font-family: var(--font-mono); font-size: 0.85em; background: var(--surfa
   min-height: 330px;
   margin-bottom: 1.8rem;
   box-shadow: 0 20px 54px var(--shadow);
+  touch-action: pan-y;
 }
+.spotlight[hidden], .shelf-block[hidden] { display: none !important; }
 .spotlight-skeleton {
   height: 330px;
   background: linear-gradient(100deg, var(--surface) 25%, var(--surface-2) 50%, var(--surface) 75%);
@@ -220,6 +222,8 @@ code { font-family: var(--font-mono); font-size: 0.85em; background: var(--surfa
   position: absolute; right: 1.25rem; bottom: 1.15rem; z-index: 3;
   display: flex; align-items: center; gap: 0.5rem;
 }
+.spot-arrows-row { display: flex; align-items: center; gap: 0.45rem; }
+.mobile-spot-watch { display: none; }
 .spot-dots { display: flex; gap: 0.35rem; }
 .spot-dot {
   width: 8px; height: 8px; border-radius: 999px; border: none;
@@ -344,6 +348,13 @@ code { font-family: var(--font-mono); font-size: 0.85em; background: var(--surfa
 }
 .tb-btn:hover { border-color: var(--accent); }
 .tb-btn.accent { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.tb-btn.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+video::cue {
+  color: #fff;
+  background: rgba(8, 10, 16, 0.78);
+  font-family: var(--font-sans);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+}
 .toggle-chip {
   display: inline-flex; align-items: center; gap: 0.35rem;
   font-size: 0.8rem; color: var(--muted); padding: 0.25rem 0.45rem; cursor: pointer;
@@ -497,6 +508,72 @@ code { font-family: var(--font-mono); font-size: 0.85em; background: var(--surfa
 }
 .toast[hidden] { display: none; }
 
+.tb-btn.active {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface-2));
+}
+video::cue {
+  background: rgba(10, 11, 18, 0.8);
+  color: #ffffff;
+  font-family: var(--font-body);
+  font-size: 1rem;
+  line-height: 1.35;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+}
+
+/* Sources & Custom Sources Manager */
+.sources-list { display: flex; flex-direction: column; gap: 0.55rem; margin-top: 0.85rem; }
+.source-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap;
+  padding: 0.72rem 0.85rem; border-radius: 12px;
+  background: var(--surface-2); border: 1px solid var(--border-soft);
+}
+.source-row.disabled { opacity: 0.58; }
+.source-main { display: flex; align-items: center; gap: 0.65rem; min-width: 0; flex: 1; }
+.source-info { display: flex; flex-direction: column; gap: 0.16rem; min-width: 0; }
+.source-title-line { display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap; font-size: 0.9rem; }
+.source-sub { font-size: 0.76rem; color: var(--muted); word-break: break-all; }
+.source-actions { display: flex; align-items: center; gap: 0.35rem; }
+.src-icon-btn {
+  width: 30px; height: 30px; border-radius: 8px;
+  border: 1px solid var(--border-soft); background: var(--surface); color: var(--text);
+  font-size: 0.82rem; font-weight: 700; cursor: pointer;
+}
+.src-icon-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.src-icon-btn.danger:hover:not(:disabled) { border-color: var(--error); color: var(--error); }
+.src-icon-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+.custom-source-form {
+  margin-top: 0.9rem; padding: 0.95rem; border-radius: 14px;
+  background: var(--surface-2); border: 1px solid var(--border-soft);
+  display: flex; flex-direction: column; gap: 0.6rem;
+}
+.custom-source-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.55rem; }
+.probe-box {
+  padding: 0.65rem 0.8rem; border-radius: 10px; font-size: 0.8rem;
+  border: 1px solid var(--border-soft); background: var(--surface);
+}
+.probe-box.ok { border-color: var(--success); }
+.probe-box.err { border-color: var(--error); }
+
+:root[data-android="true"] .desktop-only { display: none !important; }
+.retry-btn {
+  margin-top: 0.4rem; padding: 0.45rem 1rem; border-radius: 999px;
+  border: 1px solid var(--accent); background: var(--accent); color: var(--accent-fg);
+  font-size: 0.82rem; font-weight: 700; cursor: pointer;
+}
+.retry-btn[hidden] { display: none; }
+.seek-badge {
+  position: absolute; top: 50%; transform: translateY(-50%);
+  padding: 0.55rem 0.95rem; border-radius: 999px;
+  background: rgba(12, 13, 20, 0.82); color: #fff;
+  font-family: var(--font-mono); font-size: 0.92rem; font-weight: 700;
+  pointer-events: none; z-index: 5; backdrop-filter: blur(8px);
+}
+.seek-badge.left { left: 14%; }
+.seek-badge.right { right: 14%; }
+.seek-badge[hidden] { display: none; }
+
 .mobile-dock { display: none; }
 
 @media (max-width: 1040px) {
@@ -518,11 +595,27 @@ code { font-family: var(--font-mono); font-size: 0.85em; background: var(--surfa
   .shell { width: min(1420px, calc(100% - 20px)); padding-top: 0.9rem; }
   .tracker-accounts { grid-template-columns: 1fr; }
   .poster-grid, .poster-grid.wide { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.7rem; }
-  .spot-content { grid-template-columns: 108px minmax(0, 1fr); gap: 0.9rem; padding: 1rem 0.95rem 2.75rem; }
-  .spot-poster { width: 108px; }
-  .spot-title { font-size: 1.22rem; }
-  .spot-desc { -webkit-line-clamp: 2; font-size: 0.82rem; }
-  .spot-nav { left: 0.95rem; right: 0.95rem; bottom: 0.65rem; justify-content: space-between; }
+  .spot-content { grid-template-columns: 104px minmax(0, 1fr); gap: 0.85rem; padding: 0.95rem 0.95rem 0.75rem; align-items: start; }
+  .spot-poster { width: 104px; }
+  .spot-title { font-size: 1.2rem; }
+  .spot-syn { -webkit-line-clamp: 3; font-size: 0.82rem; margin-bottom: 0; }
+  .desktop-spot-actions { display: none; }
+  .spot-nav {
+    position: relative; right: auto; bottom: auto; left: auto; z-index: 2;
+    padding: 0.25rem 0.95rem 0.95rem;
+    flex-direction: column; align-items: center; gap: 0.65rem;
+  }
+  .spot-arrows-row {
+    order: 1; width: 100%;
+    display: flex; align-items: center; justify-content: space-between; gap: 0.75rem;
+  }
+  .spot-arrow { width: 38px; height: 38px; flex: 0 0 38px; font-size: 1.15rem; }
+  .mobile-spot-watch {
+    display: inline-flex; flex: 1; justify-content: center;
+    max-width: 220px; padding: 0.62rem 1.1rem; font-size: 0.9rem;
+  }
+  .spot-dots { order: 2; justify-content: center; }
+  .custom-source-grid { grid-template-columns: 1fr; }
   .watch-details-card { grid-template-columns: 1fr; }
   .det-poster { width: 132px; margin: 0 auto; }
   .player-toolbar { gap: 0.45rem; }

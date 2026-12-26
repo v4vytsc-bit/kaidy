@@ -119,7 +119,72 @@ func resolveProviderStream(showID string, epNo int, lang, providerID, mode strin
 		return nil, nil, fmt.Errorf("animex stream rejected: %w", err)
 	}
 	hints := map[string]providers.StreamPlaybackHint{
-		streamURL: {Referrer: referrer},
+		streamURL: {
+			Referrer: referrer,
+			Subtitle: pickAnimexSubtitle(payload.Tracks, mode),
+		},
 	}
 	return []string{streamURL}, hints, nil
+}
+
+func pickAnimexSubtitle(tracks []map[string]any, mode string) string {
+	if mode == "dub" || len(tracks) == 0 {
+		return ""
+	}
+	strField := func(m map[string]any, keys ...string) string {
+		for _, k := range keys {
+			if raw, ok := m[k]; ok && raw != nil {
+				if s := strings.TrimSpace(fmt.Sprint(raw)); s != "" && s != "<nil>" {
+					return s
+				}
+			}
+		}
+		return ""
+	}
+	boolField := func(m map[string]any, keys ...string) bool {
+		for _, k := range keys {
+			if raw, ok := m[k]; ok && raw != nil {
+				switch v := raw.(type) {
+				case bool:
+					if v {
+						return true
+					}
+				case string:
+					if strings.EqualFold(strings.TrimSpace(v), "true") || strings.EqualFold(strings.TrimSpace(v), "default") {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	}
+
+	var engFallback, anyFallback string
+	for _, tr := range tracks {
+		src := strField(tr, "file", "url", "src")
+		if src == "" {
+			continue
+		}
+		kind := strings.ToLower(strField(tr, "kind", "type"))
+		label := strings.ToLower(strField(tr, "label", "name"))
+		lang := strings.ToLower(strField(tr, "lang", "srclang", "language"))
+		if kind == "thumbnails" || kind == "chapters" || strings.Contains(label, "thumbnail") || strings.Contains(label, "chapter") {
+			continue
+		}
+		isDef := boolField(tr, "default", "isDefault")
+		isEng := lang == "en" || lang == "eng" || strings.Contains(label, "english") || strings.Contains(label, "eng")
+		if isDef && isEng {
+			return src
+		}
+		if isEng && engFallback == "" {
+			engFallback = src
+		}
+		if anyFallback == "" {
+			anyFallback = src
+		}
+	}
+	if engFallback != "" {
+		return engFallback
+	}
+	return anyFallback
 }

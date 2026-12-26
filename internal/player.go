@@ -2,15 +2,21 @@ package internal
 
 import (
 	"bufio"
+	"bytes"
+	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,6 +24,163 @@ import (
 
 	"github.com/v4vytsc-bit/kaidy/internal/providers"
 )
+
+var subtitleHTTPClient *http.Client
+
+const (
+	maxLocalSubtitleBytes = 4 << 20 // 4 MiB
+	maxCachedSubtitleFiles = 50
+	subtitleBrowserUA     = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+
+func sniffSubtitleExtension(body []byte, rawURL string) string {
+	trimmed := strings.TrimSpace(strings.TrimPrefix(string(body), "\uFEFF"))
+	lower := strings.ToLower(trimmed)
+	if strings.Contains(lower, "[script info]") || strings.Contains(lower, "[events]") || strings.Contains(lower, "\ndialogue:") || strings.HasPrefix(lower, "dialogue:") {
+		return ".ass"
+	}
+	if strings.HasPrefix(trimmed, "WEBVTT") {
+		return ".vtt"
+	}
+	if u, err := url.Parse(rawURL); err == nil {
+		switch strings.ToLower(filepath.Ext(u.Path)) {
+		case ".ass", ".ssa":
+			return ".ass"
+		case ".vtt":
+			return ".vtt"
+		case ".srt":
+			return ".srt"
+		}
+	}
+	return ".srt"
+}
+
+func pruneSubtitleCacheDir(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) <= maxCachedSubtitleFiles {
+		return
+	}
+	type fileInfo struct {
+		path    string
+		modTime time.Time
+	}
+	var files []fileInfo
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		info, iErr := e.Info()
+		if iErr != nil {
+			continue
+		}
+		files = append(files, fileInfo{
+			path:    filepath.Join(dir, e.Name()),
+			modTime: info.ModTime(),
+		})
+	}
+	if len(files) <= maxCachedSubtitleFiles {
+		return
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].modTime.Before(files[j].modTime) })
+	for i := 0; i < len(files)-maxCachedSubtitleFiles; i++ {
+		_ = os.Remove(files[i].path)
+	}
+}
+
+// prepareLocalSubtitleFile downloads remote HTTP(S) subtitle tracks with
+// Referer/Origin header fallback and writes them to a temporary local file
+// with a content-sniffed extension (.ass/.vtt/.srt) so MPV and VLC load
+// extensionless signed CDN URLs reliably.
+func prepareLocalSubtitleFile(subtitleURL, referrer string) string {
+	subURL := strings.TrimSpace(subtitleURL)
+	if subURL == "" {
+		return ""
+	}
+	if !isHTTPStreamLink(subURL) {
+		return subURL
+	}
+
+	client := subtitleHTTPClient
+	if client == nil {
+		client = sharedHTTPClient
+	}
+	if client == nil {
+		client = &http.Client{Timeout: 6 * time.Second}
+	}
+
+	ref := strings.TrimSpace(referrer)
+	attempts := []struct {
+		sendReferer bool
+		sendOrigin  bool
+	}{
+		{sendReferer: true, sendOrigin: true},
+		{sendReferer: true, sendOrigin: false},
+		{sendReferer: false, sendOrigin: false},
+	}
+
+	var data []byte
+	for idx, att := range attempts {
+		if idx > 0 && ref == "" {
+			break
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, subURL, nil)
+		if err != nil {
+			cancel()
+			return subURL
+		}
+		req.Header.Set("User-Agent", subtitleBrowserUA)
+		if att.sendReferer && ref != "" {
+			req.Header.Set("Referer", ref)
+			if att.sendOrigin {
+				if u, uErr := url.Parse(ref); uErr == nil && u.Scheme != "" && u.Host != "" {
+					req.Header.Set("Origin", u.Scheme+"://"+u.Host)
+				}
+			}
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			cancel()
+			continue
+		}
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxLocalSubtitleBytes))
+		resp.Body.Close()
+		cancel()
+		if readErr == nil && resp.StatusCode >= 200 && resp.StatusCode < 300 && len(bytes.TrimSpace(body)) > 0 {
+			data = body
+			break
+		}
+	}
+	if len(data) == 0 {
+		Log("Subtitle pre-fetch failed, falling back to direct URL: " + subURL)
+		return subURL
+	}
+
+	dir := filepath.Join(os.TempDir(), "kaidy-subs")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return subURL
+	}
+	sum := sha256.Sum256([]byte(subURL))
+	ext := sniffSubtitleExtension(data, subURL)
+	outPath := filepath.Join(dir, "sub-"+hex.EncodeToString(sum[:8])+ext)
+	if err := writeFileAtomic(outPath, data, 0o600); err != nil {
+		return subURL
+	}
+	pruneSubtitleCacheDir(dir)
+	return outPath
+}
+
+func hasMPVArgPrefix(args []string, prefixes ...string) bool {
+	for _, arg := range args {
+		lower := strings.ToLower(strings.TrimSpace(arg))
+		for _, p := range prefixes {
+			if lower == p || strings.HasPrefix(lower, p+"=") {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // Monotonic request id for mpv JSON IPC so we can ignore interleaved events.
 var mpvRequestID atomic.Int64
@@ -353,8 +516,23 @@ func StartVideo(link string, args []string, title string, anime *Anime) (string,
 		}
 	}
 	subtitleURL := strings.TrimSpace(anime.Ep.SubtitleURL)
+	subtitlePath := ""
 	if subtitleURL != "" && !callerHasSubtitleArg {
-		args = append(args, fmt.Sprintf("--sub-file=%s", subtitleURL))
+		subtitlePath = prepareLocalSubtitleFile(subtitleURL, referrer)
+	}
+	userDisabledSubs := hasMPVArgPrefix(args, "--no-sub")
+	if subtitlePath != "" && !callerHasSubtitleArg {
+		args = append(args, fmt.Sprintf("--sub-file=%s", subtitlePath))
+		if !userDisabledSubs {
+			if !hasMPVArgPrefix(args, "--sub-visibility") {
+				args = append(args, "--sub-visibility=yes")
+			}
+			if !hasMPVArgPrefix(args, "--sid") {
+				args = append(args, "--sid=auto")
+			}
+		}
+	} else if !userDisabledSubs && !hasMPVArgPrefix(args, "--sub-visibility") {
+		args = append(args, "--sub-visibility=yes")
 	}
 	args = normalizeReferrerArgs(args)
 
@@ -383,13 +561,15 @@ func StartVideo(link string, args []string, title string, anime *Anime) (string,
 			return "", fmt.Errorf("failed to load file in existing MPV instance: %w", err)
 		}
 
-		if subtitleURL != "" && !callerHasSubtitleArg {
+		if subtitlePath != "" && !callerHasSubtitleArg {
 			if readyErr := waitForMPVFileReady(mpvSocketPath, link, 12*time.Second); readyErr != nil {
 				Log(fmt.Sprintf("Timed out waiting to attach subtitle track: %v", readyErr))
 			}
-			_, subErr := MPVSendCommand(mpvSocketPath, []interface{}{"sub-add", subtitleURL, "select"})
+			_, subErr := MPVSendCommand(mpvSocketPath, []interface{}{"sub-add", subtitlePath, "select"})
 			if subErr != nil {
 				Log(fmt.Sprintf("Failed to load subtitle track: %v", subErr))
+			} else {
+				_, _ = MPVSendCommand(mpvSocketPath, []interface{}{"set_property", "sub-visibility", true})
 			}
 		}
 
@@ -443,7 +623,11 @@ func StartVideo(link string, args []string, title string, anime *Anime) (string,
 	}
 
 	if IsVLCPlayer(effectivePlayerName, resolvedPlayerBinary) {
-		vlcArgs := BuildVLCArgs(link, title, referrer, subtitleURL, anime.Ep.Player.PlaybackTime)
+		vlcSub := subtitlePath
+		if vlcSub == "" {
+			vlcSub = subtitleURL
+		}
+		vlcArgs := BuildVLCArgs(link, title, referrer, vlcSub, anime.Ep.Player.PlaybackTime)
 		KaidyOut(fmt.Sprintf("Launching VLC for %s...", title))
 		command = exec.Command(resolvedPlayerBinary, vlcArgs...)
 		startedAt := time.Now()

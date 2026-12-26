@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -118,6 +119,9 @@ func (s *Server) registerRoutes() error {
 	s.mux.HandleFunc("/api/downloads/queue", s.guardPOST(s.handleQueueDownload))
 	s.mux.HandleFunc("/api/downloads/action", s.guardPOST(s.handleDownloadAction))
 	s.mux.HandleFunc("/api/settings", s.handleSettings)
+	s.mux.HandleFunc("/api/sources", s.handleSources)
+	s.mux.HandleFunc("/api/sources/probe", s.guardPOST(s.handleSourcesProbe))
+	s.mux.HandleFunc("/api/sources/reset-stats", s.guardPOST(s.handleSourcesResetStats))
 	s.mux.HandleFunc("/api/shutdown", s.guardPOST(s.handleShutdown))
 
 	s.mux.HandleFunc("/api/proxy/media", s.proxy.ServeMedia)
@@ -178,6 +182,7 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		"version":         s.backend.Version(),
 		"availableUpdate": s.backend.AvailableUpdate(),
 		"privateMode":     s.backend.PrivateMode(),
+		"isAndroid":       runtime.GOOS == "android" || os.Getenv("KAIDY_ANDROID") == "1",
 		"settings":        settings,
 		"tracker":         s.backend.LoadTrackerStatus(),
 		"themes":          s.backend.AllThemes(),
@@ -403,7 +408,11 @@ func (s *Server) handleResolveStream(w http.ResponseWriter, r *http.Request) {
 		mediaTok := s.proxy.Register(st.URL, st.Referrer, defaultProxyUA)
 		subProxy := ""
 		if strings.TrimSpace(st.SubtitleURL) != "" {
-			subTok := s.proxy.Register(st.SubtitleURL, st.Referrer, defaultProxyUA)
+			subRef := st.SubtitleReferrer
+			if subRef == "" {
+				subRef = st.Referrer
+			}
+			subTok := s.proxy.Register(st.SubtitleURL, subRef, defaultProxyUA)
 			subProxy = "/api/proxy/sub?tok=" + subTok
 		}
 		proxied = append(proxied, proxiedStream{
@@ -738,6 +747,65 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSONError(w, http.StatusMethodNotAllowed, "GET or POST required")
 	}
+}
+
+func (s *Server) handleSources(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, http.StatusOK, map[string]any{
+			"sources": s.backend.LoadSources(),
+		})
+	case http.MethodPost:
+		if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" && !isLoopbackOrigin(origin) {
+			writeJSONError(w, http.StatusForbidden, "cross-origin request blocked")
+			return
+		}
+		var next tui.SourcesState
+		if err := decodeJSONBody(r, &next); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "invalid sources payload")
+			return
+		}
+		if err := s.backend.SaveSources(next); err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		s.cacheMu.Lock()
+		s.detailsCache = make(map[string]cachedDetails, 32)
+		s.cacheMu.Unlock()
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":      true,
+			"sources": s.backend.LoadSources(),
+		})
+	default:
+		writeJSONError(w, http.StatusMethodNotAllowed, "GET or POST required")
+	}
+}
+
+func (s *Server) handleSourcesProbe(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		URL string `json:"url"`
+	}
+	if err := decodeJSONBody(r, &req); err != nil || strings.TrimSpace(req.URL) == "" {
+		writeJSONError(w, http.StatusBadRequest, "website url is required")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 18*time.Second)
+	defer cancel()
+	res := s.backend.ProbeWebSource(ctx, strings.TrimSpace(req.URL))
+	writeJSON(w, http.StatusOK, map[string]any{
+		"result": res,
+	})
+}
+
+func (s *Server) handleSourcesResetStats(w http.ResponseWriter, r *http.Request) {
+	if err := s.backend.ResetSourceStats(); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"sources": s.backend.LoadSources(),
+	})
 }
 
 func (s *Server) handleShutdown(w http.ResponseWriter, r *http.Request) {

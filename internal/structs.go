@@ -69,6 +69,7 @@ type Episode struct {
 type NextEpisode struct {
 	Number       int
 	Links        []string
+	LinkHints    map[string]StreamPlaybackHint `json:"-"`
 	ProviderName string
 	ProviderId   string
 	Mode         string

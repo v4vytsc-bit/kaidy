@@ -106,6 +106,7 @@ func (b *webUIBridge) ResolveEpisodePlayback(ctx context.Context, item tui.Anime
 
 	streams := make([]webui.StreamOption, 0, len(res.Links))
 	selectedIdx := 0
+	hasAnySub := false
 	for i, link := range res.Links {
 		if link == bestLink {
 			selectedIdx = len(streams)
@@ -123,15 +124,31 @@ func (b *webUIBridge) ResolveEpisodePlayback(ctx context.Context, item tui.Anime
 		if ref == "" && res.ProviderName != "" {
 			ref = providers.Referrer(res.ProviderName)
 		}
+		if subURL != "" {
+			hasAnySub = true
+		}
 		lower := strings.ToLower(link)
 		isHLS := strings.Contains(lower, ".m3u8") || strings.Contains(lower, "m3u8")
 		streams = append(streams, webui.StreamOption{
-			Label:       webStreamOptionLabel(link, res.ProviderName, i+1, isHLS),
-			URL:         link,
-			Referrer:    ref,
-			SubtitleURL: subURL,
-			IsHLS:       isHLS,
+			Label:            webStreamOptionLabel(link, res.ProviderName, i+1, isHLS),
+			URL:              link,
+			Referrer:         ref,
+			SubtitleURL:      subURL,
+			SubtitleReferrer: ref,
+			IsHLS:            isHLS,
 		})
+	}
+
+	// Dub streams usually omit closed captions; borrow the English subtitle track from
+	// the matching Sub episode best-effort so captions work in both Sub and Dub modes.
+	if cfg.SubOrDub == "dub" && !hasAnySub {
+		subURL, subRef := b.fetchFallbackEnglishSubtitle(ctx, cfg, animeObj, title, episode)
+		if subURL != "" {
+			for i := range streams {
+				streams[i].SubtitleURL = subURL
+				streams[i].SubtitleReferrer = subRef
+			}
+		}
 	}
 
 	if !IsPrivateSession() && animeObj.AnilistId > 0 && animeObj.ProviderId != "" {
@@ -147,6 +164,81 @@ func (b *webUIBridge) ResolveEpisodePlayback(ctx context.Context, item tui.Anime
 		Streams:      streams,
 		SelectedIdx:  selectedIdx,
 	}, nil
+}
+
+func (b *webUIBridge) fetchFallbackEnglishSubtitle(ctx context.Context, baseCfg KaidyConfig, animeObj Anime, title string, episode int) (string, string) {
+	subCfg := baseCfg
+	subCfg.SubOrDub = "sub"
+	subCfg.SubStyle = "soft"
+	subAnime := animeObj
+	subAnime.Ep.SubtitleURL = ""
+	subAnime.Ep.StreamReferrer = ""
+
+	type subResult struct {
+		url string
+		ref string
+	}
+	ch := make(chan subResult, 1)
+	go func() {
+		tryResolve := func(candidate Anime) (string, string) {
+			res, err := ResolveEpisodeURLForPlayback(subCfg, &candidate, episode)
+			if err != nil {
+				return "", ""
+			}
+			for _, link := range res.Links {
+				if hint, ok := res.LinkHints[link]; ok && strings.TrimSpace(hint.Subtitle) != "" {
+					ref := hint.Referrer
+					if ref == "" && res.ProviderName != "" {
+						ref = providers.Referrer(res.ProviderName)
+					}
+					return strings.TrimSpace(hint.Subtitle), ref
+				}
+			}
+			if strings.TrimSpace(candidate.Ep.SubtitleURL) != "" {
+				ref := candidate.Ep.StreamReferrer
+				if ref == "" && res.ProviderName != "" {
+					ref = providers.Referrer(res.ProviderName)
+				}
+				return strings.TrimSpace(candidate.Ep.SubtitleURL), ref
+			}
+			return "", ""
+		}
+
+		if u, r := tryResolve(subAnime); u != "" {
+			ch <- subResult{url: u, ref: r}
+			return
+		}
+		// If the dub provider had no sub track (or broken subtitle), try stacked search across other providers.
+		fresh := subAnime
+		fresh.ProviderId = ""
+		fresh.ProviderName = ""
+		results, _, err := stackedSearchWithExpansion(&subCfg, &fresh, title, "sub")
+		if err == nil && len(results) > 0 {
+			scope := identityScope{query: title, mode: "sub"}
+			if matched, ok := identityMatchProviderOption(results, &fresh, scope); ok {
+				fresh.ProviderId = matched.Key
+				fresh.ProviderName, _, _ = ParseProviderQualifiedID(matched.Key)
+			} else {
+				ranked := rankProviderSearchOptions(results, &fresh, title, nil)
+				fresh.ProviderId = ranked[0].Key
+				fresh.ProviderName, _, _ = ParseProviderQualifiedID(ranked[0].Key)
+			}
+			if u, r := tryResolve(fresh); u != "" {
+				ch <- subResult{url: u, ref: r}
+				return
+			}
+		}
+		ch <- subResult{}
+	}()
+
+	select {
+	case r := <-ch:
+		return r.url, r.ref
+	case <-time.After(6 * time.Second):
+		return "", ""
+	case <-ctx.Done():
+		return "", ""
+	}
 }
 
 func webStreamOptionLabel(rawURL, providerName string, idx int, isHLS bool) string {

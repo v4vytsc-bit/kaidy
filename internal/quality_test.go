@@ -80,6 +80,12 @@ v1080/index.m3u8
 	if _, ok := SelectHLSVariantForQuality("https://cdn.example/master.m3u8", multiAudio, "720p"); ok {
 		t.Fatalf("expected multi-audio HLS master to be preserved rather than unwrapped")
 	}
+
+	// Separate subtitle renditions must also preserve master manifest.
+	multiSubs := "#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"English\",LANGUAGE=\"en\",URI=\"en.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,SUBTITLES=\"subs\"\nv720.m3u8\n"
+	if _, ok := SelectHLSVariantForQuality("https://cdn.example/master.m3u8", multiSubs, "720p"); ok {
+		t.Fatalf("expected subtitle-rendition HLS master to be preserved rather than unwrapped")
+	}
 }
 
 func TestResolveHLSLinkForQualityLiveMock(t *testing.T) {

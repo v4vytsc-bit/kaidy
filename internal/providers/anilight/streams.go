@@ -87,6 +87,11 @@ func getEpisodeStreamsForMode(showID string, config providers.PlaybackConfig, ep
 	subtitle := ""
 	if mode == "sub" {
 		subtitle = pickEnglishSubtitle(payload.Tracks)
+		if subtitle != "" {
+			if err := probeStreamHead(subtitle); err != nil {
+				return nil, nil, fmt.Errorf("anilight subtitle rejected: %w", err)
+			}
+		}
 	}
 	hints := map[string]providers.StreamPlaybackHint{
 		streamURL: {

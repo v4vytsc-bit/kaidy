@@ -708,6 +708,7 @@ func prefetchNextUntrackedEpisode(userKaidyConfig *KaidyConfig, live *Anime, sna
 	publishPrefetchedNextEpisode(live, NextEpisode{
 		Number:       nextEpNum,
 		Links:        nextResult.Links,
+		LinkHints:    nextResult.LinkHints,
 		ProviderName: nextResult.ProviderName,
 		ProviderId:   nextResult.ProviderID,
 		Mode:         nextResult.Mode,

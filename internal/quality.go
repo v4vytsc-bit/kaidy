@@ -91,8 +91,8 @@ func SelectHLSVariantForQuality(masterURL, body, quality string) (string, bool) 
 	if !strings.Contains(body, "#EXT-X-STREAM-INF") {
 		return "", false
 	}
-	// Preserve master manifest when audio is delivered in separate renditions.
-	if strings.Contains(body, "#EXT-X-MEDIA:") && strings.Contains(body, "TYPE=AUDIO") {
+	// Preserve master manifest when audio or subtitles are delivered in separate renditions.
+	if strings.Contains(body, "#EXT-X-MEDIA:") && (strings.Contains(body, "TYPE=AUDIO") || strings.Contains(body, "TYPE=SUBTITLES")) {
 		return "", false
 	}
 

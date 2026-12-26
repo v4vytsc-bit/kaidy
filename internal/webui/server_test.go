@@ -23,6 +23,7 @@ type mockWebBackend struct {
 	lastConnect TrackerConnectRequest
 	lastDisc    string
 	lastSync    string
+	sources     tui.SourcesState
 }
 
 func (m *mockWebBackend) LoadLibrary() tui.LibrarySnapshot {
@@ -122,7 +123,15 @@ func (m *mockWebBackend) SaveSettings(s tui.SettingsState) error {
 	m.settings = s
 	return nil
 }
-func (m *mockWebBackend) LoadSources() tui.SourcesState        { return tui.SourcesState{} }
+func (m *mockWebBackend) LoadSources() tui.SourcesState { return m.sources }
+func (m *mockWebBackend) SaveSources(s tui.SourcesState) error {
+	m.sources = s
+	return nil
+}
+func (m *mockWebBackend) ResetSourceStats() error { return nil }
+func (m *mockWebBackend) ProbeWebSource(_ context.Context, rawURL string) tui.WebProbeResult {
+	return tui.WebProbeResult{OK: true, URL: rawURL, BaseURL: rawURL, Name: "probe-site"}
+}
 func (m *mockWebBackend) DownloadManager() *downloader.Manager { return m.dm }
 func (m *mockWebBackend) AllThemes() []ThemePalette {
 	return []ThemePalette{{Name: "kaidy", Mode: "dark", Bg: "#0f1018", Accent: "#9b6dff"}}
@@ -384,5 +393,127 @@ func TestWebUITrackerRoutesAndCSRF(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || backend.tracker.AniListConnected || backend.tracker.CanCrossSync {
 		t.Fatalf("disconnect failed: status=%d body=%s tracker=%+v", rec.Code, rec.Body.String(), backend.tracker)
+	}
+}
+
+func TestConvertSubtitleToVTTFormats(t *testing.T) {
+	ass := "[Script Info]\nTitle: Frieren\n\n[Events]\n" +
+		"Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n" +
+		"Dialogue: 0,0:01:02.34,0:01:05.67,Default,,0,0,0,,{\\an8}Hello,\\hworld!\\NLine two\n" +
+		"Dialogue: 0,0:01:06.00,0:01:07.00,Draw,,0,0,0,,{\\p1}m 0 0 l 100 100\n"
+	gotASS := convertSubtitleToVTT(ass)
+	if !strings.HasPrefix(gotASS, "WEBVTT\n\n") {
+		t.Fatalf("missing WEBVTT header: %q", gotASS)
+	}
+	if !strings.Contains(gotASS, "00:01:02.340 --> 00:01:05.670\nHello, world!\nLine two") {
+		t.Fatalf("unexpected converted ASS cue: %q", gotASS)
+	}
+	if strings.Contains(gotASS, "m 0 0 l 100 100") || strings.Contains(gotASS, `\an8`) {
+		t.Fatalf("expected drawing cues and override tags stripped: %q", gotASS)
+	}
+
+	srt := "1\r\n0:00:01,250 --> 0:00:03,500\r\nHi there!\r\n"
+	gotSRT := convertSubtitleToVTT(srt)
+	if !strings.Contains(gotSRT, "00:00:01.250 --> 00:00:03.500\nHi there!") {
+		t.Fatalf("unexpected converted SRT cue: %q", gotSRT)
+	}
+
+	vtt := "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nAlready VTT\n"
+	if got := convertSubtitleToVTT(vtt); got != vtt {
+		t.Fatalf("expected WebVTT passthrough, got %q", got)
+	}
+}
+
+func TestWebUIBootstrapAndroidFlag(t *testing.T) {
+	dm := downloader.NewManager(downloader.Options{BaseDir: t.TempDir()})
+	defer dm.Close()
+	backend := &mockWebBackend{settings: tui.SettingsState{Theme: "kaidy"}, dm: dm}
+	srv, err := NewServer(backend, http.DefaultClient)
+	if err != nil {
+		t.Fatalf("NewServer failed: %v", err)
+	}
+
+	t.Setenv("KAIDY_ANDROID", "")
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/bootstrap", nil))
+	var boot struct {
+		IsAndroid bool `json:"isAndroid"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &boot); err != nil {
+		t.Fatalf("unmarshal bootstrap: %v", err)
+	}
+	if boot.IsAndroid {
+		t.Fatalf("expected isAndroid=false on desktop, got true")
+	}
+
+	t.Setenv("KAIDY_ANDROID", "1")
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/bootstrap", nil))
+	if err := json.Unmarshal(rec.Body.Bytes(), &boot); err != nil {
+		t.Fatalf("unmarshal bootstrap: %v", err)
+	}
+	if !boot.IsAndroid {
+		t.Fatalf("expected isAndroid=true with KAIDY_ANDROID=1, got false")
+	}
+}
+
+func TestConvertASSToVTT(t *testing.T) {
+	ass := `[Script Info]
+Title: Test
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.25,0:00:04.50,Default,,0,0,0,,{\i1}Hello\NWorld!{\i0}
+Dialogue: 0,0:00:05.00,0:00:06.00,Signs,,0,0,0,,{\p1}m 0 0 l 10 10
+`
+	vtt := convertSubtitleToVTT(ass)
+	if !strings.HasPrefix(vtt, "WEBVTT\n\n") {
+		t.Fatalf("expected WEBVTT header, got %q", vtt)
+	}
+	if !strings.Contains(vtt, "00:00:01.250 --> 00:00:04.500\nHello\nWorld!") {
+		t.Fatalf("expected converted dialogue cue, got %q", vtt)
+	}
+	if strings.Contains(vtt, "m 0 0 l 10 10") {
+		t.Fatalf("expected vector drawing cue to be stripped, got %q", vtt)
+	}
+}
+
+func TestWebUISourcesEndpoints(t *testing.T) {
+	dm := downloader.NewManager(downloader.Options{BaseDir: t.TempDir()})
+	defer dm.Close()
+	backend := &mockWebBackend{
+		settings: tui.SettingsState{Theme: "kaidy"},
+		sources: tui.SourcesState{
+			OrderMode: "auto",
+			Sources:   []tui.SourceEntry{{Name: "anikoto", Enabled: true}},
+		},
+		dm: dm,
+	}
+	srv, err := NewServer(backend, http.DefaultClient)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	h := srv.Handler()
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/sources", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "anikoto") {
+		t.Fatalf("GET /api/sources failed: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	body := `{"OrderMode":"manual","Sources":[{"Name":"anikoto","Enabled":true},{"Name":"mysrc","Enabled":true,"Custom":true,"Type":"web","BaseURL":"https://anime.example"}]}`
+	req := httptest.NewRequest(http.MethodPost, "/api/sources", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || backend.sources.OrderMode != "manual" || len(backend.sources.Sources) != 2 {
+		t.Fatalf("POST /api/sources failed: status=%d body=%s state=%+v", rec.Code, rec.Body.String(), backend.sources)
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "/api/sources/probe", strings.NewReader(`{"url":"https://anime.example"}`))
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "probe-site") {
+		t.Fatalf("POST /api/sources/probe failed: status=%d body=%s", rec.Code, rec.Body.String())
 	}
 }

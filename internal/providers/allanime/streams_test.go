@@ -70,3 +70,12 @@ func TestResolveAllanimeRelativeURL(t *testing.T) {
 		t.Fatalf("resolveAllanimeRelativeURL() = %q, want %q", got, want)
 	}
 }
+
+func TestExtractAllanimeClockSubtitleFlexibleOrder(t *testing.T) {
+	t.Parallel()
+
+	raw := []byte(`{"links":[{"subtitles":[{"src":"https://subs.example/es.vtt","lang":"es","label":"Spanish"},{"src":"https://subs.example/en.vtt","default":true,"label":"English","lang":"en"}]}]}`)
+	if got := extractAllanimeClockSubtitle(raw); got != "https://subs.example/en.vtt" {
+		t.Fatalf("extractAllanimeClockSubtitle() = %q, want https://subs.example/en.vtt", got)
+	}
+}

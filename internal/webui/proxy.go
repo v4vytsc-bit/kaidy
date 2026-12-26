@@ -167,6 +167,67 @@ func (p *streamProxy) rewriteHLSPlaylist(baseURLStr string, body string, e proxy
 	return strings.Join(out, "\n")
 }
 
+func looksLikeSubtitleMediaURL(raw string) bool {
+	lower := strings.ToLower(raw)
+	return strings.Contains(lower, ".vtt") ||
+		strings.Contains(lower, ".srt") ||
+		strings.Contains(lower, ".ass") ||
+		strings.Contains(lower, "sub") ||
+		strings.Contains(lower, "caption")
+}
+
+func (p *streamProxy) doMediaRequest(r *http.Request, entry proxyEntry) (*http.Response, error) {
+	streamClient := &http.Client{Transport: p.client.Transport}
+	attempts := []struct {
+		sendReferer bool
+		sendOrigin  bool
+	}{
+		{sendReferer: true, sendOrigin: true},
+		{sendReferer: true, sendOrigin: false},
+	}
+	if looksLikeSubtitleMediaURL(entry.targetURL) {
+		attempts = append(attempts, struct {
+			sendReferer bool
+			sendOrigin  bool
+		}{sendReferer: false, sendOrigin: false})
+	}
+
+	var lastResp *http.Response
+	for idx, att := range attempts {
+		if idx > 0 && entry.referer == "" {
+			break
+		}
+		upReq, err := http.NewRequestWithContext(r.Context(), r.Method, entry.targetURL, nil)
+		if err != nil {
+			return nil, err
+		}
+		if entry.userAgent != "" {
+			upReq.Header.Set("User-Agent", entry.userAgent)
+		}
+		if att.sendReferer && entry.referer != "" {
+			upReq.Header.Set("Referer", entry.referer)
+			if att.sendOrigin {
+				if u, uErr := url.Parse(entry.referer); uErr == nil && u.Scheme != "" && u.Host != "" {
+					upReq.Header.Set("Origin", u.Scheme+"://"+u.Host)
+				}
+			}
+		}
+		if rng := r.Header.Get("Range"); rng != "" {
+			upReq.Header.Set("Range", rng)
+		}
+		resp, err := streamClient.Do(upReq)
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode != http.StatusForbidden || idx == len(attempts)-1 {
+			return resp, nil
+		}
+		resp.Body.Close()
+		lastResp = resp
+	}
+	return lastResp, nil
+}
+
 func (p *streamProxy) ServeMedia(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -179,18 +240,7 @@ func (p *streamProxy) ServeMedia(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	upReq, err := http.NewRequestWithContext(r.Context(), r.Method, entry.targetURL, nil)
-	if err != nil {
-		http.Error(w, "invalid upstream stream URL", http.StatusBadGateway)
-		return
-	}
-	applyUpstreamHeaders(upReq, entry)
-	if rng := r.Header.Get("Range"); rng != "" {
-		upReq.Header.Set("Range", rng)
-	}
-
-	streamClient := &http.Client{Transport: p.client.Transport}
-	resp, err := streamClient.Do(upReq)
+	resp, err := p.doMediaRequest(r, entry)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("upstream stream error: %v", err), http.StatusBadGateway)
 		return
@@ -244,18 +294,157 @@ func (p *streamProxy) ServeMedia(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-var srtTimeRe = regexp.MustCompile(`(\d{2}:\d{2}:\d{2}),(\d{3})`)
+var (
+	srtTimeRe      = regexp.MustCompile(`(\d{1,2}:\d{2}:\d{2}),(\d{3})`)
+	srtShortTimeRe = regexp.MustCompile(`(?m)^(\d{2}:\d{2}),(\d{3})`)
+	assTagRe       = regexp.MustCompile(`\{[^}]*\}`)
+	assDrawingTag  = regexp.MustCompile(`\\p[1-9]`)
+)
 
-// convertSRTToVTT converts SubRip (.srt) cues into browser-compatible WebVTT.
-func convertSRTToVTT(raw string) string {
+// convertSubtitleToVTT converts SubRip (.srt) and SubStation Alpha (.ass/.ssa)
+// subtitle files into browser-compatible WebVTT, passing existing WebVTT through.
+func convertSubtitleToVTT(raw string) string {
 	text := strings.TrimPrefix(raw, "\uFEFF")
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	text = strings.ReplaceAll(text, "\r", "\n")
 	trimmed := strings.TrimSpace(text)
 	if strings.HasPrefix(trimmed, "WEBVTT") {
 		return text
 	}
-	text = strings.ReplaceAll(text, "\r\n", "\n")
-	text = srtTimeRe.ReplaceAllString(text, "$1.$2")
+	if strings.Contains(trimmed, "[Events]") || strings.Contains(trimmed, "Dialogue:") || strings.HasPrefix(trimmed, "[Script Info]") {
+		if converted := convertASSToVTT(text); converted != "" {
+			return converted
+		}
+	}
+	text = srtTimeRe.ReplaceAllStringFunc(text, func(m string) string {
+		parts := srtTimeRe.FindStringSubmatch(m)
+		if len(parts) < 3 {
+			return m
+		}
+		hms := parts[1]
+		if len(hms) == 7 { // H:MM:SS -> 0H:MM:SS
+			hms = "0" + hms
+		}
+		return hms + "." + parts[2]
+	})
+	text = srtShortTimeRe.ReplaceAllString(text, "00:${1}.${2}")
 	return "WEBVTT\n\n" + text
+}
+
+// convertSRTToVTT preserves compatibility with existing callers/tests.
+func convertSRTToVTT(raw string) string {
+	return convertSubtitleToVTT(raw)
+}
+
+func formatASSTime(raw string) string {
+	raw = strings.TrimSpace(raw)
+	// ASS format: H:MM:SS.cc (centiseconds)
+	colonParts := strings.Split(raw, ":")
+	if len(colonParts) != 3 {
+		return ""
+	}
+	h := colonParts[0]
+	if len(h) == 1 {
+		h = "0" + h
+	}
+	m := colonParts[1]
+	if len(m) == 1 {
+		m = "0" + m
+	}
+	secPart := colonParts[2]
+	sec, ms := secPart, "000"
+	if dot := strings.IndexByte(secPart, '.'); dot >= 0 {
+		sec = secPart[:dot]
+		frac := secPart[dot+1:]
+		for len(frac) < 3 {
+			frac += "0"
+		}
+		ms = frac[:3]
+	}
+	if len(sec) == 1 {
+		sec = "0" + sec
+	}
+	return h + ":" + m + ":" + sec + "." + ms
+}
+
+func convertASSToVTT(raw string) string {
+	lines := strings.Split(raw, "\n")
+	startIdx, endIdx, textIdx := 1, 2, 9
+	fieldCount := 10
+	inEvents := false
+	var b strings.Builder
+	b.WriteString("WEBVTT\n\n")
+	cues := 0
+
+	for _, line := range lines {
+		trim := strings.TrimSpace(line)
+		if trim == "" {
+			continue
+		}
+		if strings.HasPrefix(trim, "[") && strings.HasSuffix(trim, "]") {
+			inEvents = strings.EqualFold(trim, "[Events]")
+			continue
+		}
+		if inEvents && strings.HasPrefix(trim, "Format:") {
+			cols := strings.Split(strings.TrimPrefix(trim, "Format:"), ",")
+			fieldCount = len(cols)
+			for i, c := range cols {
+				switch strings.ToLower(strings.TrimSpace(c)) {
+				case "start":
+					startIdx = i
+				case "end":
+					endIdx = i
+				case "text":
+					textIdx = i
+				}
+			}
+			continue
+		}
+		if !strings.HasPrefix(trim, "Dialogue:") {
+			continue
+		}
+		rest := strings.TrimSpace(strings.TrimPrefix(trim, "Dialogue:"))
+		cols := strings.SplitN(rest, ",", fieldCount)
+		if len(cols) <= textIdx || len(cols) <= startIdx || len(cols) <= endIdx {
+			continue
+		}
+		start := formatASSTime(cols[startIdx])
+		end := formatASSTime(cols[endIdx])
+		if start == "" || end == "" {
+			continue
+		}
+		body := cols[textIdx]
+		// Skip vector drawing lines like {\p1}m 0 0 l 100 100
+		isDrawing := false
+		for _, tag := range assTagRe.FindAllString(body, -1) {
+			if assDrawingTag.MatchString(tag) {
+				isDrawing = true
+				break
+			}
+		}
+		if isDrawing {
+			continue
+		}
+		body = assTagRe.ReplaceAllString(body, "")
+		body = strings.ReplaceAll(body, `\N`, "\n")
+		body = strings.ReplaceAll(body, `\n`, "\n")
+		body = strings.ReplaceAll(body, `\h`, " ")
+		body = strings.TrimSpace(body)
+		if body == "" {
+			continue
+		}
+		b.WriteString(start)
+		b.WriteString(" --> ")
+		b.WriteString(end)
+		b.WriteByte('\n')
+		b.WriteString(body)
+		b.WriteString("\n\n")
+		cues++
+	}
+	if cues == 0 {
+		return ""
+	}
+	return b.String()
 }
 
 func (p *streamProxy) ServeSubtitle(w http.ResponseWriter, r *http.Request) {
@@ -334,7 +523,7 @@ func (p *streamProxy) ServeSubtitle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	vtt := convertSRTToVTT(string(raw))
+	vtt := convertSubtitleToVTT(string(raw))
 	w.Header().Set("Content-Type", "text/vtt; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
