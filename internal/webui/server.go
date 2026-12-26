@@ -107,6 +107,11 @@ func (s *Server) registerRoutes() error {
 	s.mux.HandleFunc("/api/aniskip", s.handleAniSkip)
 	s.mux.HandleFunc("/api/play/external", s.guardPOST(s.handlePlayExternal))
 	s.mux.HandleFunc("/api/progress", s.guardPOST(s.handleUpdateProgress))
+	s.mux.HandleFunc("/api/tracker", s.handleTrackerStatus)
+	s.mux.HandleFunc("/api/tracker/config", s.guardPOST(s.handleTrackerConfig))
+	s.mux.HandleFunc("/api/tracker/connect", s.guardPOST(s.handleTrackerConnect))
+	s.mux.HandleFunc("/api/tracker/disconnect", s.guardPOST(s.handleTrackerDisconnect))
+	s.mux.HandleFunc("/api/tracker/sync", s.guardPOST(s.handleTrackerSync))
 	s.mux.HandleFunc("/api/tracker/entry", s.guardPOST(s.handleSaveTrackerEntry))
 	s.mux.HandleFunc("/api/presence", s.guardPOST(s.handlePresence))
 	s.mux.HandleFunc("/api/downloads", s.handleDownloads)
@@ -174,6 +179,7 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		"availableUpdate": s.backend.AvailableUpdate(),
 		"privateMode":     s.backend.PrivateMode(),
 		"settings":        settings,
+		"tracker":         s.backend.LoadTrackerStatus(),
 		"themes":          s.backend.AllThemes(),
 		"sources":         s.backend.LoadSources(),
 		"continueLast":    contPayload,
@@ -488,6 +494,111 @@ func (s *Server) handleUpdateProgress(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "progress": req.Progress})
 }
 
+func (s *Server) clearDetailsCache() {
+	s.cacheMu.Lock()
+	s.detailsCache = make(map[string]cachedDetails, 32)
+	s.cacheMu.Unlock()
+}
+
+func (s *Server) handleTrackerStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSONError(w, http.StatusMethodNotAllowed, "GET required")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"tracker": s.backend.LoadTrackerStatus(),
+	})
+}
+
+func (s *Server) handleTrackerConfig(w http.ResponseWriter, r *http.Request) {
+	var req TrackerConfigUpdate
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid tracker config payload")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	status, notice, err := s.backend.UpdateTrackerConfig(ctx, req)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.clearDetailsCache()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"tracker": status,
+		"notice":  notice,
+	})
+}
+
+func (s *Server) handleTrackerConnect(w http.ResponseWriter, r *http.Request) {
+	var req TrackerConnectRequest
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid tracker connect payload")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
+	defer cancel()
+	status, notice, err := s.backend.ConnectTracker(ctx, req)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.clearDetailsCache()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"tracker": status,
+		"notice":  notice,
+	})
+}
+
+func (s *Server) handleTrackerDisconnect(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Provider string `json:"provider"`
+	}
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid disconnect payload")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	status, notice, err := s.backend.DisconnectTracker(ctx, req.Provider)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.clearDetailsCache()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"tracker": status,
+		"notice":  notice,
+	})
+}
+
+func (s *Server) handleTrackerSync(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Action string `json:"action"`
+	}
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid sync payload")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	defer cancel()
+	res, err := s.backend.SyncTrackers(ctx, req.Action)
+	if err != nil {
+		writeJSONError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	s.clearDetailsCache()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"result":  res,
+		"tracker": res.Status,
+		"notice":  res.Message,
+	})
+}
+
 func (s *Server) handleSaveTrackerEntry(w http.ResponseWriter, r *http.Request) {
 	var req tui.TrackerEntryUpdate
 	if err := decodeJSONBody(r, &req); err != nil {
@@ -597,6 +708,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		writeJSON(w, http.StatusOK, map[string]any{
 			"settings": s.backend.LoadSettings(),
+			"tracker":  s.backend.LoadTrackerStatus(),
 			"themes":   s.backend.AllThemes(),
 		})
 	case http.MethodPost:

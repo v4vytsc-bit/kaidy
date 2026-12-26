@@ -38,8 +38,11 @@ func TestRofiThemeColorOverrideAllPresets(t *testing.T) {
 	for _, name := range theme.PresetNames() {
 		p := theme.Preset(name)
 		got := rofiThemeColorOverride(p)
-		if !strings.Contains(got, "bg: "+p.TableSelectedFg+";") {
+		if !strings.Contains(got, "bg: "+p.Background+";") {
 			t.Errorf("preset %q missing bg token in %q", name, got)
+		}
+		if !strings.Contains(got, "on-accent: "+p.TableSelectedFg+";") {
+			t.Errorf("preset %q missing on-accent token in %q", name, got)
 		}
 		if !strings.Contains(got, "selected-bg: "+p.TableSelectedBg+";") {
 			t.Errorf("preset %q missing selected-bg token in %q", name, got)

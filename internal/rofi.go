@@ -87,8 +87,8 @@ func rofiThemeColorOverride(p theme.Palette) string {
 		}
 		return fallback
 	}
-	bg := pick(p.TableSelectedFg, "#2e3440")
-	surface := pick(p.StatusBarBg, "#3b4252")
+	bg := pick(p.Background, pick(p.TableSelectedFg, "#2e3440"))
+	surface := pick(p.Surface2, pick(p.StatusBarBg, "#3b4252"))
 	fg := pick(p.Foreground, "#eceff4")
 	muted := pick(p.Muted, "#81a1c1")
 	border := pick(p.BorderInactive, "#4c566a")
@@ -100,7 +100,7 @@ func rofiThemeColorOverride(p theme.Palette) string {
 
 	return fmt.Sprintf(
 		"* { bg: %s; bg-translucent: %sf0; surface: %s; fg: %s; muted: %s; border: %s; border-active: %s; accent: %s; on-accent: %s; selected-bg: %s; selected-fg: %s; urgent: %s; }",
-		bg, bg, surface, fg, muted, border, borderActive, accent, bg, selectedBg, selectedFg, urgent,
+		bg, bg, surface, fg, muted, border, borderActive, accent, selectedFg, selectedBg, selectedFg, urgent,
 	)
 }
 

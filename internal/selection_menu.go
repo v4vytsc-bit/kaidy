@@ -38,6 +38,7 @@ type Model struct {
 	subtitle       string
 	styles         theme.Styles
 	stylesLoaded   bool
+	altScreen      bool
 }
 
 type optionsRefreshedMsg struct {
@@ -590,7 +591,11 @@ func (m Model) View() string {
 	styles := (&m).activeStyles()
 	layout := (&m).layoutInfo()
 	box, _ := (&m).renderBoxContent(styles, layout)
-	return lipgloss.Place(layout.width, layout.height, lipgloss.Center, lipgloss.Center, box)
+	h := 0
+	if m.altScreen {
+		h = layout.height
+	}
+	return styles.PaintCanvas(lipgloss.Place(layout.width, layout.height, lipgloss.Center, lipgloss.Center, box), layout.width, h)
 }
 
 // visibleItemsCount calculates how many options fit inside the modal box.
@@ -1280,8 +1285,10 @@ func dynamicSelectInternal(options []SelectionOption, refreshConfig *SelectionRe
 	}
 	model.filterOptions()
 
+	isTTY := term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
+	model.altScreen = isTTY
 	var p *tea.Program
-	if term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())) {
+	if isTTY {
 		p = tea.NewProgram(model, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	} else {
 		p = tea.NewProgram(model)

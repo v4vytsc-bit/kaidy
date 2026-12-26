@@ -5,15 +5,20 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
 	"gopkg.in/yaml.v3"
 )
 
-// Palette defines the customizable colors used throughout Kaidy's TUI.
+// Palette defines the customizable colors used throughout Kaidy's TUI, Web UI, and Rofi frontends.
 type Palette struct {
 	Preset          string `yaml:"preset,omitempty"`
+	Mode            string `yaml:"mode,omitempty"`
+	Background      string `yaml:"background,omitempty"`
+	Surface         string `yaml:"surface,omitempty"`
+	Surface2        string `yaml:"surface2,omitempty"`
 	Foreground      string `yaml:"foreground,omitempty"`
 	Muted           string `yaml:"muted,omitempty"`
 	BorderActive    string `yaml:"border_active,omitempty"`
@@ -77,35 +82,43 @@ type Styles struct {
 var builtinPresets = map[string]Palette{
 	"kaidy": {
 		Preset:          "kaidy",
+		Mode:            "dark",
+		Background:      "#0f1018",
+		Surface:         "#161724",
+		Surface2:        "#1f2134",
 		Foreground:      "#f8f8f2",
-		Muted:           "#8b8fa8",
-		BorderActive:    "#9b6dff",
+		Muted:           "#a5abc7",
+		BorderActive:    "#a77dff",
 		BorderInactive:  "#44475a",
-		Accent:          "#ff6699",
-		AccentSecondary: "#00d2d3",
-		TableSelectedFg: "#11121a",
-		TableSelectedBg: "#9b6dff",
-		Spinner:         "#ff6699",
+		Accent:          "#ff75a4",
+		AccentSecondary: "#2ce0e0",
+		TableSelectedFg: "#0f1018",
+		TableSelectedBg: "#a77dff",
+		Spinner:         "#ff75a4",
 		BadgeNew:        "#50fa7b",
-		BadgeSub:        "#00d2d3",
+		BadgeSub:        "#2ce0e0",
 		BadgeDub:        "#ffb86c",
 		Success:         "#50fa7b",
 		Warning:         "#f1fa8c",
-		Error:           "#ff5555",
-		AsciiArt:        "#9b6dff",
-		DownloadAccent:  "#ff6699",
+		Error:           "#ff6b6b",
+		AsciiArt:        "#a77dff",
+		DownloadAccent:  "#ff75a4",
 		StatusBarBg:     "#232536",
 		StatusBarFg:     "#f8f8f2",
 	},
 	"catppuccin": {
 		Preset:          "catppuccin",
+		Mode:            "dark",
+		Background:      "#181825",
+		Surface:         "#1e1e2e",
+		Surface2:        "#292a3d",
 		Foreground:      "#cdd6f4",
-		Muted:           "#9399b2",
+		Muted:           "#a6adc8",
 		BorderActive:    "#cba6f7",
 		BorderInactive:  "#45475a",
 		Accent:          "#f5c2e7",
 		AccentSecondary: "#89b4fa",
-		TableSelectedFg: "#1e1e2e",
+		TableSelectedFg: "#181825",
 		TableSelectedBg: "#cba6f7",
 		Spinner:         "#f5c2e7",
 		BadgeNew:        "#a6e3a1",
@@ -121,13 +134,17 @@ var builtinPresets = map[string]Palette{
 	},
 	"tokyo-night": {
 		Preset:          "tokyo-night",
-		Foreground:      "#c0caf5",
-		Muted:           "#7982a9",
+		Mode:            "dark",
+		Background:      "#15161f",
+		Surface:         "#1a1b26",
+		Surface2:        "#24283b",
+		Foreground:      "#c8d3f5",
+		Muted:           "#9aa5ce",
 		BorderActive:    "#7aa2f7",
-		BorderInactive:  "#3b4261",
+		BorderInactive:  "#414868",
 		Accent:          "#bb9af7",
 		AccentSecondary: "#7dcfff",
-		TableSelectedFg: "#1a1b26",
+		TableSelectedFg: "#15161f",
 		TableSelectedBg: "#7aa2f7",
 		Spinner:         "#bb9af7",
 		BadgeNew:        "#9ece6a",
@@ -139,17 +156,21 @@ var builtinPresets = map[string]Palette{
 		AsciiArt:        "#7aa2f7",
 		DownloadAccent:  "#f7768e",
 		StatusBarBg:     "#24283b",
-		StatusBarFg:     "#c0caf5",
+		StatusBarFg:     "#c8d3f5",
 	},
 	"nord": {
 		Preset:          "nord",
+		Mode:            "dark",
+		Background:      "#222730",
+		Surface:         "#2e3440",
+		Surface2:        "#3b4252",
 		Foreground:      "#eceff4",
-		Muted:           "#81a1c1",
+		Muted:           "#b5c3d9",
 		BorderActive:    "#88c0d0",
 		BorderInactive:  "#4c566a",
 		Accent:          "#8fbcbb",
-		AccentSecondary: "#81a1c1",
-		TableSelectedFg: "#2e3440",
+		AccentSecondary: "#88c0d0",
+		TableSelectedFg: "#222730",
 		TableSelectedBg: "#88c0d0",
 		Spinner:         "#88c0d0",
 		BadgeNew:        "#a3be8c",
@@ -157,21 +178,25 @@ var builtinPresets = map[string]Palette{
 		BadgeDub:        "#ebcb8b",
 		Success:         "#a3be8c",
 		Warning:         "#ebcb8b",
-		Error:           "#bf616a",
+		Error:           "#f299a2",
 		AsciiArt:        "#88c0d0",
-		DownloadAccent:  "#b48ead",
+		DownloadAccent:  "#c9a6c3",
 		StatusBarBg:     "#3b4252",
 		StatusBarFg:     "#eceff4",
 	},
 	"dracula": {
 		Preset:          "dracula",
+		Mode:            "dark",
+		Background:      "#1e1f29",
+		Surface:         "#282a36",
+		Surface2:        "#343746",
 		Foreground:      "#f8f8f2",
-		Muted:           "#6272a4",
+		Muted:           "#a9b4e0",
 		BorderActive:    "#bd93f9",
-		BorderInactive:  "#44475a",
+		BorderInactive:  "#4b4e63",
 		Accent:          "#ff79c6",
 		AccentSecondary: "#8be9fd",
-		TableSelectedFg: "#282a36",
+		TableSelectedFg: "#1e1f29",
 		TableSelectedBg: "#bd93f9",
 		Spinner:         "#ff79c6",
 		BadgeNew:        "#50fa7b",
@@ -179,7 +204,7 @@ var builtinPresets = map[string]Palette{
 		BadgeDub:        "#ffb86c",
 		Success:         "#50fa7b",
 		Warning:         "#f1fa8c",
-		Error:           "#ff5555",
+		Error:           "#ff7b7b",
 		AsciiArt:        "#bd93f9",
 		DownloadAccent:  "#ff79c6",
 		StatusBarBg:     "#343746",
@@ -187,30 +212,38 @@ var builtinPresets = map[string]Palette{
 	},
 	"gruvbox": {
 		Preset:          "gruvbox",
+		Mode:            "dark",
+		Background:      "#1d2021",
+		Surface:         "#282828",
+		Surface2:        "#3c3836",
 		Foreground:      "#ebdbb2",
-		Muted:           "#928374",
+		Muted:           "#c5b79c",
 		BorderActive:    "#fe8019",
 		BorderInactive:  "#504945",
 		Accent:          "#fabd2f",
 		AccentSecondary: "#8ec07c",
-		TableSelectedFg: "#282828",
+		TableSelectedFg: "#1d2021",
 		TableSelectedBg: "#fe8019",
 		Spinner:         "#fabd2f",
 		BadgeNew:        "#b8bb26",
-		BadgeSub:        "#83a598",
+		BadgeSub:        "#8ec07c",
 		BadgeDub:        "#fe8019",
 		Success:         "#b8bb26",
 		Warning:         "#fabd2f",
-		Error:           "#fb4934",
+		Error:           "#ff8070",
 		AsciiArt:        "#fe8019",
-		DownloadAccent:  "#d3869b",
+		DownloadAccent:  "#e098ac",
 		StatusBarBg:     "#3c3836",
 		StatusBarFg:     "#ebdbb2",
 	},
 	"rose-pine": {
 		Preset:          "rose-pine",
+		Mode:            "dark",
+		Background:      "#191724",
+		Surface:         "#1f1d2e",
+		Surface2:        "#26233a",
 		Foreground:      "#e0def4",
-		Muted:           "#908caa",
+		Muted:           "#a9a5c4",
 		BorderActive:    "#c4a7e7",
 		BorderInactive:  "#403d52",
 		Accent:          "#ebbcba",
@@ -219,7 +252,7 @@ var builtinPresets = map[string]Palette{
 		TableSelectedBg: "#c4a7e7",
 		Spinner:         "#ebbcba",
 		BadgeNew:        "#9ccfd8",
-		BadgeSub:        "#31748f",
+		BadgeSub:        "#9ccfd8",
 		BadgeDub:        "#f6c177",
 		Success:         "#9ccfd8",
 		Warning:         "#f6c177",
@@ -231,246 +264,290 @@ var builtinPresets = map[string]Palette{
 	},
 	"kanagawa": {
 		Preset:          "kanagawa",
+		Mode:            "dark",
+		Background:      "#16161d",
+		Surface:         "#1f1f28",
+		Surface2:        "#2a2a37",
 		Foreground:      "#dcd7ba",
-		Muted:           "#727169",
-		BorderActive:    "#7e9cd8",
-		BorderInactive:  "#363646",
-		Accent:          "#957fb8",
+		Muted:           "#aca898",
+		BorderActive:    "#7fb4ca",
+		BorderInactive:  "#3e3e52",
+		Accent:          "#b49ce0",
 		AccentSecondary: "#7aa89f",
-		TableSelectedFg: "#1f1f28",
-		TableSelectedBg: "#7e9cd8",
-		Spinner:         "#957fb8",
+		TableSelectedFg: "#16161d",
+		TableSelectedBg: "#7fb4ca",
+		Spinner:         "#b49ce0",
 		BadgeNew:        "#98bb6c",
-		BadgeSub:        "#7e9cd8",
+		BadgeSub:        "#7fb4ca",
 		BadgeDub:        "#ffa066",
 		Success:         "#98bb6c",
 		Warning:         "#e6c384",
-		Error:           "#e82424",
-		AsciiArt:        "#7e9cd8",
-		DownloadAccent:  "#d27e99",
+		Error:           "#ff6e6e",
+		AsciiArt:        "#7fb4ca",
+		DownloadAccent:  "#e091ab",
 		StatusBarBg:     "#2a2a37",
 		StatusBarFg:     "#dcd7ba",
 	},
 	"monokai": {
 		Preset:          "monokai",
+		Mode:            "dark",
+		Background:      "#1e1f1c",
+		Surface:         "#272822",
+		Surface2:        "#383630",
 		Foreground:      "#fcfcfa",
-		Muted:           "#939293",
+		Muted:           "#b4b2a9",
 		BorderActive:    "#ffd866",
-		BorderInactive:  "#403e41",
-		Accent:          "#ff6188",
+		BorderInactive:  "#4e4c44",
+		Accent:          "#ff7597",
 		AccentSecondary: "#78dce8",
-		TableSelectedFg: "#2d2a2e",
+		TableSelectedFg: "#1e1f1c",
 		TableSelectedBg: "#ffd866",
-		Spinner:         "#ff6188",
+		Spinner:         "#ff7597",
 		BadgeNew:        "#a9dc76",
 		BadgeSub:        "#78dce8",
 		BadgeDub:        "#fc9867",
 		Success:         "#a9dc76",
 		Warning:         "#ffd866",
-		Error:           "#ff6188",
+		Error:           "#ff7597",
 		AsciiArt:        "#ab9df2",
-		DownloadAccent:  "#ff6188",
-		StatusBarBg:     "#383539",
+		DownloadAccent:  "#ff7597",
+		StatusBarBg:     "#383630",
 		StatusBarFg:     "#fcfcfa",
 	},
-	// Light presets: dark ink on paper-toned backgrounds for daytime terminals.
+	// Light presets: crisp dark ink on painted paper-toned canvases (WCAG AA/AAA verified).
 	"latte": {
 		Preset:          "latte",
-		Foreground:      "#4c4f69",
-		Muted:           "#7c7f93",
-		BorderActive:    "#1e66f5",
+		Mode:            "light",
+		Background:      "#eff1f5",
+		Surface:         "#ffffff",
+		Surface2:        "#e2e6ee",
+		Foreground:      "#2e3144",
+		Muted:           "#50546b",
+		BorderActive:    "#1d58d8",
 		BorderInactive:  "#bcc0cc",
-		Accent:          "#ea76cb",
-		AccentSecondary: "#179299",
-		TableSelectedFg: "#eff1f5",
-		TableSelectedBg: "#1e66f5",
-		Spinner:         "#ea76cb",
-		BadgeNew:        "#40a02b",
-		BadgeSub:        "#179299",
-		BadgeDub:        "#fe640b",
-		Success:         "#40a02b",
-		Warning:         "#df8e1d",
-		Error:           "#d20f39",
-		AsciiArt:        "#8839ef",
-		DownloadAccent:  "#ea76cb",
-		StatusBarBg:     "#ccd0da",
-		StatusBarFg:     "#4c4f69",
+		Accent:          "#a82480",
+		AccentSecondary: "#0e6b72",
+		TableSelectedFg: "#ffffff",
+		TableSelectedBg: "#1d58d8",
+		Spinner:         "#a82480",
+		BadgeNew:        "#247318",
+		BadgeSub:        "#0e6b72",
+		BadgeDub:        "#a43e05",
+		Success:         "#247318",
+		Warning:         "#8f5600",
+		Error:           "#c01036",
+		AsciiArt:        "#6c28d9",
+		DownloadAccent:  "#a82480",
+		StatusBarBg:     "#dce0e8",
+		StatusBarFg:     "#2e3144",
 	},
 	"daylight": {
 		Preset:          "daylight",
-		Foreground:      "#1f2937",
-		Muted:           "#6b7280",
-		BorderActive:    "#2563eb",
-		BorderInactive:  "#d1d5db",
-		Accent:          "#db2777",
-		AccentSecondary: "#0891b2",
-		TableSelectedFg: "#f9fafb",
-		TableSelectedBg: "#2563eb",
-		Spinner:         "#db2777",
-		BadgeNew:        "#16a34a",
-		BadgeSub:        "#0891b2",
-		BadgeDub:        "#d97706",
-		Success:         "#16a34a",
-		Warning:         "#d97706",
-		Error:           "#dc2626",
-		AsciiArt:        "#2563eb",
-		DownloadAccent:  "#db2777",
-		StatusBarBg:     "#e5e7eb",
-		StatusBarFg:     "#1f2937",
+		Mode:            "light",
+		Background:      "#f8fafc",
+		Surface:         "#ffffff",
+		Surface2:        "#e5ebf2",
+		Foreground:      "#18212f",
+		Muted:           "#475569",
+		BorderActive:    "#1d4ed8",
+		BorderInactive:  "#cbd5e1",
+		Accent:          "#be185d",
+		AccentSecondary: "#0e6b85",
+		TableSelectedFg: "#ffffff",
+		TableSelectedBg: "#1d4ed8",
+		Spinner:         "#be185d",
+		BadgeNew:        "#166534",
+		BadgeSub:        "#0e6b85",
+		BadgeDub:        "#a14d06",
+		Success:         "#166534",
+		Warning:         "#92400e",
+		Error:           "#b91c1c",
+		AsciiArt:        "#1d4ed8",
+		DownloadAccent:  "#be185d",
+		StatusBarBg:     "#e2e8f0",
+		StatusBarFg:     "#18212f",
 	},
 	"paper": {
 		Preset:          "paper",
-		Foreground:      "#433422",
-		Muted:           "#8a7660",
-		BorderActive:    "#b45309",
-		BorderInactive:  "#d6c7b0",
-		Accent:          "#c2410c",
-		AccentSecondary: "#155e75",
-		TableSelectedFg: "#fdf6ec",
-		TableSelectedBg: "#b45309",
-		Spinner:         "#c2410c",
-		BadgeNew:        "#15803d",
-		BadgeSub:        "#155e75",
-		BadgeDub:        "#a16207",
-		Success:         "#15803d",
-		Warning:         "#a16207",
+		Mode:            "light",
+		Background:      "#fbf7ef",
+		Surface:         "#fffdf9",
+		Surface2:        "#efe7d8",
+		Foreground:      "#362819",
+		Muted:           "#604e3b",
+		BorderActive:    "#9a4006",
+		BorderInactive:  "#d6c5ad",
+		Accent:          "#a6360a",
+		AccentSecondary: "#135a6e",
+		TableSelectedFg: "#fffdf9",
+		TableSelectedBg: "#9a4006",
+		Spinner:         "#a6360a",
+		BadgeNew:        "#166534",
+		BadgeSub:        "#135a6e",
+		BadgeDub:        "#8a4805",
+		Success:         "#166534",
+		Warning:         "#854d0e",
 		Error:           "#b91c1c",
-		AsciiArt:        "#b45309",
-		DownloadAccent:  "#c2410c",
+		AsciiArt:        "#9a4006",
+		DownloadAccent:  "#a6360a",
 		StatusBarBg:     "#eadfce",
-		StatusBarFg:     "#433422",
+		StatusBarFg:     "#362819",
 	},
 	"sakura": {
 		Preset:          "sakura",
-		Foreground:      "#4a2c3a",
-		Muted:           "#8d6e7b",
-		BorderActive:    "#db2777",
-		BorderInactive:  "#e5c7d4",
-		Accent:          "#ec4899",
-		AccentSecondary: "#9333ea",
-		TableSelectedFg: "#fff5f9",
-		TableSelectedBg: "#db2777",
-		Spinner:         "#ec4899",
-		BadgeNew:        "#15803d",
-		BadgeSub:        "#9333ea",
-		BadgeDub:        "#c2410c",
-		Success:         "#15803d",
-		Warning:         "#b45309",
-		Error:           "#be123c",
-		AsciiArt:        "#db2777",
-		DownloadAccent:  "#ec4899",
-		StatusBarBg:     "#f5e1ea",
-		StatusBarFg:     "#4a2c3a",
+		Mode:            "light",
+		Background:      "#fff5f8",
+		Surface:         "#ffffff",
+		Surface2:        "#f9e3ec",
+		Foreground:      "#3d1e2d",
+		Muted:           "#6c4859",
+		BorderActive:    "#b81d62",
+		BorderInactive:  "#e5c5d4",
+		Accent:          "#a81c68",
+		AccentSecondary: "#7422c4",
+		TableSelectedFg: "#ffffff",
+		TableSelectedBg: "#b81d62",
+		Spinner:         "#a81c68",
+		BadgeNew:        "#166534",
+		BadgeSub:        "#7422c4",
+		BadgeDub:        "#a6380a",
+		Success:         "#166534",
+		Warning:         "#8a4706",
+		Error:           "#b51238",
+		AsciiArt:        "#b81d62",
+		DownloadAccent:  "#a81c68",
+		StatusBarBg:     "#f5dce7",
+		StatusBarFg:     "#3d1e2d",
 	},
 	"mint": {
 		Preset:          "mint",
-		Foreground:      "#1e3a34",
-		Muted:           "#5b7a72",
-		BorderActive:    "#0d9488",
-		BorderInactive:  "#c2dcd6",
-		Accent:          "#059669",
-		AccentSecondary: "#0284c7",
-		TableSelectedFg: "#f0fdfa",
-		TableSelectedBg: "#0d9488",
-		Spinner:         "#059669",
-		BadgeNew:        "#16a34a",
-		BadgeSub:        "#0284c7",
-		BadgeDub:        "#d97706",
-		Success:         "#16a34a",
-		Warning:         "#d97706",
-		Error:           "#dc2626",
-		AsciiArt:        "#0d9488",
-		DownloadAccent:  "#059669",
-		StatusBarBg:     "#d7ece7",
-		StatusBarFg:     "#1e3a34",
+		Mode:            "light",
+		Background:      "#f0fdfa",
+		Surface:         "#ffffff",
+		Surface2:        "#dcf2ec",
+		Foreground:      "#14302a",
+		Muted:           "#3d5e57",
+		BorderActive:    "#0b6e66",
+		BorderInactive:  "#b6d6cf",
+		Accent:          "#046c4e",
+		AccentSecondary: "#03619c",
+		TableSelectedFg: "#ffffff",
+		TableSelectedBg: "#0b6e66",
+		Spinner:         "#046c4e",
+		BadgeNew:        "#166534",
+		BadgeSub:        "#03619c",
+		BadgeDub:        "#9a4806",
+		Success:         "#166534",
+		Warning:         "#8f4b06",
+		Error:           "#b91c1c",
+		AsciiArt:        "#0b6e66",
+		DownloadAccent:  "#046c4e",
+		StatusBarBg:     "#d5ece6",
+		StatusBarFg:     "#14302a",
 	},
 	"lavender": {
 		Preset:          "lavender",
-		Foreground:      "#2e2a4a",
-		Muted:           "#6d688f",
-		BorderActive:    "#7c3aed",
-		BorderInactive:  "#d4cef0",
-		Accent:          "#a855f7",
-		AccentSecondary: "#2563eb",
-		TableSelectedFg: "#f5f3ff",
-		TableSelectedBg: "#7c3aed",
-		Spinner:         "#a855f7",
-		BadgeNew:        "#16a34a",
-		BadgeSub:        "#2563eb",
-		BadgeDub:        "#d97706",
-		Success:         "#16a34a",
-		Warning:         "#d97706",
-		Error:           "#dc2626",
-		AsciiArt:        "#7c3aed",
-		DownloadAccent:  "#a855f7",
-		StatusBarBg:     "#e5e0f7",
-		StatusBarFg:     "#2e2a4a",
+		Mode:            "light",
+		Background:      "#f5f3ff",
+		Surface:         "#ffffff",
+		Surface2:        "#e8e3fa",
+		Foreground:      "#252040",
+		Muted:           "#514b73",
+		BorderActive:    "#6828d9",
+		BorderInactive:  "#cfc8ee",
+		Accent:          "#7e22ce",
+		AccentSecondary: "#1d4ed8",
+		TableSelectedFg: "#ffffff",
+		TableSelectedBg: "#6828d9",
+		Spinner:         "#7e22ce",
+		BadgeNew:        "#166534",
+		BadgeSub:        "#1d4ed8",
+		BadgeDub:        "#9a4806",
+		Success:         "#166534",
+		Warning:         "#8f4b06",
+		Error:           "#b91c1c",
+		AsciiArt:        "#6828d9",
+		DownloadAccent:  "#7e22ce",
+		StatusBarBg:     "#e4def8",
+		StatusBarFg:     "#252040",
 	},
 	"nord-light": {
 		Preset:          "nord-light",
-		Foreground:      "#2e3440",
-		Muted:           "#616e88",
-		BorderActive:    "#5e81ac",
-		BorderInactive:  "#d8dee9",
-		Accent:          "#88c0d0",
-		AccentSecondary: "#5e81ac",
-		TableSelectedFg: "#eceff4",
-		TableSelectedBg: "#5e81ac",
-		Spinner:         "#5e81ac",
-		BadgeNew:        "#a3be8c",
-		BadgeSub:        "#5e81ac",
-		BadgeDub:        "#d08770",
-		Success:         "#6c9455",
-		Warning:         "#b88a2e",
-		Error:           "#bf616a",
-		AsciiArt:        "#5e81ac",
-		DownloadAccent:  "#b48ead",
-		StatusBarBg:     "#e5e9f0",
-		StatusBarFg:     "#2e3440",
+		Mode:            "light",
+		Background:      "#eceff4",
+		Surface:         "#fafbfd",
+		Surface2:        "#dfe5ee",
+		Foreground:      "#232833",
+		Muted:           "#475266",
+		BorderActive:    "#355c8a",
+		BorderInactive:  "#c9d2e0",
+		Accent:          "#2f6b7a",
+		AccentSecondary: "#355c8a",
+		TableSelectedFg: "#ffffff",
+		TableSelectedBg: "#355c8a",
+		Spinner:         "#355c8a",
+		BadgeNew:        "#2b6939",
+		BadgeSub:        "#355c8a",
+		BadgeDub:        "#9c471b",
+		Success:         "#2b6939",
+		Warning:         "#855209",
+		Error:           "#a82d39",
+		AsciiArt:        "#355c8a",
+		DownloadAccent:  "#784972",
+		StatusBarBg:     "#dde3ed",
+		StatusBarFg:     "#232833",
 	},
 	"solarized-light": {
 		Preset:          "solarized-light",
-		Foreground:      "#586e75",
-		Muted:           "#93a1a1",
-		BorderActive:    "#268bd2",
+		Mode:            "light",
+		Background:      "#fdf6e3",
+		Surface:         "#fffdf5",
+		Surface2:        "#eee8d5",
+		Foreground:      "#2d434a",
+		Muted:           "#52666d",
+		BorderActive:    "#14669e",
 		BorderInactive:  "#d3cbb7",
-		Accent:          "#d33682",
-		AccentSecondary: "#2aa198",
-		TableSelectedFg: "#fdf6e3",
-		TableSelectedBg: "#268bd2",
-		Spinner:         "#d33682",
-		BadgeNew:        "#859900",
-		BadgeSub:        "#2aa198",
-		BadgeDub:        "#cb4b16",
-		Success:         "#859900",
-		Warning:         "#b58900",
-		Error:           "#dc322f",
-		AsciiArt:        "#268bd2",
-		DownloadAccent:  "#6c71c4",
-		StatusBarBg:     "#eee8d5",
-		StatusBarFg:     "#586e75",
+		Accent:          "#ad2064",
+		AccentSecondary: "#146b65",
+		TableSelectedFg: "#fffdf5",
+		TableSelectedBg: "#14669e",
+		Spinner:         "#ad2064",
+		BadgeNew:        "#4b6900",
+		BadgeSub:        "#146b65",
+		BadgeDub:        "#a33a0d",
+		Success:         "#4b6900",
+		Warning:         "#7d5d00",
+		Error:           "#b82220",
+		AsciiArt:        "#14669e",
+		DownloadAccent:  "#5558a8",
+		StatusBarBg:     "#e9e2ce",
+		StatusBarFg:     "#2d434a",
 	},
 	"peach": {
 		Preset:          "peach",
-		Foreground:      "#43281c",
-		Muted:           "#8c6a5a",
-		BorderActive:    "#ea580c",
-		BorderInactive:  "#ebd2c5",
-		Accent:          "#e11d48",
-		AccentSecondary: "#0d9488",
-		TableSelectedFg: "#fff7f2",
-		TableSelectedBg: "#ea580c",
-		Spinner:         "#e11d48",
-		BadgeNew:        "#15803d",
-		BadgeSub:        "#0d9488",
-		BadgeDub:        "#b45309",
-		Success:         "#15803d",
-		Warning:         "#b45309",
-		Error:           "#be123c",
-		AsciiArt:        "#ea580c",
-		DownloadAccent:  "#e11d48",
-		StatusBarBg:     "#f7e4da",
-		StatusBarFg:     "#43281c",
+		Mode:            "light",
+		Background:      "#fff7f2",
+		Surface:         "#ffffff",
+		Surface2:        "#f9e5da",
+		Foreground:      "#3b2015",
+		Muted:           "#694a3c",
+		BorderActive:    "#b83d07",
+		BorderInactive:  "#e8cbbd",
+		Accent:          "#be123c",
+		AccentSecondary: "#0b6e66",
+		TableSelectedFg: "#ffffff",
+		TableSelectedBg: "#b83d07",
+		Spinner:         "#be123c",
+		BadgeNew:        "#166534",
+		BadgeSub:        "#0b6e66",
+		BadgeDub:        "#9a4006",
+		Success:         "#166534",
+		Warning:         "#8a4706",
+		Error:           "#b51238",
+		AsciiArt:        "#b83d07",
+		DownloadAccent:  "#be123c",
+		StatusBarBg:     "#f6e0d4",
+		StatusBarFg:     "#3b2015",
 	},
 }
 
@@ -535,6 +612,10 @@ func Merge(base, override Palette) Palette {
 		}
 	}
 	set(&out.Preset, override.Preset)
+	set(&out.Mode, override.Mode)
+	set(&out.Background, override.Background)
+	set(&out.Surface, override.Surface)
+	set(&out.Surface2, override.Surface2)
 	set(&out.Foreground, override.Foreground)
 	set(&out.Muted, override.Muted)
 	set(&out.BorderActive, override.BorderActive)
@@ -740,4 +821,133 @@ func BuildStylesScaled(p Palette, scale string) Styles {
 			BorderForeground(c(p.Success)).
 			Padding(1, 2),
 	}
+}
+
+func parseHexRGB(hex string) (uint8, uint8, uint8, bool) {
+	hex = strings.TrimPrefix(strings.TrimSpace(hex), "#")
+	if len(hex) != 6 {
+		return 0, 0, 0, false
+	}
+	r, err := strconv.ParseUint(hex[0:2], 16, 8)
+	if err != nil {
+		return 0, 0, 0, false
+	}
+	g, err := strconv.ParseUint(hex[2:4], 16, 8)
+	if err != nil {
+		return 0, 0, 0, false
+	}
+	b, err := strconv.ParseUint(hex[4:6], 16, 8)
+	if err != nil {
+		return 0, 0, 0, false
+	}
+	return uint8(r), uint8(g), uint8(b), true
+}
+
+// PaintCanvas fills a full-screen TUI frame with the theme's truecolor Background and Foreground,
+// preserving inner SGR styles and leaving Kitty/Sixel/OSC terminal graphics sequences untouched.
+func (s Styles) PaintCanvas(content string, width, height int) string {
+	br, bg, bb, ok := parseHexRGB(s.Palette.Background)
+	if !ok {
+		return content
+	}
+	var baseSeq strings.Builder
+	fmt.Fprintf(&baseSeq, "\x1b[48;2;%d;%d;%dm", br, bg, bb)
+	if fr, fg, fb, fok := parseHexRGB(s.Palette.Foreground); fok {
+		fmt.Fprintf(&baseSeq, "\x1b[38;2;%d;%d;%dm", fr, fg, fb)
+	}
+	base := baseSeq.String()
+
+	rawLines := strings.Split(content, "\n")
+	outLines := make([]string, 0, max(len(rawLines), height))
+
+	for _, line := range rawLines {
+		var sb strings.Builder
+		sb.WriteString(base)
+		hasGraphics := false
+		for i := 0; i < len(line); {
+			if line[i] == 0x1b && i+1 < len(line) {
+				next := line[i+1]
+				switch next {
+				case '_': // APC (Kitty graphics)
+					if i+2 < len(line) && line[i+2] == 'G' {
+						hasGraphics = true
+					}
+					end := findSTEnd(line, i+2)
+					sb.WriteString(line[i:end])
+					i = end
+					continue
+				case 'P': // DCS (Sixel graphics)
+					hasGraphics = true
+					end := findSTEnd(line, i+2)
+					sb.WriteString(line[i:end])
+					i = end
+					continue
+				case ']': // OSC
+					end := findOSCEnd(line, i+2)
+					sb.WriteString(line[i:end])
+					i = end
+					continue
+				case '[': // CSI
+					j := i + 2
+					for j < len(line) && (line[j] < 0x40 || line[j] > 0x7e) {
+						j++
+					}
+					if j < len(line) {
+						end := j + 1
+						seq := line[i:end]
+						sb.WriteString(seq)
+						if seq == "\x1b[0m" || seq == "\x1b[m" {
+							sb.WriteString(base)
+						}
+						i = end
+						continue
+					}
+				}
+			}
+			sb.WriteByte(line[i])
+			i++
+		}
+		if !hasGraphics && width > 0 {
+			if visW := lipgloss.Width(line); visW < width {
+				sb.WriteString(base)
+				sb.WriteString(strings.Repeat(" ", width-visW))
+			}
+		}
+		sb.WriteString("\x1b[0m")
+		outLines = append(outLines, sb.String())
+	}
+
+	if height > 0 && len(outLines) < height {
+		blank := base
+		if width > 0 {
+			blank += strings.Repeat(" ", width)
+		}
+		blank += "\x1b[0m"
+		for len(outLines) < height {
+			outLines = append(outLines, blank)
+		}
+	}
+
+	return strings.Join(outLines, "\n")
+}
+
+func findSTEnd(s string, start int) int {
+	for i := start; i < len(s)-1; i++ {
+		if s[i] == 0x1b && s[i+1] == '\\' {
+			return i + 2
+		}
+	}
+	return len(s)
+}
+
+func findOSCEnd(s string, start int) int {
+	for i := start; i < len(s); i++ {
+		if s[i] == 0x07 {
+			return i + 1
+		}
+		if s[i] == 0x1b && i+1 < len(s) && s[i+1] == '\\' {
+			return i + 2
+		}
+	}
+	return len(s)
 }

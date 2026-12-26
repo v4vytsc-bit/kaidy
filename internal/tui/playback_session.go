@@ -231,8 +231,8 @@ func (m PlaybackSessionModel) View() string {
 			m.styles.Warning.Render(truncateDisplayWidth(m.spinner.View()+" "+m.notice, innerW)),
 		)
 		box := m.styles.ModalBox.Width(boxW).Render(body)
-		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, box)
+		return m.styles.PaintCanvas(lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, box), m.width, m.height)
 	default:
-		return m.np.View()
+		return m.styles.PaintCanvas(m.np.View(), m.width, m.height)
 	}
 }

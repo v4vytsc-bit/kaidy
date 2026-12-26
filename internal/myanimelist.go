@@ -386,6 +386,125 @@ func authenticateMyAnimeListWithBrowser(config *KaidyConfig, tokenPath string) (
 }
 
 var authenticateMyAnimeList = authenticateMyAnimeListWithBrowser
+var authenticateMyAnimeListWeb = authenticateMyAnimeListNonInteractive
+
+func authenticateMyAnimeListNonInteractive(ctx context.Context, config *KaidyConfig, tokenPath string, force bool, callbackInput string) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	clientID, _ := myAnimeListClientCredentials(config)
+	if clientID == "" {
+		return "", fmt.Errorf("MyAnimeList Client ID is not configured — enter it in Settings first")
+	}
+
+	if strings.TrimSpace(callbackInput) != "" {
+		pending, err := loadPendingMyAnimeListAuth(config)
+		if err != nil {
+			return "", fmt.Errorf("no pending MyAnimeList login found; click Connect MyAnimeList first")
+		}
+		code, err := extractOAuthCodeFromInput(callbackInput, pending.State)
+		if err != nil {
+			return "", err
+		}
+		return exchangeMyAnimeListAuthorizationCode(config, tokenPath, pending.CodeVerifier, code)
+	}
+
+	if force {
+		clearStoredTokenFile(tokenPath)
+		clearPendingMyAnimeListAuth(config)
+	} else if token, err := loadToken(tokenPath); err == nil {
+		if isTokenValid(token) {
+			return token.AccessToken, nil
+		}
+		if token.RefreshToken != "" {
+			if refreshed, refreshErr := refreshMyAnimeListToken(config, tokenPath, token.RefreshToken); refreshErr == nil {
+				return refreshed.AccessToken, nil
+			}
+		}
+	}
+
+	codeVerifier, err := randomOAuthString(64)
+	if err != nil {
+		return "", err
+	}
+	state, err := randomOAuthString(32)
+	if err != nil {
+		return "", err
+	}
+	if err := savePendingMyAnimeListAuth(config, pendingMyAnimeListAuth{
+		CodeVerifier: codeVerifier,
+		State:        state,
+		CreatedAt:    time.Now(),
+	}); err != nil {
+		return "", err
+	}
+
+	authCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+
+	callbackCh := make(chan string, 1)
+	errCh := make(chan error, 1)
+	mux := http.NewServeMux()
+	srv := &http.Server{
+		Addr:    fmt.Sprintf(":%d", myAnimeListServerPort),
+		Handler: mux,
+	}
+
+	mux.HandleFunc("/oauth/callback", func(w http.ResponseWriter, r *http.Request) {
+		code := r.URL.Query().Get("code")
+		returnedState := r.URL.Query().Get("state")
+		if returnedState != state {
+			http.Error(w, "invalid state", http.StatusBadRequest)
+			errCh <- fmt.Errorf("invalid state returned from MyAnimeList")
+			return
+		}
+		if code == "" {
+			http.Error(w, "missing authorization code", http.StatusBadRequest)
+			errCh <- fmt.Errorf("missing authorization code")
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, "<!DOCTYPE html><html><body style='font-family:sans-serif;text-align:center;margin:48px;background:#0f1018;color:#fff'><h2>MyAnimeList connected</h2><p>You can close this tab and return to Kaidy.</p></body></html>")
+		callbackCh <- code
+	})
+
+	go func() {
+		if serveErr := srv.ListenAndServe(); serveErr != nil && serveErr != http.ErrServerClosed {
+			errCh <- serveErr
+		}
+	}()
+	defer func() {
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer shutdownCancel()
+		_ = srv.Shutdown(shutdownCtx)
+	}()
+
+	time.Sleep(100 * time.Millisecond)
+
+	authURL := fmt.Sprintf(
+		"%s?response_type=code&client_id=%s&state=%s&redirect_uri=%s&code_challenge=%s&code_challenge_method=plain",
+		myAnimeListAuthorizeURL,
+		url.QueryEscape(clientID),
+		url.QueryEscape(state),
+		url.QueryEscape(myAnimeListRedirectURI),
+		url.QueryEscape(codeVerifier),
+	)
+
+	if err := browser.OpenURL(authURL); err != nil {
+		Log("Failed to open browser automatically for MyAnimeList OAuth: " + err.Error())
+	}
+
+	var code string
+	select {
+	case code = <-callbackCh:
+	case err := <-errCh:
+		return "", fmt.Errorf("%w — you can paste the callback URL in Settings to finish login", err)
+	case <-authCtx.Done():
+		return "", fmt.Errorf("MyAnimeList authentication timed out — paste the callback URL in Settings or click Connect again")
+	}
+
+	return exchangeMyAnimeListAuthorizationCode(config, tokenPath, codeVerifier, code)
+}
 
 func refreshMyAnimeListToken(config *KaidyConfig, tokenPath string, refreshToken string) (*OAuthToken, error) {
 	clientID, clientSecret := myAnimeListClientCredentials(config)

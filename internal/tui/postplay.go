@@ -388,7 +388,7 @@ func (m PostPlayModel) View() string {
 	lines = append(lines, "", m.styles.Muted.Render(truncateDisplayWidth(footerHint, innerW)))
 
 	box := m.styles.ModalBox.Width(boxW).Render(strings.Join(lines, "\n"))
-	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, box)
+	return m.styles.PaintCanvas(lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, box), m.width, m.height)
 }
 
 // RunPostPlayPrompt launches the interactive post-playback prompt.

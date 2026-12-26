@@ -66,6 +66,50 @@ type PlayExternalRequest struct {
 	Mode    string        `json:"mode"`
 }
 
+// TrackerStatus summarizes the active tracker mode, account connection state, and sync options.
+// Secrets are never exposed; only presence booleans are returned.
+type TrackerStatus struct {
+	Mode                  string `json:"mode"`
+	DisplayName           string `json:"displayName"`
+	PrivateMode           bool   `json:"privateMode"`
+	PrivateTrackingRemote string `json:"privateTrackingRemote"`
+	AniListConnected      bool   `json:"aniListConnected"`
+	MyAnimeListConnected  bool   `json:"myAnimeListConnected"`
+	HasMALClientID        bool   `json:"hasMalClientId"`
+	MALClientID           string `json:"malClientId,omitempty"`
+	HasMALClientSecret    bool   `json:"hasMalClientSecret"`
+	CanCrossSync          bool   `json:"canCrossSync"`
+	PendingMALAuth        bool   `json:"pendingMalAuth"`
+	NeedsAuth             bool   `json:"needsAuth"`
+}
+
+// TrackerConfigUpdate updates tracking mode, private tracker preference, and optional MAL credentials.
+type TrackerConfigUpdate struct {
+	Mode                  string `json:"mode"`
+	PrivateTrackingRemote string `json:"privateTrackingRemote"`
+	MALClientID           string `json:"malClientId"`
+	MALClientSecret       string `json:"malClientSecret"`
+	UpdateMALCreds        bool   `json:"updateMalCreds"`
+	ClearMALSecret        bool   `json:"clearMalSecret"`
+}
+
+// TrackerConnectRequest starts or finishes a non-interactive browser OAuth sign-in.
+type TrackerConnectRequest struct {
+	Provider        string `json:"provider"`
+	Force           bool   `json:"force"`
+	MALClientID     string `json:"malClientId"`
+	MALClientSecret string `json:"malClientSecret"`
+	CallbackInput   string `json:"callbackInput"`
+}
+
+// TrackerSyncResult describes the outcome of a tracker refresh or cross-sync action.
+type TrackerSyncResult struct {
+	Action     string        `json:"action"`
+	Message    string        `json:"message"`
+	BackupPath string        `json:"backupPath,omitempty"`
+	Status     TrackerStatus `json:"status"`
+}
+
 // Backend connects the embedded Web UI server to Kaidy's core engine.
 type Backend interface {
 	LoadLibrary() tui.LibrarySnapshot
@@ -82,6 +126,12 @@ type Backend interface {
 	SaveTrackerEntry(ctx context.Context, upd tui.TrackerEntryUpdate) error
 	UpdateWatchingPresence(title string, episode, total int, coverURL string, anilistID, malID int)
 	ClearWatchingPresence()
+
+	LoadTrackerStatus() TrackerStatus
+	UpdateTrackerConfig(ctx context.Context, req TrackerConfigUpdate) (TrackerStatus, string, error)
+	ConnectTracker(ctx context.Context, req TrackerConnectRequest) (TrackerStatus, string, error)
+	DisconnectTracker(ctx context.Context, provider string) (TrackerStatus, string, error)
+	SyncTrackers(ctx context.Context, action string) (TrackerSyncResult, error)
 
 	ContinueLast() (*tui.AnimeItem, int, bool)
 	LoadSettings() tui.SettingsState

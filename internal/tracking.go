@@ -128,11 +128,21 @@ func EnsureTrackingConfigured(config *KaidyConfig) error {
 }
 
 func persistTrackingConfig(config *KaidyConfig) error {
-	if config == nil || GlobalConfigPath == "" {
+	return persistTrackingConfigAt(GlobalConfigPath, config)
+}
+
+func persistTrackingConfigAt(configPath string, config *KaidyConfig) error {
+	if config == nil {
+		return nil
+	}
+	if strings.TrimSpace(configPath) == "" {
+		configPath = GlobalConfigPath
+	}
+	if strings.TrimSpace(configPath) == "" {
 		return nil
 	}
 
-	configMap, err := LoadConfigFromFile(GlobalConfigPath)
+	configMap, err := LoadConfigFromFile(configPath)
 	if err != nil {
 		return err
 	}
@@ -140,12 +150,15 @@ func persistTrackingConfig(config *KaidyConfig) error {
 	configMap["TrackingLocal"] = strconv.FormatBool(config.TrackingLocal)
 	configMap["TrackingRemote"] = config.TrackingRemote
 	configMap["TrackingConfigured"] = strconv.FormatBool(config.TrackingConfigured)
+	if strings.TrimSpace(config.PrivateTrackingRemote) != "" {
+		configMap["PrivateTrackingRemote"] = config.PrivateTrackingRemote
+	}
 	configMap["MyAnimeListClientID"] = config.MyAnimeListClientID
 	configMap["MyAnimeListClientSecret"] = config.MyAnimeListClientSecret
 	configMap["MyAnimeListImported"] = strconv.FormatBool(config.MyAnimeListImported)
 	configMap["MyAnimeListImportDismissed"] = strconv.FormatBool(config.MyAnimeListImportDismissed)
 
-	return SaveConfigToFile(GlobalConfigPath, configMap)
+	return SaveConfigToFile(configPath, configMap)
 }
 
 func promptTrackingInput(prompt string, allowEmpty bool) (string, error) {
@@ -1569,6 +1582,79 @@ func MergeRemoteLists(config *KaidyConfig) error {
 	KaidyOut(fmt.Sprintf("Tracker backup saved: %s", backupPath))
 	_, err = syncDualRemoteTrackers(config, token, aniListUser, myAnimeListUser)
 	return err
+}
+
+func mergeRemoteListsNonInteractive(config *KaidyConfig) (string, error) {
+	token, err := GetTokenFromFile(filepath.Join(os.ExpandEnv(config.StoragePath), "anilist_token.json"))
+	if err != nil {
+		return "", err
+	}
+	aniListUser := &User{}
+	aniList, err := fetchAniListAnimeListFromToken(token)
+	if err != nil {
+		return "", err
+	}
+	aniListUser.AnimeList = aniList
+
+	myAnimeListUser := &User{}
+	myAnimeList, err := FetchLatestMyAnimeList(config, myAnimeListUser)
+	if err != nil {
+		return "", err
+	}
+	myAnimeListUser.AnimeList = myAnimeList
+
+	backupPath, err := writeTrackingBackup(config, "merge-anilist-and-myanimelist", aniList, myAnimeList)
+	if err != nil {
+		return "", err
+	}
+	_, err = syncDualRemoteTrackers(config, token, aniListUser, myAnimeListUser)
+	return backupPath, err
+}
+
+func replaceMyAnimeListWithAniListNonInteractive(config *KaidyConfig) (string, error) {
+	token, err := GetTokenFromFile(filepath.Join(os.ExpandEnv(config.StoragePath), "anilist_token.json"))
+	if err != nil {
+		return "", err
+	}
+	sourceList, err := fetchAniListAnimeListFromToken(token)
+	if err != nil {
+		return "", err
+	}
+	targetList, err := FetchLatestMyAnimeList(config, &User{})
+	if err != nil {
+		return "", err
+	}
+	backupPath, err := writeTrackingBackup(config, "replace-myanimelist-with-anilist", sourceList, targetList)
+	if err != nil {
+		return "", err
+	}
+	if err := wipeMyAnimeListRemote(config); err != nil {
+		return backupPath, err
+	}
+	return backupPath, upsertAnimeListToMyAnimeList(config, sourceList)
+}
+
+func replaceAniListWithMyAnimeListNonInteractive(config *KaidyConfig) (string, error) {
+	token, err := GetTokenFromFile(filepath.Join(os.ExpandEnv(config.StoragePath), "anilist_token.json"))
+	if err != nil {
+		return "", err
+	}
+	sourceList, err := FetchLatestMyAnimeList(config, &User{})
+	if err != nil {
+		return "", err
+	}
+	targetList, err := fetchAniListAnimeListFromToken(token)
+	if err != nil {
+		return "", err
+	}
+	backupPath, err := writeTrackingBackup(config, "replace-anilist-with-myanimelist", targetList, sourceList)
+	if err != nil {
+		return "", err
+	}
+	if err := wipeAniListRemote(config); err != nil {
+		return backupPath, err
+	}
+	return backupPath, upsertAnimeListToAniList(token, sourceList)
 }
 
 func trackersCanCrossSync(config *KaidyConfig) bool {

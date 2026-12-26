@@ -513,7 +513,7 @@ func (m SetupModel) View() string {
 	lines = append(lines, "", m.styles.Muted.Render(truncateDisplayWidth("↑/↓: move · ←/→/Enter: change · s: save · Esc: cancel", innerW)))
 
 	box := m.styles.ModalBox.Width(lay.boxW).Render(strings.Join(lines, "\n"))
-	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, box)
+	return m.styles.PaintCanvas(lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, box), m.width, m.height)
 }
 
 // RunSetupWizard launches the interactive terminal Setup Wizard.

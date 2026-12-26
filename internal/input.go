@@ -122,7 +122,7 @@ func (m themedTextPromptModel) View() string {
 	}
 	lines = append(lines, "", m.styles.Muted.Render(truncateModalCells("Enter: submit  •  Esc / Ctrl+C: cancel", innerW)))
 	box := m.styles.ModalBox.Width(boxW).Render(strings.Join(lines, "\n"))
-	return lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, box)
+	return m.styles.PaintCanvas(lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, box), w, h)
 }
 
 func runThemedTextPrompt(title, subtitle, placeholder string, allowEmpty bool) (string, error) {

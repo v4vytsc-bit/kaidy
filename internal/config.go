@@ -456,13 +456,24 @@ func createDefaultConfig(path string) error {
 	return nil
 }
 
+var authenticateAniListWeb = authenticateWithBrowserContext
+
 // authenticateWithBrowser performs OAuth authentication using browser
 func authenticateWithBrowser(tokenPath string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	return authenticateWithBrowserContext(context.Background(), tokenPath, false)
+}
+
+func authenticateWithBrowserContext(parentCtx context.Context, tokenPath string, force bool) (string, error) {
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parentCtx, 5*time.Minute)
 	defer cancel()
 
-	// Try to load existing token first
-	if token, err := loadToken(tokenPath); err == nil && isTokenValid(token) {
+	if force {
+		clearStoredTokenFile(tokenPath)
+	} else if token, err := loadToken(tokenPath); err == nil && isTokenValid(token) {
+		// Try to load existing token first
 		return token.AccessToken, nil
 	}
 
@@ -590,7 +601,11 @@ func authenticateWithBrowser(tokenPath string) (string, error) {
 			errCh <- fmt.Errorf("failed to start server: %w", err)
 		}
 	}()
-	defer srv.Shutdown(ctx)
+	defer func() {
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer shutdownCancel()
+		_ = srv.Shutdown(shutdownCtx)
+	}()
 
 	// Give server a moment to start
 	time.Sleep(100 * time.Millisecond)

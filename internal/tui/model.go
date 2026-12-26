@@ -2488,26 +2488,26 @@ func (m Model) View() string {
 	}
 
 	if m.sourcesEditor != nil {
-		return prefix + m.sourcesEditor.render(m.styles, m.spinner.View(), m.width, m.height)
+		return prefix + m.styles.PaintCanvas(m.sourcesEditor.render(m.styles, m.spinner.View(), m.width, m.height), m.width, m.height)
 	}
 	if m.keybindingsEditor != nil {
-		return prefix + m.keybindingsEditor.render(m.styles, m.width, m.height)
+		return prefix + m.styles.PaintCanvas(m.keybindingsEditor.render(m.styles, m.width, m.height), m.width, m.height)
 	}
 	if m.discordEditor != nil {
-		return prefix + m.discordEditor.render(m.styles, m.width, m.height)
+		return prefix + m.styles.PaintCanvas(m.discordEditor.render(m.styles, m.width, m.height), m.width, m.height)
 	}
 
 	if m.editModal != nil {
-		return prefix + m.editModal.render(m.styles, m.width, m.height)
+		return prefix + m.styles.PaintCanvas(m.editModal.render(m.styles, m.width, m.height), m.width, m.height)
 	}
 	if m.relatedModal != nil {
-		return prefix + m.relatedModal.render(m.styles, m.width, m.height)
+		return prefix + m.styles.PaintCanvas(m.relatedModal.render(m.styles, m.width, m.height), m.width, m.height)
 	}
 	if m.actionModal != nil {
-		return prefix + m.actionModal.render(m.styles, m.width, m.height)
+		return prefix + m.styles.PaintCanvas(m.actionModal.render(m.styles, m.width, m.height), m.width, m.height)
 	}
 	if m.showHelp {
-		return prefix + renderHelpOverlay(m.styles, m.keys, m.width, m.height)
+		return prefix + m.styles.PaintCanvas(renderHelpOverlay(m.styles, m.keys, m.width, m.height), m.width, m.height)
 	}
 
 	header := m.renderHeader()
@@ -2524,7 +2524,7 @@ func (m Model) View() string {
 	}
 	footer := m.renderStatusBar()
 
-	return prefix + lipgloss.JoinVertical(lipgloss.Left, header, body, footer)
+	return prefix + m.styles.PaintCanvas(lipgloss.JoinVertical(lipgloss.Left, header, body, footer), m.width, m.height)
 }
 
 func (m Model) syncUeberzugOverlay() {
