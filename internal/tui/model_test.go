@@ -2052,3 +2052,35 @@ func TestSourcesEditorPrivateStorageToggle(t *testing.T) {
 		t.Fatalf("expected Sources Manager to save and close cleanly in -nh mode, statusErr=%v msg=%q", m.statusErr, m.statusMsg)
 	}
 }
+
+func TestDefaultLaunchModeSettingCycle(t *testing.T) {
+	b := newTestMockBackend(t)
+	b.settings.DefaultMode = "tui"
+	m := NewModel(b)
+	m.activeTab = TabSettings
+	m.settingsCursor = settingRowIndex(t, "Default Launch Mode")
+
+	m, _ = sendKey(m, "right")
+	if m.settings.DefaultMode != "mui" {
+		t.Fatalf("expected DefaultMode tui -> mui, got %q", m.settings.DefaultMode)
+	}
+	m, _ = sendKey(m, "right")
+	if m.settings.DefaultMode != "web" {
+		t.Fatalf("expected DefaultMode mui -> web, got %q", m.settings.DefaultMode)
+	}
+	m, _ = sendKey(m, "right")
+	if m.settings.DefaultMode != "rofi" {
+		t.Fatalf("expected DefaultMode web -> rofi, got %q", m.settings.DefaultMode)
+	}
+	m, _ = sendKey(m, "right")
+	if m.settings.DefaultMode != "classic" {
+		t.Fatalf("expected DefaultMode rofi -> classic, got %q", m.settings.DefaultMode)
+	}
+	m, _ = sendKey(m, "right")
+	if m.settings.DefaultMode != "tui" {
+		t.Fatalf("expected DefaultMode classic -> tui, got %q", m.settings.DefaultMode)
+	}
+	if len(b.saved) < 5 || b.saved[len(b.saved)-5].DefaultMode != "mui" || b.saved[len(b.saved)-4].DefaultMode != "web" || b.saved[len(b.saved)-3].DefaultMode != "rofi" || b.saved[len(b.saved)-2].DefaultMode != "classic" || b.saved[len(b.saved)-1].DefaultMode != "tui" {
+		t.Fatalf("expected DefaultMode changes persisted to backend, got %+v", b.saved)
+	}
+}

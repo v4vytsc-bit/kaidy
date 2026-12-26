@@ -1557,6 +1557,7 @@ func (b *TUIBridge) LoadSettings() tui.SettingsState {
 		TrackingRemote:             RemoteTrackingDisplayName(b.config),
 		PrivateTrackingRemote:      EffectivePrivateTrackingRemote(b.config),
 		StartTab:                   defaultNonEmpty(strings.ToLower(strings.TrimSpace(b.config.StartTab)), "watch"),
+		DefaultMode:                NormalizeDefaultMode(b.config.DefaultMode),
 		VimKeys:                    b.config.VimKeys,
 		DiscordPresence:            b.config.DiscordPresence,
 		DiscordDisableAdult:        DiscordDisableAdultEnabled(b.config),
@@ -1613,6 +1614,7 @@ func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 	} else {
 		b.config.StartTab = "watch"
 	}
+	b.config.DefaultMode = NormalizeDefaultMode(s.DefaultMode)
 	if strings.TrimSpace(s.PrivateTrackingRemote) != "" {
 		b.config.PrivateTrackingRemote = normalizeRemoteTracker(s.PrivateTrackingRemote)
 		if b.config.PrivateTrackingRemote == "" {
@@ -1709,6 +1711,9 @@ func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 	cfgMap["AnimeNameLanguage"] = nextLang
 	cfgMap["Theme"] = s.Theme
 	cfgMap["StartTab"] = b.config.StartTab
+	cfgMap["DefaultMode"] = b.config.DefaultMode
+	cfgMap["RofiSelection"] = strconv.FormatBool(b.config.DefaultMode == "rofi")
+	cfgMap["ClassicTUI"] = strconv.FormatBool(b.config.DefaultMode == "classic")
 	if strings.TrimSpace(b.config.PrivateTrackingRemote) != "" {
 		cfgMap["PrivateTrackingRemote"] = b.config.PrivateTrackingRemote
 	}

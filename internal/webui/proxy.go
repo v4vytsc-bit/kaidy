@@ -1,0 +1,300 @@
+package webui
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	maxProxyEntries  = 1024
+	maxManifestBytes = 4 << 20 // 4 MiB
+	maxSubtitleBytes = 4 << 20 // 4 MiB
+	defaultProxyUA   = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+
+type proxyEntry struct {
+	targetURL string
+	referer   string
+	userAgent string
+}
+
+// streamProxy is a token-scoped local media/subtitle proxy that only forwards
+// URLs explicitly registered by Kaidy's stream resolver (preventing open SSRF)
+// and rewrites HLS manifests so segments, keys, and subtitles play cleanly in-browser.
+type streamProxy struct {
+	mu      sync.RWMutex
+	entries map[string]proxyEntry
+	byKey   map[string]string
+	order   []string
+	client  *http.Client
+}
+
+func newStreamProxy(client *http.Client) *streamProxy {
+	if client == nil {
+		client = &http.Client{Timeout: 30 * time.Second}
+	}
+	return &streamProxy{
+		entries: make(map[string]proxyEntry, 64),
+		byKey:   make(map[string]string, 64),
+		order:   make([]string, 0, 64),
+		client:  client,
+	}
+}
+
+func (p *streamProxy) Register(targetURL, referer, userAgent string) string {
+	targetURL = strings.TrimSpace(targetURL)
+	if targetURL == "" {
+		return ""
+	}
+	referer = strings.TrimSpace(referer)
+	userAgent = strings.TrimSpace(userAgent)
+	if userAgent == "" {
+		userAgent = defaultProxyUA
+	}
+	cacheKey := targetURL + "\x00" + referer + "\x00" + userAgent
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if existing, ok := p.byKey[cacheKey]; ok {
+		return existing
+	}
+
+	var raw [16]byte
+	_, _ = rand.Read(raw[:])
+	tok := hex.EncodeToString(raw[:])
+
+	if len(p.order) >= maxProxyEntries {
+		evict := p.order[0]
+		p.order = p.order[1:]
+		if old, ok := p.entries[evict]; ok {
+			delete(p.byKey, old.targetURL+"\x00"+old.referer+"\x00"+old.userAgent)
+			delete(p.entries, evict)
+		}
+	}
+	p.entries[tok] = proxyEntry{
+		targetURL: targetURL,
+		referer:   referer,
+		userAgent: userAgent,
+	}
+	p.byKey[cacheKey] = tok
+	p.order = append(p.order, tok)
+	return tok
+}
+
+func (p *streamProxy) lookup(tok string) (proxyEntry, bool) {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	e, ok := p.entries[strings.TrimSpace(tok)]
+	return e, ok
+}
+
+func applyUpstreamHeaders(req *http.Request, e proxyEntry) {
+	if e.userAgent != "" {
+		req.Header.Set("User-Agent", e.userAgent)
+	}
+	if e.referer != "" {
+		req.Header.Set("Referer", e.referer)
+		if u, err := url.Parse(e.referer); err == nil && u.Scheme != "" && u.Host != "" {
+			req.Header.Set("Origin", u.Scheme+"://"+u.Host)
+		}
+	}
+}
+
+func isHLSContent(targetURL, contentType string, peek []byte) bool {
+	ct := strings.ToLower(contentType)
+	if strings.Contains(ct, "mpegurl") || strings.Contains(ct, "x-mpegurl") {
+		return true
+	}
+	if strings.Contains(strings.ToLower(targetURL), ".m3u8") {
+		return true
+	}
+	return strings.HasPrefix(strings.TrimSpace(string(peek)), "#EXTM3U")
+}
+
+var hlsAttrURIRe = regexp.MustCompile(`URI="([^"]+)"`)
+
+func (p *streamProxy) rewriteHLSPlaylist(baseURLStr string, body string, e proxyEntry) string {
+	baseURL, err := url.Parse(baseURLStr)
+	if err != nil {
+		return body
+	}
+	resolveAndProxy := func(rawRef string) string {
+		rawRef = strings.TrimSpace(rawRef)
+		if rawRef == "" || strings.HasPrefix(rawRef, "data:") {
+			return rawRef
+		}
+		refURL, parseErr := url.Parse(rawRef)
+		if parseErr != nil {
+			return rawRef
+		}
+		abs := baseURL.ResolveReference(refURL).String()
+		tok := p.Register(abs, e.referer, e.userAgent)
+		return "/api/proxy/media?tok=" + url.QueryEscape(tok)
+	}
+
+	lines := strings.Split(body, "\n")
+	out := make([]string, 0, len(lines))
+	for _, rawLine := range lines {
+		line := strings.TrimRight(rawLine, "\r")
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			out = append(out, line)
+			continue
+		}
+		if strings.HasPrefix(trimmed, "#") {
+			if strings.Contains(trimmed, `URI="`) {
+				line = hlsAttrURIRe.ReplaceAllStringFunc(line, func(match string) string {
+					sub := hlsAttrURIRe.FindStringSubmatch(match)
+					if len(sub) < 2 {
+						return match
+					}
+					return `URI="` + resolveAndProxy(sub[1]) + `"`
+				})
+			}
+			out = append(out, line)
+			continue
+		}
+		out = append(out, resolveAndProxy(trimmed))
+	}
+	return strings.Join(out, "\n")
+}
+
+func (p *streamProxy) ServeMedia(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	tok := r.URL.Query().Get("tok")
+	entry, ok := p.lookup(tok)
+	if !ok {
+		http.Error(w, "unknown or expired stream token", http.StatusNotFound)
+		return
+	}
+
+	upReq, err := http.NewRequestWithContext(r.Context(), r.Method, entry.targetURL, nil)
+	if err != nil {
+		http.Error(w, "invalid upstream stream URL", http.StatusBadGateway)
+		return
+	}
+	applyUpstreamHeaders(upReq, entry)
+	if rng := r.Header.Get("Range"); rng != "" {
+		upReq.Header.Set("Range", rng)
+	}
+
+	streamClient := &http.Client{Transport: p.client.Transport}
+	resp, err := streamClient.Do(upReq)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("upstream stream error: %v", err), http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+
+	ct := resp.Header.Get("Content-Type")
+	if resp.StatusCode == http.StatusOK && r.Method == http.MethodGet &&
+		(strings.Contains(strings.ToLower(entry.targetURL), ".m3u8") ||
+			strings.Contains(strings.ToLower(ct), "mpegurl") ||
+			strings.Contains(strings.ToLower(ct), "text/plain") ||
+			ct == "") {
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, maxManifestBytes+1))
+		if readErr != nil {
+			http.Error(w, "failed reading upstream playlist", http.StatusBadGateway)
+			return
+		}
+		if isHLSContent(entry.targetURL, ct, raw) && len(raw) <= maxManifestBytes {
+			finalURL := entry.targetURL
+			if resp.Request != nil && resp.Request.URL != nil {
+				finalURL = resp.Request.URL.String()
+			}
+			rewritten := p.rewriteHLSPlaylist(finalURL, string(raw), entry)
+			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, rewritten)
+			return
+		}
+		if ct != "" {
+			w.Header().Set("Content-Type", ct)
+		}
+		if ar := resp.Header.Get("Accept-Ranges"); ar != "" {
+			w.Header().Set("Accept-Ranges", ar)
+		}
+		w.WriteHeader(resp.StatusCode)
+		_, _ = w.Write(raw)
+		_, _ = io.Copy(w, resp.Body)
+		return
+	}
+
+	for _, hdr := range []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"} {
+		if val := resp.Header.Get(hdr); val != "" {
+			w.Header().Set(hdr, val)
+		}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(resp.StatusCode)
+	if r.Method != http.MethodHead {
+		_, _ = io.Copy(w, resp.Body)
+	}
+}
+
+var srtTimeRe = regexp.MustCompile(`(\d{2}:\d{2}:\d{2}),(\d{3})`)
+
+// convertSRTToVTT converts SubRip (.srt) cues into browser-compatible WebVTT.
+func convertSRTToVTT(raw string) string {
+	text := strings.TrimPrefix(raw, "\uFEFF")
+	trimmed := strings.TrimSpace(text)
+	if strings.HasPrefix(trimmed, "WEBVTT") {
+		return text
+	}
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	text = srtTimeRe.ReplaceAllString(text, "$1.$2")
+	return "WEBVTT\n\n" + text
+}
+
+func (p *streamProxy) ServeSubtitle(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	entry, ok := p.lookup(r.URL.Query().Get("tok"))
+	if !ok {
+		http.Error(w, "unknown or expired subtitle token", http.StatusNotFound)
+		return
+	}
+
+	upReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, entry.targetURL, nil)
+	if err != nil {
+		http.Error(w, "invalid subtitle URL", http.StatusBadGateway)
+		return
+	}
+	applyUpstreamHeaders(upReq, entry)
+
+	resp, err := p.client.Do(upReq)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("subtitle fetch error: %v", err), http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		http.Error(w, fmt.Sprintf("subtitle upstream status %d", resp.StatusCode), http.StatusBadGateway)
+		return
+	}
+
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxSubtitleBytes))
+	if err != nil {
+		http.Error(w, "failed reading subtitle", http.StatusBadGateway)
+		return
+	}
+	vtt := convertSRTToVTT(string(raw))
+	w.Header().Set("Content-Type", "text/vtt; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, vtt)
+}

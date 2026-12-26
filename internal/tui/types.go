@@ -238,6 +238,7 @@ type SettingsState struct {
 	TrackingRemote             string
 	PrivateTrackingRemote      string
 	StartTab                   string
+	DefaultMode                string
 	VimKeys                    bool
 	DiscordPresence            bool
 	DiscordDisableAdult        bool

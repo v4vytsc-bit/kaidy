@@ -22,21 +22,27 @@ func EncodeKitty(img image.Image, imageID uint32, cols, rows int) (string, error
 	if imageID == 0 {
 		imageID = DefaultKittyImageID
 	}
-	if cols < 4 {
+	if cols < 2 {
 		cols = 22
 	}
-	if rows < 3 {
+	if rows < 2 {
 		rows = 14
 	}
 
-	// Scale to crisp high-DPI pixel dimensions (~14x28 px per cell, min 160x220).
+	// Scale to crisp high-DPI pixel dimensions (~14x28 px per cell).
 	pixW := cols * 14
 	pixH := rows * 28
-	if pixW < 160 {
+	if cols >= 12 && pixW < 160 {
 		pixW = 160
 	}
-	if pixH < 220 {
+	if rows >= 8 && pixH < 220 {
 		pixH = 220
+	}
+	if pixW < 56 {
+		pixW = 56
+	}
+	if pixH < 56 {
+		pixH = 56
 	}
 	resized := resizeImage(img, pixW, pixH)
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -15,6 +16,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/v4vytsc-bit/kaidy/internal"
 	"github.com/v4vytsc-bit/kaidy/internal/desktop"
+	"github.com/v4vytsc-bit/kaidy/internal/mui"
 	"github.com/v4vytsc-bit/kaidy/internal/theme"
 	"github.com/v4vytsc-bit/kaidy/internal/tui"
 	"golang.org/x/term"
@@ -224,17 +226,10 @@ func main() {
 
 	anime.Ep.ContinueLast = *continueLast
 
-	// Apply UI flags before -u so password prompt mode (terminal vs GTK) is correct.
-	if *rofiSelection {
-		userKaidyConfig.RofiSelection = true
-		// Show cover-art grid by default when launching -rofi unless explicitly disabled.
-		if !*noImagePreview && runtime.GOOS != "windows" {
-			userKaidyConfig.ImagePreview = true
-		}
-	}
-	if *noRofi || runtime.GOOS == "windows" {
-		userKaidyConfig.RofiSelection = false
-	}
+	// Apply configured DefaultMode and explicit CLI mode overrides before -u so password prompt mode is correct.
+	applyLaunchMode(&userKaidyConfig, cli, runtime.GOOS)
+	_ = rofiSelection
+	_ = noRofi
 	// `kaidy -u` is a CLI operation: always use the terminal for sudo when stdin is a TTY,
 	// even if RofiSelection is enabled in the config file.
 	if *updateScript {
@@ -391,6 +386,15 @@ func main() {
 	var pendingReturnView *tui.ViewSnapshot
 	var lastPlayView *tui.ViewSnapshot
 
+	// Local Web Streaming App (-web / DefaultMode=web): Anikoto-style streaming web app on localhost.
+	if userKaidyConfig.WebUI && directQuery == "" && !*addNewAnime {
+		if err := internal.RunWebUI(context.Background(), &userKaidyConfig, configFilePath, &user, &databaseAnimes, resolvedVersion(), cli.WebWindow); err != nil {
+			fmt.Fprintf(os.Stderr, "Error running Web UI (-web): %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+
 sessionLoop:
 	for {
 		anime = internal.Anime{}
@@ -463,7 +467,13 @@ sessionLoop:
 			returnSnap := pendingReturnView
 			pendingReturnView = nil
 			for !selectedPlay {
-				action, runErr := tui.RunWithSnapshot(bridge, returnSnap)
+				var action tui.ActionResult
+				var runErr error
+				if userKaidyConfig.ModernUI {
+					action, runErr = mui.Run(bridge)
+				} else {
+					action, runErr = tui.RunWithSnapshot(bridge, returnSnap)
+				}
 				returnSnap = nil
 				if runErr != nil {
 					internal.Log("Dashboard error: " + runErr.Error())

@@ -95,6 +95,9 @@ type KaidyConfig struct {
 	StartMenuIcon                bool   `config:"StartMenuIcon"`
 	UIScale                      string `config:"UIScale"`
 	StartTab                     string `config:"StartTab"`
+	DefaultMode                  string `config:"DefaultMode"`
+	ModernUI                     bool   `config:"-"`
+	WebUI                        bool   `config:"-"`
 }
 
 const (
@@ -173,6 +176,7 @@ func defaultConfigMap() map[string]string {
 		"StartMenuIcon":              "false",
 		"UIScale":                    "normal",
 		"StartTab":                   "watch",
+		"DefaultMode":                "tui",
 	}
 }
 
@@ -892,6 +896,45 @@ func PopulateConfig(configMap map[string]string) KaidyConfig {
 		config.MpvPlaybackStartTimeout = maxMpvPlaybackStartTimeout
 	}
 
+	if strings.TrimSpace(configMap["DefaultMode"]) == "" {
+		if config.RofiSelection {
+			config.DefaultMode = "rofi"
+		} else if config.ClassicTUI {
+			config.DefaultMode = "classic"
+		} else {
+			config.DefaultMode = "tui"
+		}
+	} else {
+		config.DefaultMode = NormalizeDefaultMode(config.DefaultMode)
+		switch config.DefaultMode {
+		case "mui":
+			config.ModernUI = true
+			config.WebUI = false
+			config.RofiSelection = false
+			config.ClassicTUI = false
+		case "web":
+			config.ModernUI = false
+			config.WebUI = true
+			config.RofiSelection = false
+			config.ClassicTUI = false
+		case "rofi":
+			config.ModernUI = false
+			config.WebUI = false
+			config.RofiSelection = true
+			config.ClassicTUI = false
+		case "classic":
+			config.ModernUI = false
+			config.WebUI = false
+			config.RofiSelection = false
+			config.ClassicTUI = true
+		default:
+			config.ModernUI = false
+			config.WebUI = false
+			config.RofiSelection = false
+			config.ClassicTUI = false
+		}
+	}
+
 	return config
 }
 
@@ -963,6 +1006,22 @@ func NormalizeUIScale(value string) string {
 		return "large"
 	default:
 		return "normal"
+	}
+}
+
+// NormalizeDefaultMode normalizes DefaultMode into "tui", "mui", "web", "rofi", or "classic".
+func NormalizeDefaultMode(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "mui", "modern":
+		return "mui"
+	case "web", "webui":
+		return "web"
+	case "rofi":
+		return "rofi"
+	case "classic":
+		return "classic"
+	default:
+		return "tui"
 	}
 }
 

@@ -1,0 +1,662 @@
+package webui
+
+import (
+	"context"
+	"embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/v4vytsc-bit/kaidy/internal/downloader"
+	"github.com/v4vytsc-bit/kaidy/internal/tui"
+)
+
+//go:embed assets/*
+var embeddedAssets embed.FS
+
+// Options configures the local Web Streaming UI server.
+type Options struct {
+	WindowMode string // "app", "browser", or "none"
+	Addr       string // optional bind address; defaults to "127.0.0.1:0"
+	HTTPClient *http.Client
+	OnReady    func(url string)
+}
+
+// Server serves Kaidy's embedded Anikoto-style streaming web app and local HLS/MP4 proxy on localhost.
+type Server struct {
+	backend    Backend
+	proxy      *streamProxy
+	mux        *http.ServeMux
+	httpSrv    *http.Server
+	baseURL    string
+	shutdownCh chan struct{}
+	closeOnce  sync.Once
+}
+
+// NewServer creates a ready-to-serve Web UI server bound to backend.
+func NewServer(backend Backend, client *http.Client) (*Server, error) {
+	if backend == nil {
+		return nil, fmt.Errorf("nil webui backend")
+	}
+	s := &Server{
+		backend:    backend,
+		proxy:      newStreamProxy(client),
+		mux:        http.NewServeMux(),
+		shutdownCh: make(chan struct{}),
+	}
+	if err := s.registerRoutes(); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// Handler exposes the HTTP handler for unit tests.
+func (s *Server) Handler() http.Handler {
+	return s.mux
+}
+
+func (s *Server) registerRoutes() error {
+	subFS, err := fs.Sub(embeddedAssets, "assets")
+	if err != nil {
+		return err
+	}
+	fileSrv := http.FileServer(http.FS(subFS))
+
+	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		fileSrv.ServeHTTP(w, r)
+	})
+
+	s.mux.HandleFunc("/api/bootstrap", s.handleBootstrap)
+	s.mux.HandleFunc("/api/home", s.handleHome)
+	s.mux.HandleFunc("/api/search", s.handleSearch)
+	s.mux.HandleFunc("/api/library", s.handleLibrary)
+	s.mux.HandleFunc("/api/anime/details", s.handleAnimeDetails)
+	s.mux.HandleFunc("/api/stream/resolve", s.guardPOST(s.handleResolveStream))
+	s.mux.HandleFunc("/api/aniskip", s.handleAniSkip)
+	s.mux.HandleFunc("/api/play/external", s.guardPOST(s.handlePlayExternal))
+	s.mux.HandleFunc("/api/progress", s.guardPOST(s.handleUpdateProgress))
+	s.mux.HandleFunc("/api/tracker/entry", s.guardPOST(s.handleSaveTrackerEntry))
+	s.mux.HandleFunc("/api/presence", s.guardPOST(s.handlePresence))
+	s.mux.HandleFunc("/api/downloads", s.handleDownloads)
+	s.mux.HandleFunc("/api/downloads/queue", s.guardPOST(s.handleQueueDownload))
+	s.mux.HandleFunc("/api/downloads/action", s.guardPOST(s.handleDownloadAction))
+	s.mux.HandleFunc("/api/settings", s.handleSettings)
+	s.mux.HandleFunc("/api/shutdown", s.guardPOST(s.handleShutdown))
+
+	s.mux.HandleFunc("/api/proxy/media", s.proxy.ServeMedia)
+	s.mux.HandleFunc("/api/proxy/sub", s.proxy.ServeSubtitle)
+	return nil
+}
+
+func (s *Server) guardPOST(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSONError(w, http.StatusMethodNotAllowed, "POST required")
+			return
+		}
+		if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" && !isLoopbackOrigin(origin) {
+			writeJSONError(w, http.StatusForbidden, "cross-origin request blocked")
+			return
+		}
+		next(w, r)
+	}
+}
+
+func isLoopbackOrigin(origin string) bool {
+	lower := strings.ToLower(strings.TrimSpace(origin))
+	return strings.HasPrefix(lower, "http://127.0.0.1:") ||
+		strings.HasPrefix(lower, "http://localhost:") ||
+		lower == "http://127.0.0.1" ||
+		lower == "http://localhost"
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func writeJSONError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+func decodeJSONBody(r *http.Request, dst any) error {
+	defer r.Body.Close()
+	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
+	return dec.Decode(dst)
+}
+
+func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
+	settings := s.backend.LoadSettings()
+	contItem, contEp, hasCont := s.backend.ContinueLast()
+	var contPayload any
+	if hasCont && contItem != nil {
+		contPayload = map[string]any{
+			"anime":   contItem,
+			"episode": contEp,
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"version":         s.backend.Version(),
+		"availableUpdate": s.backend.AvailableUpdate(),
+		"privateMode":     s.backend.PrivateMode(),
+		"settings":        settings,
+		"themes":          s.backend.AllThemes(),
+		"sources":         s.backend.LoadSources(),
+		"continueLast":    contPayload,
+	})
+}
+
+func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 14*time.Second)
+	defer cancel()
+
+	var (
+		wg        sync.WaitGroup
+		recSource string
+		trending  []tui.AnimeItem
+		lib       tui.LibrarySnapshot
+	)
+
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		recSource, trending = s.backend.Recommendations(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		lib = s.backend.LoadLibrary()
+	}()
+	wg.Wait()
+
+	spotlight := trending
+	if len(spotlight) > 6 {
+		spotlight = spotlight[:6]
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"sourceLabel":      recSource,
+		"spotlight":        spotlight,
+		"trending":         trending,
+		"continueWatching": lib.Watching,
+		"libraryCounts": map[string]int{
+			"watching":   len(lib.Watching),
+			"planning":   len(lib.Planning),
+			"completed":  len(lib.Completed),
+			"paused":     len(lib.Paused),
+			"dropped":    len(lib.Dropped),
+			"rewatching": len(lib.Rewatching),
+		},
+	})
+}
+
+func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if q == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"items": []tui.AnimeItem{}, "mode": "anilist"})
+		return
+	}
+	mode := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("mode")))
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+
+	var (
+		items []tui.AnimeItem
+		err   error
+	)
+	if mode == "providers" {
+		audio := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("audio")))
+		if audio != "dub" {
+			audio = "sub"
+		}
+		items, err = s.backend.SearchProviders(ctx, q, audio)
+	} else {
+		mode = "anilist"
+		items, err = s.backend.SearchTracked(ctx, q)
+	}
+	if err != nil {
+		writeJSONError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	if items == nil {
+		items = []tui.AnimeItem{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"items": items,
+		"mode":  mode,
+		"query": q,
+	})
+}
+
+func (s *Server) handleLibrary(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.backend.LoadLibrary())
+}
+
+func (s *Server) handleAnimeDetails(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	anilistID, _ := strconv.Atoi(strings.TrimSpace(q.Get("anilistId")))
+	malID, _ := strconv.Atoi(strings.TrimSpace(q.Get("malId")))
+	item := tui.AnimeItem{
+		ID:           strings.TrimSpace(q.Get("id")),
+		Title:        strings.TrimSpace(q.Get("title")),
+		EnglishTitle: strings.TrimSpace(q.Get("englishTitle")),
+		RomajiTitle:  strings.TrimSpace(q.Get("romajiTitle")),
+		ProviderID:   strings.TrimSpace(q.Get("providerId")),
+		ProviderName: strings.TrimSpace(q.Get("providerName")),
+		CoverURL:     strings.TrimSpace(q.Get("coverUrl")),
+		AnilistID:    anilistID,
+		MalID:        malID,
+	}
+	if item.Title == "" && item.EnglishTitle == "" && item.RomajiTitle == "" && item.AnilistID == 0 && item.ProviderID == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing anime identifier or title")
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+
+	var (
+		wg       sync.WaitGroup
+		details  tui.AnimeItem
+		detErr   error
+		subEps   []tui.EpisodeItem
+		dubEps   []tui.EpisodeItem
+		provID   string
+		provName string
+		epErr    error
+	)
+
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		details, detErr = s.backend.FetchDetails(ctx, item)
+	}()
+	go func() {
+		defer wg.Done()
+		subEps, dubEps, provID, provName, epErr = s.backend.FetchEpisodes(ctx, item)
+	}()
+	wg.Wait()
+
+	if detErr != nil {
+		details = item
+	}
+	if provID != "" {
+		details.ProviderID = provID
+	}
+	if provName != "" {
+		details.ProviderName = provName
+	}
+	if subEps == nil {
+		subEps = []tui.EpisodeItem{}
+	}
+	if dubEps == nil {
+		dubEps = []tui.EpisodeItem{}
+	}
+	epErrStr := ""
+	if epErr != nil {
+		epErrStr = epErr.Error()
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"anime":         details,
+		"subEpisodes":   subEps,
+		"dubEpisodes":   dubEps,
+		"providerId":    details.ProviderID,
+		"providerName":  details.ProviderName,
+		"episodesError": epErrStr,
+	})
+}
+
+func (s *Server) handleResolveStream(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Anime   tui.AnimeItem `json:"anime"`
+		Episode int           `json:"episode"`
+		Mode    string        `json:"mode"`
+		Quality string        `json:"quality"`
+	}
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if req.Episode < 1 {
+		req.Episode = 1
+	}
+	if req.Mode != "dub" {
+		req.Mode = "sub"
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	defer cancel()
+
+	resolved, err := s.backend.ResolveEpisodePlayback(ctx, req.Anime, req.Episode, req.Mode, req.Quality)
+	if err != nil {
+		writeJSONError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+
+	type proxiedStream struct {
+		Label       string `json:"label"`
+		StreamURL   string `json:"streamUrl"`
+		SubtitleURL string `json:"subtitleUrl,omitempty"`
+		IsHLS       bool   `json:"isHls"`
+	}
+	proxied := make([]proxiedStream, 0, len(resolved.Streams))
+	for _, st := range resolved.Streams {
+		mediaTok := s.proxy.Register(st.URL, st.Referrer, defaultProxyUA)
+		subProxy := ""
+		if strings.TrimSpace(st.SubtitleURL) != "" {
+			subTok := s.proxy.Register(st.SubtitleURL, st.Referrer, defaultProxyUA)
+			subProxy = "/api/proxy/sub?tok=" + subTok
+		}
+		proxied = append(proxied, proxiedStream{
+			Label:       st.Label,
+			StreamURL:   "/api/proxy/media?tok=" + mediaTok,
+			SubtitleURL: subProxy,
+			IsHLS:       st.IsHLS,
+		})
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"providerId":   resolved.ProviderID,
+		"providerName": resolved.ProviderName,
+		"mode":         resolved.Mode,
+		"episode":      resolved.Episode,
+		"selectedIdx":  resolved.SelectedIdx,
+		"streams":      proxied,
+	})
+}
+
+func (s *Server) handleAniSkip(w http.ResponseWriter, r *http.Request) {
+	malID, _ := strconv.Atoi(r.URL.Query().Get("malId"))
+	anilistID, _ := strconv.Atoi(r.URL.Query().Get("anilistId"))
+	ep, _ := strconv.Atoi(r.URL.Query().Get("episode"))
+	if ep < 1 {
+		writeJSON(w, http.StatusOK, SkipTimes{})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 7*time.Second)
+	defer cancel()
+	writeJSON(w, http.StatusOK, s.backend.FetchAniSkip(ctx, malID, anilistID, ep))
+}
+
+func (s *Server) handlePlayExternal(w http.ResponseWriter, r *http.Request) {
+	var req PlayExternalRequest
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if req.Episode < 1 {
+		req.Episode = 1
+	}
+	if req.Mode != "dub" {
+		req.Mode = "sub"
+	}
+	playerName, err := s.backend.LaunchExternalPlayer(req)
+	if err != nil {
+		writeJSONError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":     true,
+		"player": playerName,
+	})
+}
+
+func (s *Server) handleUpdateProgress(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Anime    tui.AnimeItem `json:"anime"`
+		Progress int           `json:"progress"`
+	}
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	if err := s.backend.UpdateProgress(ctx, req.Anime, req.Progress); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "progress": req.Progress})
+}
+
+func (s *Server) handleSaveTrackerEntry(w http.ResponseWriter, r *http.Request) {
+	var req tui.TrackerEntryUpdate
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	if err := s.backend.SaveTrackerEntry(ctx, req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handlePresence(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Active    bool   `json:"active"`
+		Title     string `json:"title"`
+		Episode   int    `json:"episode"`
+		Total     int    `json:"total"`
+		CoverURL  string `json:"coverUrl"`
+		AnilistID int    `json:"anilistId"`
+		MalID     int    `json:"malId"`
+	}
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if req.Active {
+		s.backend.UpdateWatchingPresence(req.Title, req.Episode, req.Total, req.CoverURL, req.AnilistID, req.MalID)
+	} else {
+		s.backend.ClearWatchingPresence()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleDownloads(w http.ResponseWriter, r *http.Request) {
+	dm := s.backend.DownloadManager()
+	var jobs []downloader.JobSnapshot
+	if dm != nil {
+		jobs = dm.Snapshots()
+	}
+	if jobs == nil {
+		jobs = []downloader.JobSnapshot{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"jobs":        jobs,
+		"downloadDir": s.backend.LoadSettings().DownloadDir,
+	})
+}
+
+func (s *Server) handleQueueDownload(w http.ResponseWriter, r *http.Request) {
+	dm := s.backend.DownloadManager()
+	if dm == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "download manager unavailable")
+		return
+	}
+	var req downloader.JobRequest
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid download request")
+		return
+	}
+	if req.EpisodeNumber < 1 {
+		req.EpisodeNumber = 1
+	}
+	if strings.TrimSpace(req.EpisodeLabel) == "" {
+		req.EpisodeLabel = strconv.Itoa(req.EpisodeNumber)
+	}
+	if req.Mode != "dub" {
+		req.Mode = "sub"
+	}
+	id := dm.Enqueue(req)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id})
+}
+
+func (s *Server) handleDownloadAction(w http.ResponseWriter, r *http.Request) {
+	dm := s.backend.DownloadManager()
+	if dm == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "download manager unavailable")
+		return
+	}
+	var req struct {
+		Action string `json:"action"` // "pause", "cancel", "clear"
+		ID     int    `json:"id"`
+	}
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid action request")
+		return
+	}
+	switch strings.ToLower(strings.TrimSpace(req.Action)) {
+	case "pause", "resume", "toggle":
+		dm.PauseToggle(req.ID)
+	case "cancel":
+		dm.Cancel(req.ID)
+	case "clear":
+		dm.ClearFinished()
+	default:
+		writeJSONError(w, http.StatusBadRequest, "unknown download action")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "jobs": dm.Snapshots()})
+}
+
+func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, http.StatusOK, map[string]any{
+			"settings": s.backend.LoadSettings(),
+			"themes":   s.backend.AllThemes(),
+		})
+	case http.MethodPost:
+		if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" && !isLoopbackOrigin(origin) {
+			writeJSONError(w, http.StatusForbidden, "cross-origin request blocked")
+			return
+		}
+		var next tui.SettingsState
+		if err := decodeJSONBody(r, &next); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "invalid settings payload")
+			return
+		}
+		err := s.backend.SaveSettings(next)
+		saved := s.backend.LoadSettings()
+		if err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":       true,
+				"notice":   err.Error(),
+				"settings": saved,
+			})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":       true,
+			"settings": saved,
+		})
+	default:
+		writeJSONError(w, http.StatusMethodNotAllowed, "GET or POST required")
+	}
+}
+
+func (s *Server) handleShutdown(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	s.closeOnce.Do(func() {
+		close(s.shutdownCh)
+	})
+}
+
+// Run binds localhost, launches the chosen window mode, and serves until closed or interrupted.
+func Run(ctx context.Context, backend Backend, opts Options) error {
+	srv, err := NewServer(backend, opts.HTTPClient)
+	if err != nil {
+		return err
+	}
+
+	addr := strings.TrimSpace(opts.Addr)
+	if addr == "" {
+		addr = "127.0.0.1:0"
+	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return fmt.Errorf("start Web UI listener: %w", err)
+	}
+	srv.baseURL = "http://" + ln.Addr().String()
+	srv.httpSrv = &http.Server{
+		Handler:           srv.mux,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	serveErrCh := make(chan error, 1)
+	go func() {
+		if sErr := srv.httpSrv.Serve(ln); sErr != nil && !errors.Is(sErr, http.ErrServerClosed) {
+			serveErrCh <- sErr
+		}
+		close(serveErrCh)
+	}()
+
+	if opts.OnReady != nil {
+		opts.OnReady(srv.baseURL)
+	}
+
+	windowMode := strings.ToLower(strings.TrimSpace(opts.WindowMode))
+	if windowMode == "" {
+		windowMode = "app"
+	}
+	cmd, openedVia, openErr := OpenWindow(srv.baseURL, windowMode)
+	if openErr != nil {
+		fmt.Fprintf(os.Stderr, "Kaidy Web UI (-web) running at %s (open manually: %v)\n", srv.baseURL, openErr)
+	} else {
+		fmt.Printf("Kaidy Web UI (-web) running at %s [%s]\nPress Ctrl+C in this terminal to stop.\n", srv.baseURL, openedVia)
+	}
+
+	winClosedCh := make(chan struct{})
+	if cmd != nil {
+		startedAt := time.Now()
+		go func() {
+			_ = cmd.Wait()
+			if time.Since(startedAt) > 2*time.Second {
+				close(winClosedCh)
+			}
+		}()
+	}
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(sigCh)
+
+	select {
+	case <-ctx.Done():
+	case <-sigCh:
+	case <-srv.shutdownCh:
+	case <-winClosedCh:
+	case err := <-serveErrCh:
+		if err != nil {
+			return err
+		}
+	}
+
+	backend.ClearWatchingPresence()
+	shutCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_ = srv.httpSrv.Shutdown(shutCtx)
+	return nil
+}

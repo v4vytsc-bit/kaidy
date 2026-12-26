@@ -1490,6 +1490,19 @@ var settingsRows = []settingRow{
 		step:        func(s *SettingsState, dir int) { s.StartTab = cycleOption(s.StartTab, []string{"watch", "library"}, dir, "watch") },
 	},
 	{
+		label:       "Default Launch Mode",
+		category:    "Appearance",
+		description: "Interface opened when running kaidy with no mode flag: tui (dashboard), mui (modern terminal UI), web (local streaming web app), rofi (launcher), or classic (compact list). Override anytime with -tui, -mui, -web, -rofi, or -classic.",
+		hint:        "← / → or Enter to switch (tui / mui / web / rofi / classic)",
+		value:       func(s SettingsState) string { return normalizeSettingsDefaultMode(s.DefaultMode) },
+		apply: func(s *SettingsState) {
+			s.DefaultMode = cycleOption(normalizeSettingsDefaultMode(s.DefaultMode), []string{"tui", "mui", "web", "rofi", "classic"}, 1, "tui")
+		},
+		step: func(s *SettingsState, dir int) {
+			s.DefaultMode = cycleOption(normalizeSettingsDefaultMode(s.DefaultMode), []string{"tui", "mui", "web", "rofi", "classic"}, dir, "tui")
+		},
+	},
+	{
 		label:       "Cover Image Protocol",
 		category:    "Appearance",
 		description: "Selects how anime cover art renders inside the terminal (auto picks best supported protocol).",
@@ -3142,6 +3155,21 @@ func defaultString(s, fallback string) string {
 
 func normalizeSettingsUIScale(v string) string {
 	return theme.NormalizeScale(v)
+}
+
+func normalizeSettingsDefaultMode(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "mui", "modern":
+		return "mui"
+	case "web", "webui":
+		return "web"
+	case "rofi":
+		return "rofi"
+	case "classic":
+		return "classic"
+	default:
+		return "tui"
+	}
 }
 
 func normalizeSettingsMetadataSource(v string) string {

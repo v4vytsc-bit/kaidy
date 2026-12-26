@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kaidy — Anime Stream</title>
+  <link rel="icon" href="./kaidy.png" type="image/png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" />
+  <link rel="stylesheet" href="./styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="top-left">
+        <button class="brand-btn" id="brand-home" type="button">
+          <img src="./kaidy.png" alt="Kaidy" width="30" height="30" />
+          <span class="brand-name">kaidy</span>
+          <span class="ver-pill" id="ver-pill">v1.1.22</span>
+        </button>
+        <nav class="main-nav" aria-label="Primary">
+          <button class="nav-pill active" data-view="home" type="button">Home</button>
+          <button class="nav-pill" data-view="library" type="button">Library</button>
+          <button class="nav-pill" data-view="downloads" type="button">Downloads</button>
+          <button class="nav-pill" data-view="settings" type="button">Settings</button>
+        </nav>
+      </div>
+
+      <form class="search-form" id="search-form">
+        <input id="search-input" type="search" placeholder="Search anime..." autocomplete="off" />
+        <button class="src-toggle" id="search-mode-btn" type="button" title="Toggle AniList vs direct 10-provider stack">AniList</button>
+        <button class="search-go" type="submit" aria-label="Search">Search</button>
+      </form>
+
+      <div class="top-right">
+        <span class="priv-pill" id="private-pill" hidden>PRIVATE -nh</span>
+        <button class="chip-btn" id="quick-theme-btn" type="button" title="Cycle Kaidy theme">◆ <span id="quick-theme-name">kaizen</span></button>
+        <button class="chip-btn danger" id="quit-btn" type="button" title="Stop Kaidy Web server">Quit</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell">
+    <!-- HOME VIEW (Anikoto Spotlight + Continue Watching + Trending Grid + Top Airing Sidebar) -->
+    <section class="view active" id="view-home">
+      <div class="spotlight" id="spotlight-wrap">
+        <div class="spotlight-skeleton">Loading Spotlight...</div>
+      </div>
+
+      <div class="shelf-block" id="continue-section" hidden>
+        <div class="shelf-head">
+          <h2>Continue Watching</h2>
+          <button class="link-btn" data-jump="library" type="button">View Library →</button>
+        </div>
+        <div class="h-scroll-row" id="continue-row"></div>
+      </div>
+
+      <div class="home-columns">
+        <div class="home-main">
+          <div class="shelf-head">
+            <h2 id="main-grid-title">Trending Now</h2>
+            <div class="shelf-actions">
+              <button class="mini-pill" id="clear-search-btn" type="button" hidden>← Back to Trending</button>
+            </div>
+          </div>
+          <div class="poster-grid" id="home-grid"></div>
+        </div>
+
+        <aside class="home-sidebar">
+          <div class="sidebar-card">
+            <div class="sidebar-head">
+              <h3 id="sidebar-title">Top Airing</h3>
+              <div class="seg-btns">
+                <button class="seg active" data-side="airing" type="button">Top</button>
+                <button class="seg" data-side="watching" type="button">Watching</button>
+              </div>
+            </div>
+            <div class="ranked-list" id="ranked-list"></div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- WATCH VIEW (Anikoto Streaming Theater + Episode Grid + Info + Related) -->
+    <section class="view" id="view-watch">
+      <div class="watch-crumbs">
+        <button class="chip-btn" id="watch-back-btn" type="button">← Back</button>
+        <span class="crumb-title" id="watch-crumb-title">Loading...</span>
+        <span class="source-pill" id="watch-provider-pill">Auto Stack</span>
+      </div>
+
+      <div class="watch-theater">
+        <div class="player-column">
+          <div class="player-stage">
+            <video id="video-player" controls playsinline crossorigin="anonymous"></video>
+            <div class="player-overlay" id="player-overlay">
+              <div class="spinner"></div>
+              <span id="player-status">Resolving best stream...</span>
+            </div>
+            <button class="skip-btn" id="skip-btn" type="button" hidden>Skip Intro →</button>
+          </div>
+
+          <div class="player-toolbar">
+            <div class="tb-group">
+              <button class="tb-btn" id="ep-prev-btn" type="button">‹ Prev</button>
+              <button class="tb-btn" id="ep-next-btn" type="button">Next ›</button>
+              <label class="toggle-chip"><input type="checkbox" id="opt-autonext" checked /> Auto Next</label>
+              <label class="toggle-chip"><input type="checkbox" id="opt-autoskip" checked /> Auto Skip</label>
+            </div>
+            <div class="tb-group">
+              <button class="tb-btn accent" id="open-mpv-btn" type="button">▶ Open in MPV</button>
+              <button class="tb-btn" id="download-ep-btn" type="button">⬇ Download</button>
+              <button class="tb-btn" id="mark-watched-btn" type="button">✓ Mark Watched</button>
+            </div>
+          </div>
+
+          <div class="server-bar">
+            <div class="server-row">
+              <span class="srv-label">Audio</span>
+              <div class="pill-row" id="audio-pills">
+                <button class="pill active" data-audio="sub" type="button">SUB (0)</button>
+                <button class="pill" data-audio="dub" type="button">DUB (0)</button>
+              </div>
+            </div>
+            <div class="server-row">
+              <span class="srv-label">Server</span>
+              <div class="pill-row" id="server-pills">
+                <span class="muted">Select an episode to load servers</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <aside class="episodes-panel">
+          <div class="ep-panel-head">
+            <h3>Episodes</h3>
+            <div class="ep-controls">
+              <select id="ep-range-select" aria-label="Episode range"></select>
+              <input id="ep-filter-input" type="search" placeholder="Ep #" aria-label="Filter episode number" />
+            </div>
+          </div>
+          <div class="ep-grid" id="ep-grid"></div>
+        </aside>
+      </div>
+
+      <div class="watch-details-card" id="watch-details-card"></div>
+
+      <div class="shelf-block" id="related-section" hidden>
+        <div class="shelf-head">
+          <h2>Related Seasons &amp; Sequels</h2>
+        </div>
+        <div class="h-scroll-row" id="related-row"></div>
+      </div>
+    </section>
+
+    <!-- LIBRARY VIEW -->
+    <section class="view" id="view-library">
+      <div class="shelf-head wrap">
+        <div class="pill-row" id="lib-cat-pills"></div>
+        <input class="inline-search" id="lib-filter-input" type="search" placeholder="Filter library..." />
+      </div>
+      <div class="poster-grid wide" id="library-grid"></div>
+    </section>
+
+    <!-- DOWNLOADS VIEW -->
+    <section class="view" id="view-downloads">
+      <div class="shelf-head wrap">
+        <div>
+          <h2>Downloads</h2>
+          <p class="muted small" id="dl-dir-label"></p>
+        </div>
+        <button class="chip-btn" id="dl-clear-btn" type="button">Clear Finished</button>
+      </div>
+      <div class="dl-list" id="downloads-list"></div>
+    </section>
+
+    <!-- SETTINGS VIEW -->
+    <section class="view" id="view-settings">
+      <div class="settings-layout">
+        <div class="settings-card">
+          <div class="shelf-head wrap">
+            <div>
+              <h2>18 Kaidy Themes</h2>
+              <p class="muted small">Tap any palette to retheme Kaidy live and save to <code>kaidy.conf</code>.</p>
+            </div>
+          </div>
+          <div class="theme-grid" id="settings-theme-grid"></div>
+        </div>
+
+        <div class="settings-card">
+          <h2>Preferences</h2>
+          <div class="prefs-form" id="prefs-form"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

@@ -1,0 +1,181 @@
+package webui
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/v4vytsc-bit/kaidy/internal/downloader"
+	"github.com/v4vytsc-bit/kaidy/internal/tui"
+)
+
+type mockWebBackend struct {
+	upstreamURL string
+	subURL      string
+	settings    tui.SettingsState
+	dm          *downloader.Manager
+}
+
+func (m *mockWebBackend) LoadLibrary() tui.LibrarySnapshot {
+	return tui.LibrarySnapshot{
+		Watching: []tui.AnimeItem{{Title: "Frieren", AnilistID: 154587, Progress: 12, TotalEpisodes: 28}},
+	}
+}
+func (m *mockWebBackend) Recommendations(context.Context) (string, []tui.AnimeItem) {
+	return "AniList Trending", []tui.AnimeItem{{Title: "Frieren", AnilistID: 154587, TotalEpisodes: 28, CommunityScore: 9.0}}
+}
+func (m *mockWebBackend) SearchTracked(context.Context, string) ([]tui.AnimeItem, error) {
+	return []tui.AnimeItem{{Title: "Frieren", AnilistID: 154587}}, nil
+}
+func (m *mockWebBackend) SearchProviders(context.Context, string, string) ([]tui.AnimeItem, error) {
+	return []tui.AnimeItem{{Title: "Frieren", ProviderID: "anikoto:frieren"}}, nil
+}
+func (m *mockWebBackend) FetchEpisodes(context.Context, tui.AnimeItem) ([]tui.EpisodeItem, []tui.EpisodeItem, string, string, error) {
+	return []tui.EpisodeItem{{Number: 1, Label: "1", Mode: "sub"}}, nil, "anikoto:frieren", "anikoto", nil
+}
+func (m *mockWebBackend) FetchDetails(_ context.Context, item tui.AnimeItem) (tui.AnimeItem, error) {
+	return item, nil
+}
+func (m *mockWebBackend) ResolveEpisodePlayback(context.Context, tui.AnimeItem, int, string, string) (ResolvedPlayback, error) {
+	return ResolvedPlayback{
+		ProviderID:   "anikoto:frieren",
+		ProviderName: "anikoto",
+		Mode:         "sub",
+		Episode:      1,
+		SelectedIdx:  0,
+		Streams: []StreamOption{{
+			Label:       "anikoto · 1080p (HLS)",
+			URL:         m.upstreamURL,
+			Referrer:    "https://anikoto.example/",
+			SubtitleURL: m.subURL,
+			IsHLS:       true,
+		}},
+	}, nil
+}
+func (m *mockWebBackend) FetchAniSkip(context.Context, int, int, int) SkipTimes {
+	return SkipTimes{Op: &SkipInterval{Start: 85, End: 175}}
+}
+func (m *mockWebBackend) LaunchExternalPlayer(PlayExternalRequest) (string, error) { return "mpv", nil }
+func (m *mockWebBackend) UpdateProgress(context.Context, tui.AnimeItem, int) error { return nil }
+func (m *mockWebBackend) SaveTrackerEntry(context.Context, tui.TrackerEntryUpdate) error {
+	return nil
+}
+func (m *mockWebBackend) UpdateWatchingPresence(string, int, int, string, int, int) {}
+func (m *mockWebBackend) ClearWatchingPresence()                                    {}
+func (m *mockWebBackend) ContinueLast() (*tui.AnimeItem, int, bool)                 { return nil, 0, false }
+func (m *mockWebBackend) LoadSettings() tui.SettingsState                           { return m.settings }
+func (m *mockWebBackend) SaveSettings(s tui.SettingsState) error {
+	m.settings = s
+	return nil
+}
+func (m *mockWebBackend) LoadSources() tui.SourcesState        { return tui.SourcesState{} }
+func (m *mockWebBackend) DownloadManager() *downloader.Manager { return m.dm }
+func (m *mockWebBackend) AllThemes() []ThemePalette {
+	return []ThemePalette{{Name: "kaizen", Mode: "dark", Bg: "#0f1018", Accent: "#9b6dff"}}
+}
+func (m *mockWebBackend) Version() string         { return "1.1.22" }
+func (m *mockWebBackend) AvailableUpdate() string { return "" }
+func (m *mockWebBackend) PrivateMode() bool       { return false }
+
+func TestWebUIServerHLSProxySubtitleAndCSRF(t *testing.T) {
+	// Mock upstream media + subtitle server verifying Referer header forwarding.
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/playlist.m3u8":
+			if r.Header.Get("Referer") != "https://anikoto.example/" {
+				http.Error(w, "missing referer", http.StatusForbidden)
+				return
+			}
+			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+			_, _ = w.Write([]byte("#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin\"\n#EXTINF:6.0,\nseg01.ts\n"))
+		case "/seg01.ts":
+			w.Header().Set("Content-Type", "video/mp2t")
+			_, _ = w.Write([]byte("SEGMENT_BYTES"))
+		case "/subs.srt":
+			_, _ = w.Write([]byte("1\r\n00:00:01,000 --> 00:00:03,500\r\nHello Frieren!\r\n"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer up.Close()
+
+	dm := downloader.NewManager(downloader.Options{BaseDir: t.TempDir()})
+	defer dm.Close()
+
+	backend := &mockWebBackend{
+		upstreamURL: up.URL + "/playlist.m3u8",
+		subURL:      up.URL + "/subs.srt",
+		settings:    tui.SettingsState{Theme: "kaizen", DefaultMode: "web"},
+		dm:          dm,
+	}
+
+	srv, err := NewServer(backend, up.Client())
+	if err != nil {
+		t.Fatalf("NewServer failed: %v", err)
+	}
+	h := srv.Handler()
+
+	// 1. Embedded assets serve cleanly.
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Kaidy — Anime Stream") {
+		t.Fatalf("GET /: status=%d bodyLen=%d", rec.Code, rec.Body.Len())
+	}
+
+	// 2. Cross-origin POST is rejected (CSRF protection).
+	csrfReq := httptest.NewRequest(http.MethodPost, "/api/stream/resolve", strings.NewReader(`{}`))
+	csrfReq.Header.Set("Origin", "https://evil.example")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, csrfReq)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for cross-origin POST, got %d", rec.Code)
+	}
+
+	// 3. Unregistered proxy token returns 404 (no open SSRF).
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/proxy/media?tok=invalid", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for unknown proxy token, got %d", rec.Code)
+	}
+
+	// 4. Resolve stream -> proxied HLS manifest rewrites key + segment URLs & forwards Referer.
+	body := bytes.NewBufferString(`{"anime":{"Title":"Frieren"},"episode":1,"mode":"sub"}`)
+	resReq := httptest.NewRequest(http.MethodPost, "/api/stream/resolve", body)
+	resReq.Header.Set("Origin", "http://127.0.0.1:9999")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, resReq)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("resolve failed: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var resolved struct {
+		Streams []struct {
+			StreamURL   string `json:"streamUrl"`
+			SubtitleURL string `json:"subtitleUrl"`
+		} `json:"streams"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resolved); err != nil || len(resolved.Streams) != 1 {
+		t.Fatalf("bad resolve response: err=%v body=%s", err, rec.Body.String())
+	}
+
+	// Fetch proxied HLS playlist.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, resolved.Streams[0].StreamURL, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("proxied playlist failed: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	pl := rec.Body.String()
+	if !strings.Contains(pl, `URI="/api/proxy/media?tok=`) || strings.Contains(pl, "seg01.ts") {
+		t.Fatalf("expected HLS playlist URIs rewritten to proxy, got:\n%s", pl)
+	}
+
+	// Fetch proxied SRT subtitle -> converted cleanly to WEBVTT.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, resolved.Streams[0].SubtitleURL, nil))
+	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Body.String(), "WEBVTT") || !strings.Contains(rec.Body.String(), "00:00:01.000 --> 00:00:03.500") {
+		t.Fatalf("expected SRT->VTT subtitle, got status=%d body=%q", rec.Code, rec.Body.String())
+	}
+}

@@ -23,7 +23,7 @@ import (
 
 const (
 	maxCoverBytes     = 8 << 20 // 8 MiB
-	defaultMaxEntries = 64
+	defaultMaxEntries = 192
 )
 
 // RenderedCover holds the ready-to-display cover string and metadata.
@@ -61,8 +61,8 @@ func NewRenderer(cacheDir string, client *http.Client) *Renderer {
 	}
 }
 
-func (r *Renderer) cacheKey(url string, proto Protocol, cols, rows int) string {
-	return fmt.Sprintf("%s|%s|%dx%d", url, proto, cols, rows)
+func (r *Renderer) cacheKey(url string, proto Protocol, cols, rows int, imageID uint32) string {
+	return fmt.Sprintf("%s|%s|%dx%d|%d", url, proto, cols, rows, imageID)
 }
 
 func (r *Renderer) getCached(key string) (RenderedCover, bool) {
@@ -89,9 +89,17 @@ func (r *Renderer) putCached(key string, val RenderedCover) {
 	r.cache[key] = val
 }
 
-// RenderURL downloads (or loads from disk cache) and encodes imgURL for proto.
+// RenderURL downloads (or loads from disk cache) and encodes imgURL for proto using DefaultKittyImageID.
 func (r *Renderer) RenderURL(ctx context.Context, imgURL string, proto Protocol, cols, rows int) (RenderedCover, error) {
+	return r.RenderURLWithID(ctx, imgURL, proto, cols, rows, DefaultKittyImageID)
+}
+
+// RenderURLWithID downloads (or loads from disk cache) and encodes imgURL for proto into a specific Kitty image slot.
+func (r *Renderer) RenderURLWithID(ctx context.Context, imgURL string, proto Protocol, cols, rows int, imageID uint32) (RenderedCover, error) {
 	imgURL = strings.TrimSpace(imgURL)
+	if imageID == 0 {
+		imageID = DefaultKittyImageID
+	}
 	if proto == ProtocolOff {
 		return RenderedCover{URL: imgURL, Protocol: ProtocolOff}, nil
 	}
@@ -104,14 +112,14 @@ func (r *Renderer) RenderURL(ctx context.Context, imgURL string, proto Protocol,
 			Rows:     rows,
 		}, nil
 	}
-	if cols < 6 {
+	if cols < 2 {
 		cols = 18
 	}
-	if rows < 4 {
+	if rows < 2 {
 		rows = 10
 	}
 
-	key := r.cacheKey(imgURL, proto, cols, rows)
+	key := r.cacheKey(imgURL, proto, cols, rows, imageID)
 	if cached, ok := r.getCached(key); ok {
 		return cached, nil
 	}
@@ -139,7 +147,7 @@ func (r *Renderer) RenderURL(ctx context.Context, imgURL string, proto Protocol,
 		return RenderedCover{}, fmt.Errorf("decode cover image: %w", err)
 	}
 
-	rendered, err := RenderImage(img, imgURL, proto, cols, rows)
+	rendered, err := RenderImageWithID(img, imgURL, proto, cols, rows, imageID)
 	if err != nil {
 		return RenderedCover{}, err
 	}
@@ -148,11 +156,19 @@ func (r *Renderer) RenderURL(ctx context.Context, imgURL string, proto Protocol,
 	return rendered, nil
 }
 
-// RenderImage encodes an already-decoded image.Image using the selected protocol.
+// RenderImage encodes an already-decoded image.Image using DefaultKittyImageID.
 func RenderImage(img image.Image, imgURL string, proto Protocol, cols, rows int) (RenderedCover, error) {
+	return RenderImageWithID(img, imgURL, proto, cols, rows, DefaultKittyImageID)
+}
+
+// RenderImageWithID encodes an already-decoded image.Image into a specific Kitty image slot.
+func RenderImageWithID(img image.Image, imgURL string, proto Protocol, cols, rows int, imageID uint32) (RenderedCover, error) {
+	if imageID == 0 {
+		imageID = DefaultKittyImageID
+	}
 	switch proto {
 	case ProtocolKitty:
-		out, err := EncodeKitty(img, DefaultKittyImageID, cols, rows)
+		out, err := EncodeKitty(img, imageID, cols, rows)
 		if err != nil {
 			return RenderedCover{}, err
 		}
@@ -162,7 +178,7 @@ func RenderImage(img image.Image, imgURL string, proto Protocol, cols, rows int)
 			Output:   out,
 			Cols:     cols,
 			Rows:     rows,
-			ImageID:  DefaultKittyImageID,
+			ImageID:  imageID,
 		}, nil
 	case ProtocolSixel:
 		out := EncodeSixel(img, cols*10, rows*20)

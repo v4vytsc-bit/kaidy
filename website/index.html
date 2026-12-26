@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" />
-  <link rel="stylesheet" href="./styles.css?v=20" />
+  <link rel="stylesheet" href="./styles.css?v=21" />
 </head>
 <body>
   <!-- Subtle ambient geometric backdrop (colored live by active theme) -->
@@ -83,7 +83,7 @@
         <div class="hero-meta">
           <span>Linux · macOS · Windows</span>
           <i class="diamond" aria-hidden="true"></i>
-          <span>Desktop · Rofi · TUI</span>
+          <span>TUI · MUI · Web · Rofi · Classic</span>
           <i class="diamond" aria-hidden="true"></i>
           <span>Portable &amp; GPLv3</span>
         </div>
@@ -125,6 +125,7 @@
           <p class="hint" id="install-hint">Installs to <code>~/.local/bin/kaidy</code>. Works with <code>mpv</code>, <code>vlc</code>, or <code>iina</code>.</p>
           <a class="btn btn-secondary btn-sm" id="os-direct-dl" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-x86_64.AppImage">Download AppImage</a>
         </div>
+        <p class="ref-empty" id="ref-empty" hidden>No matching keys or CLI flags.</p>
       </div>
     </section>
 
@@ -229,13 +230,15 @@
           <div class="bento-top">
             <span class="bento-num">01</span>
             <div class="mini-pills">
-              <code>kaidy</code>
+              <code>-tui</code>
+              <code>-mui</code>
+              <code>-web</code>
               <code>-rofi</code>
               <code>-classic</code>
             </div>
           </div>
-          <h3>Three frontends, one binary</h3>
-          <p>Run the full multi-pane Bubble Tea dashboard, launch a theme-synced Rofi poster grid on Linux, or stick to the compact fuzzy picker whenever you want speed over chrome.</p>
+          <h3>Five frontends, one binary</h3>
+          <p>Switch seamlessly between the full dashboard, Anikoto-style Modern Terminal UI with per-card covers, local Web Streaming app with built-in player, theme-synced Rofi poster grid, or Classic fuzzy picker — and set any as your default.</p>
         </article>
 
         <article class="bento-card bento-span-5">
@@ -310,6 +313,9 @@
             <li><code>-setup</code><span>Run setup wizard</span></li>
             <li><code>-n 5 "title"</code><span>Play episode 5 directly</span></li>
             <li><code>-nh</code><span>Private no-history mode</span></li>
+            <li><code>-mui</code><span>Modern Anikoto terminal UI</span></li>
+            <li><code>-web</code><span>Local web streaming app</span></li>
+            <li><code>-tui</code><span>Full TUI dashboard</span></li>
             <li><code>-rofi</code><span>Theme-synced Rofi UI</span></li>
             <li><code>-classic</code><span>Classic fuzzy list</span></li>
             <li><code>-vlc</code><span>Use VLC player</span></li>
@@ -320,6 +326,7 @@
             <li><code>-u / -v</code><span>Update / version</span></li>
           </ul>
         </div>
+        <p class="ref-empty" id="ref-empty" hidden>No matching keys or CLI flags.</p>
       </div>
     </section>
 
@@ -332,13 +339,13 @@
         </div>
       </div>
       <div class="dl-grid" id="dl-grid">
-        <a class="dl-item" data-os="win" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-windows-installer.exe"><strong>Windows Installer</strong><span>kaidy-windows-installer.exe</span></a>
+        <a class="dl-item" data-os="win" data-primary="true" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-windows-installer.exe"><strong>Windows Installer</strong><span>kaidy-windows-installer.exe</span></a>
         <a class="dl-item" data-os="win" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-windows-x86_64.exe"><strong>Windows Portable</strong><span>kaidy-windows-x86_64.exe</span></a>
-        <a class="dl-item" data-os="macos" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-macos-universal.dmg"><strong>macOS App Bundle</strong><span>kaidy-macos-universal.dmg</span></a>
+        <a class="dl-item" data-os="macos" data-primary="true" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-macos-universal.dmg"><strong>macOS App Bundle</strong><span>kaidy-macos-universal.dmg</span></a>
         <a class="dl-item" data-os="macos" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-macos-universal"><strong>macOS CLI</strong><span>kaidy-macos-universal</span></a>
+        <a class="dl-item" data-os="linux" data-primary="true" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-x86_64.AppImage"><strong>Linux AppImage</strong><span>kaidy-linux-x86_64.AppImage</span></a>
         <a class="dl-item" data-os="linux" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-x86_64.deb"><strong>Debian / Ubuntu</strong><span>kaidy-linux-x86_64.deb</span></a>
         <a class="dl-item" data-os="linux" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-x86_64.rpm"><strong>Fedora / RHEL</strong><span>kaidy-linux-x86_64.rpm</span></a>
-        <a class="dl-item" data-os="linux" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-x86_64.AppImage"><strong>Linux AppImage</strong><span>kaidy-linux-x86_64.AppImage</span></a>
         <a class="dl-item" data-os="linux" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-x86_64"><strong>Linux x86_64</strong><span>kaidy-linux-x86_64</span></a>
         <a class="dl-item" data-os="linux" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-arm64"><strong>Linux ARM64</strong><span>kaidy-linux-arm64</span></a>
       </div>
@@ -369,6 +376,6 @@
     <button class="lb-nav lb-next" id="lb-next" type="button" aria-label="Next">›</button>
   </div>
 
-  <script src="./script.js?v=19"></script>
+  <script src="./script.js?v=21"></script>
 </body>
 </html>

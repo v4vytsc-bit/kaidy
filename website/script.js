@@ -229,10 +229,23 @@ document.querySelectorAll('#install-tabs .tab').forEach((tab) => {
   const dlGrid = document.getElementById('dl-grid');
   if (dlGrid && os.label) {
     const matched = Array.from(dlGrid.querySelectorAll(`.dl-item[data-os="${os.key}"]`));
-    matched.reverse().forEach((card) => {
-      card.classList.add('recommended');
-      dlGrid.prepend(card);
-    });
+    const primary = matched.find((el) => el.dataset.primary === 'true') || matched[0];
+    const ordered = primary ? [primary, ...matched.filter((el) => el !== primary)] : matched;
+    ordered.reverse().forEach((card) => dlGrid.prepend(card));
+    if (primary) {
+      primary.classList.add('recommended');
+      const strong = primary.querySelector('strong');
+      if (strong && !primary.querySelector('.rec-badge')) {
+        const head = document.createElement('div');
+        head.className = 'dl-item-head';
+        strong.replaceWith(head);
+        head.appendChild(strong);
+        const badge = document.createElement('span');
+        badge.className = 'rec-badge';
+        badge.textContent = 'Best for ' + os.label;
+        head.appendChild(badge);
+      }
+    }
   }
   selectInstallTab(os.key);
 })();
@@ -320,32 +333,52 @@ document.addEventListener('keydown', (e) => {
 });
 
 const refSearch = document.getElementById('ref-search');
+const refGrid = document.querySelector('.ref-grid');
+const refEmpty = document.getElementById('ref-empty');
 refSearch.addEventListener('input', () => {
   const q = refSearch.value.trim().toLowerCase();
-  document.querySelectorAll('#keys-list li, #flags-list li').forEach((li) => {
-    li.style.display = !q || li.textContent.toLowerCase().includes(q) ? '' : 'none';
+  let visiblePanels = 0;
+  document.querySelectorAll('.ref-panel').forEach((panel) => {
+    let matches = 0;
+    panel.querySelectorAll('li').forEach((li) => {
+      const ok = !q || li.textContent.toLowerCase().includes(q);
+      li.style.display = ok ? '' : 'none';
+      if (ok) matches++;
+    });
+    panel.hidden = Boolean(q) && matches === 0;
+    if (!panel.hidden) visiblePanels++;
   });
+  if (refGrid) refGrid.classList.toggle('single-result', visiblePanels === 1);
+  if (refEmpty) refEmpty.hidden = visiblePanels > 0;
 });
 
 const backTop = document.getElementById('back-top');
-window.addEventListener('scroll', () => {
-  backTop.classList.toggle('visible', window.scrollY > 400);
+const navMap = new Map();
+document.querySelectorAll('.nav-links a[href^="#"]').forEach((a) => {
+  navMap.set(a.getAttribute('href').slice(1), a);
 });
-backTop.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
+const navSections = Array.from(document.querySelectorAll('main section[id]'));
 
-if ('IntersectionObserver' in window) {
-  const navMap = new Map();
-  document.querySelectorAll('.nav-links a[href^="#"]').forEach((a) => {
-    navMap.set(a.getAttribute('href').slice(1), a);
-  });
-  const io = new IntersectionObserver((entries) => {
-    entries.forEach((entry) => {
-      if (!entry.isIntersecting) return;
-      navMap.forEach((link, id) => link.classList.toggle('active', id === entry.target.id));
-    });
-  }, { rootMargin: '-35% 0px -55% 0px' });
-  document.querySelectorAll('main section[id]').forEach((sec) => io.observe(sec));
+function updateScrollSpy() {
+  backTop.classList.toggle('visible', window.scrollY > 400);
+  const firstSec = navSections[0];
+  const heroCutoff = firstSec ? Math.max(220, firstSec.offsetTop - 220) : 260;
+  if (window.scrollY < heroCutoff) {
+    navMap.forEach((link) => link.classList.remove('active'));
+    return;
+  }
+  const probeY = window.scrollY + window.innerHeight * 0.35;
+  let activeId = '';
+  for (const sec of navSections) {
+    if (sec.offsetTop <= probeY) activeId = sec.id;
+  }
+  navMap.forEach((link, id) => link.classList.toggle('active', id === activeId));
 }
+
+window.addEventListener('scroll', updateScrollSpy, { passive: true });
+window.addEventListener('resize', updateScrollSpy, { passive: true });
+updateScrollSpy();
+backTop.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
 
 fetch('https://api.github.com/repos/v4vytsc-bit/kaidy/releases/latest')
   .then((r) => (r.ok ? r.json() : null))
