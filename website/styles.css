@@ -406,15 +406,22 @@ code, kbd {
   opacity: 0.85;
 }
 
-/* Framed Demo Showcase */
+/* Framed Demo Showcase — crops baked-in 14px screenshot padding so window corners sit flush */
 .demo-frame {
-  border-radius: 16px;
+  border-radius: 12px;
   overflow: hidden;
   border: 1px solid var(--border-strong);
-  background: var(--surface);
+  background: #0e0e16;
   box-shadow: 0 24px 64px var(--shadow), 0 0 0 4px var(--accent-soft);
 }
-.demo-frame img { display: block; width: 100%; height: auto; }
+.demo-frame .shot-btn { overflow: hidden; }
+.demo-frame img {
+  display: block;
+  width: 102.5%;
+  max-width: none;
+  height: auto;
+  margin: -1.65% -1.25%;
+}
 
 /* ---------- Section Rhythm & Divider ---------- */
 .section-divider {
@@ -693,7 +700,7 @@ code, kbd {
   margin: 0;
   background: var(--surface);
   border: 1px solid var(--border-soft);
-  border-radius: 18px;
+  border-radius: 12px;
   overflow: hidden;
   transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
 }
@@ -710,11 +717,18 @@ code, kbd {
   width: 100%;
   padding: 0;
   border: none;
-  background: transparent;
+  background: #0e0e16;
   cursor: zoom-in;
   position: relative;
+  overflow: hidden;
 }
-.shot-btn img { display: block; width: 100%; height: auto; }
+.shot-btn img {
+  display: block;
+  width: 102.5%;
+  max-width: none;
+  height: auto;
+  margin: -1.65% -1.25%;
+}
 
 .zoom-hint {
   position: absolute;
