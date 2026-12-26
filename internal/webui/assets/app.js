@@ -50,6 +50,7 @@
       markedCurrent: false,
       hasSubtitles: false,
       cues: [],
+      epCuesCache: {},
       lastSubKey: "",
       subFetchFailed: false,
       subFetchSeq: 0,
@@ -675,7 +676,13 @@
       btn.className = "pill";
       btn.textContent = pName;
       btn.title = `Switch server to ${pName}`;
-      btn.onclick = () => loadEpisodeStream(state.watch.episode, { provider: pName });
+      btn.onclick = () => {
+        const vid = $("#video-player");
+        if (vid && vid.currentTime > 5 && state.watch.anime) {
+          savePosition(state.watch.anime, state.watch.episode, vid.currentTime);
+        }
+        loadEpisodeStream(state.watch.episode, { provider: pName });
+      };
       wrap.appendChild(btn);
     });
   }
@@ -861,6 +868,8 @@
     if (!st) return;
 
     state.subtitlesEnabled = state.watch.audio === "dub" ? !state.settings.DisableDubSubtitles : true;
+    const epCueKey = `${animeTitle(state.watch.anime)}::ep${state.watch.episode}`;
+    const cachedCues = state.watch.epCuesCache[epCueKey] || [];
     state.watch.cues = [];
     state.watch.lastSubKey = "";
     state.watch.subFetchFailed = false;
@@ -883,15 +892,31 @@
           .then((vtt) => {
             if (fetchSeq !== state.watch.subFetchSeq) return;
             const parsed = vtt ? parseWebVTT(vtt) : [];
-            state.watch.cues = parsed;
-            state.watch.subFetchFailed = parsed.length === 0;
+            if (parsed.length > 0) {
+              state.watch.cues = parsed;
+              state.watch.epCuesCache[epCueKey] = parsed;
+              state.watch.subFetchFailed = false;
+            } else if (cachedCues.length > 0) {
+              state.watch.cues = cachedCues;
+              state.watch.subFetchFailed = false;
+            } else {
+              state.watch.subFetchFailed = true;
+            }
             syncSubtitleTracks(video, state.watch.hls);
           })
           .catch(() => {
             if (fetchSeq !== state.watch.subFetchSeq) return;
-            state.watch.subFetchFailed = true;
+            if (cachedCues.length > 0) {
+              state.watch.cues = cachedCues;
+              state.watch.subFetchFailed = false;
+            } else {
+              state.watch.subFetchFailed = true;
+            }
             syncSubtitleTracks(video, state.watch.hls);
           });
+      } else if (cachedCues.length > 0) {
+        // Keep working subtitles when switching to another server for the same episode.
+        state.watch.cues = cachedCues;
       }
       syncSubtitleTracks(video, state.watch.hls);
     };
