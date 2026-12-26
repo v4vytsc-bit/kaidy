@@ -1,5 +1,4 @@
-// 1:1 palette sync with internal/theme/theme.go (all 18 built-in presets),
-// tuned with accessible WCAG AA+ muted ink and harmonized color-theory tokens.
+// 1:1 palette sync with internal/theme/theme.go (all 18 built-in presets).
 const THEMES = [
   // Dark (9)
   { id: 'kaidy', mode: 'dark', bg: '#11121a', surface: '#171826', s2: '#1f2133', border: '#44475a', text: '#f8f8f2', muted: '#9aa0bd', accent: '#9b6dff', accent2: '#ff6699', accentFg: '#11121a', code: '#0d0e15' },
@@ -25,49 +24,106 @@ const THEMES = [
 
 const INSTALL_COMMANDS = {
   linux: {
+    label: 'Linux',
     cmd: 'curl -fsSL https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/install.sh | bash',
     hint: 'Installs to <code>~/.local/bin/kaidy</code>. Works with <code>mpv</code> or <code>vlc</code>.',
     dlLabel: 'Download AppImage',
-    dlUrl: 'https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-x86_64.AppImage'
+    dlUrl: 'https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-x86_64.AppImage',
   },
   macos: {
+    label: 'macOS',
     cmd: 'curl -fsSL https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/install.sh | bash',
     hint: 'Universal Apple Silicon &amp; Intel build. Works with <code>mpv</code> or <code>IINA</code>.',
     dlLabel: 'Download .dmg',
-    dlUrl: 'https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-macos-universal.dmg'
+    dlUrl: 'https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-macos-universal.dmg',
   },
   win: {
+    label: 'Windows',
     cmd: '$dir="$env:LOCALAPPDATA\\kaidy"; New-Item -ItemType Directory -Force -Path $dir | Out-Null; Invoke-WebRequest -Uri "https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-windows-x86_64.exe" -OutFile "$dir\\kaidy.exe"; $p=[Environment]::GetEnvironmentVariable("Path","User"); if ($p -notlike "*$dir*") { [Environment]::SetEnvironmentVariable("Path","$p;$dir","User") }; Write-Host "Installed! Restart your terminal and run: kaidy"',
     hint: 'Or grab the Windows installer (bundles <code>mpv</code>).',
     dlLabel: 'Download Installer (.exe)',
-    dlUrl: 'https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-windows-installer.exe'
+    dlUrl: 'https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-windows-installer.exe',
   },
   src: {
+    label: 'From Source',
     cmd: 'git clone https://github.com/v4vytsc-bit/kaidy.git && cd kaidy && go build -ldflags="-X main.version=$(cat VERSION.txt) -s -w" -trimpath -o kaidy ./cmd/kaidy && install -m 755 kaidy ~/.local/bin/kaidy',
     hint: 'Dependencies are vendored; builds offline with Go 1.23+.',
     dlLabel: 'All Releases',
-    dlUrl: 'https://github.com/v4vytsc-bit/kaidy/releases/latest'
+    dlUrl: 'https://github.com/v4vytsc-bit/kaidy/releases/latest',
   },
   nix: {
+    label: 'Nix Flake',
     cmd: 'nix run github:v4vytsc-bit/kaidy',
     hint: 'Runs directly via <code>flake.nix</code>.',
-    dlLabel: 'flake.nix',
-    dlUrl: 'https://github.com/v4vytsc-bit/kaidy/blob/main/flake.nix'
-  }
+    dlLabel: 'View flake.nix',
+    dlUrl: 'https://github.com/v4vytsc-bit/kaidy/blob/main/flake.nix',
+  },
+};
+
+const MODES = {
+  tui: {
+    badge: 'Default mode',
+    cmd: 'kaidy -tui',
+    heading: 'Full TUI Dashboard',
+    desc: 'Five synchronized panes built for keyboard speed: trending discovery, Sub/Dub episode lists, AniList & MyAnimeList library tracking, offline download queue, and 39 live settings.',
+    points: [
+      'Inline covers via Kitty, Sixel, Halfblock, or ASCII',
+      'Smart 10-provider fallback with automatic latency ranking',
+      'Rebindable keys (<code>K</code>), Sources manager (<code>P</code>), Discord RPC editor (<code>D</code>)',
+      'Encrypted AniList/MAL tokens &amp; private <code>-nh</code> sessions',
+    ],
+  },
+  web: {
+    badge: 'Local streaming app',
+    cmd: 'kaidy -web',
+    heading: 'Local Web Streaming App',
+    desc: 'Launches an isolated, frameless desktop app window on <code>127.0.0.1</code> with an embedded HLS/MP4 video player, rotating spotlight hero, AniSkip intro/outro skip, and one-click MPV handoff.',
+    points: [
+      'Binds strictly to loopback (<code>127.0.0.1</code>) with CSRF origin protection',
+      'Built-in HLS.js player + subtitle SRT→VTT proxy + 85% auto-sync',
+      'Standalone window on Linux, macOS, and Windows Portable (<code>-web-window app|browser|none</code>)',
+      'Live 18-theme switcher, offline Downloads tab, and Discord Rich Presence',
+    ],
+  },
+  rofi: {
+    badge: 'Desktop launcher',
+    cmd: 'kaidy -rofi',
+    heading: 'Theme-Synced Rofi UI',
+    desc: 'Opens Kaidy inside a rounded Rofi popup or poster grid that automatically inherits your exact Kaidy theme palette — zero manual <code>.rasi</code> editing.',
+    points: [
+      'Live palette injection for all 18 dark &amp; light Kaidy themes',
+      'Cover-art poster grid for Currently Watching &amp; Show All',
+      'Instant Continue Last Session, Untracked Watching, and Remap Provider',
+      'Works cleanly as a normal switchable window on Linux X11 &amp; Wayland',
+    ],
+  },
+  classic: {
+    badge: 'Lightweight',
+    cmd: 'kaidy -classic',
+    heading: 'Classic Fuzzy Picker',
+    desc: 'A centered, distraction-free terminal menu with live fuzzy filtering, mouse scroll/click support, and instant navigation back and forth with <code>Esc</code>.',
+    points: [
+      'Works in any minimal terminal or SSH session',
+      'Instant live filter as you type across all 8 menu actions',
+      'Zero image dependencies; respects your active Kaidy color theme',
+      'Set <code>DefaultMode=classic</code> in Settings to launch it by default',
+    ],
+  },
 };
 
 const GH_SHOT_BASE = 'https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/assets/screenshots/';
 const SHOTS = [
-  { src: GH_SHOT_BASE + 'demo.gif', fallback: './assets/screenshots/demo.gif?v=4', caption: 'Kaidy UI walkthrough' },
-  { src: GH_SHOT_BASE + 'browse.png', fallback: './assets/screenshots/browse.png?v=2', caption: 'Watch — Trending auto-load, Sub/Dub lists & inline covers' },
-  { src: GH_SHOT_BASE + 'library.png', fallback: './assets/screenshots/library.png?v=2', caption: 'Library — AniList & MAL sync, scores & related sequels' },
-  { src: GH_SHOT_BASE + 'downloads.png', fallback: './assets/screenshots/downloads.png?v=2', caption: 'Downloads — MP4 & HLS queue with ffmpeg remux' },
-  { src: GH_SHOT_BASE + 'settings.png', fallback: './assets/screenshots/settings.png?v=2', caption: 'Settings — 39 options, sources, keybindings & Discord RPC' },
+  { tag: 'Walkthrough', src: GH_SHOT_BASE + 'demo.gif', fallback: './assets/screenshots/demo.gif?v=4', caption: 'Full multi-theme UI tour' },
+  { tag: 'Watch', src: GH_SHOT_BASE + 'browse.png', fallback: './assets/screenshots/browse.png?v=2', caption: 'Trending auto-load, Sub/Dub lists & inline covers' },
+  { tag: 'Library', src: GH_SHOT_BASE + 'library.png', fallback: './assets/screenshots/library.png?v=2', caption: 'AniList & MAL sync, scores & related sequels' },
+  { tag: 'Downloads', src: GH_SHOT_BASE + 'downloads.png', fallback: './assets/screenshots/downloads.png?v=2', caption: 'MP4 & HLS queue with pause/resume & ffmpeg remux' },
+  { tag: 'Settings', src: GH_SHOT_BASE + 'settings.png', fallback: './assets/screenshots/settings.png?v=2', caption: '39 options, sources, keybindings & live Discord RPC editor' },
 ];
 
+// ── Theme Engine ──────────────────────────────────────────────────────────
 const themeGrid = document.getElementById('theme-grid');
 const quickModeBtn = document.getElementById('quick-mode-btn');
-const activeThemePill = document.getElementById('active-theme-pill');
+const navThemeName = document.getElementById('nav-theme-name');
 const activeThemeName = document.getElementById('active-theme-name');
 const activeThemeMode = document.getElementById('active-theme-mode');
 const themeCliCmd = document.getElementById('theme-cli-cmd');
@@ -92,23 +148,25 @@ function applyTheme(t, persist = false) {
   root.setProperty('--accent-2', t.accent2);
   root.setProperty('--accent-fg', t.accentFg);
   root.setProperty('--code-bg', t.code);
-  root.setProperty('--header-bg', t.surface + 'cc');
+  root.setProperty('--header-bg', t.surface + 'dc');
   root.setProperty('--shadow', t.mode === 'light' ? 'rgba(15,23,42,0.09)' : 'rgba(0,0,0,0.42)');
-  root.setProperty('--mode-alpha', t.mode === 'light' ? '0.11' : '0.15');
 
   const metaTheme = document.getElementById('meta-theme-color');
   if (metaTheme) metaTheme.setAttribute('content', t.bg);
 
-  if (activeThemePill) activeThemePill.textContent = t.id;
+  if (navThemeName) navThemeName.textContent = t.id;
   if (activeThemeName) activeThemeName.textContent = t.id;
   if (activeThemeMode) activeThemeMode.textContent = t.mode;
-  themeCliCmd.textContent = `kaidy -theme ${t.id}`;
-  quickModeBtn.textContent = t.mode === 'light' ? '☀ Light' : '☾ Dark';
-  quickModeBtn.title = t.mode === 'light' ? 'Switch to dark' : 'Switch to light';
+  if (themeCliCmd) themeCliCmd.textContent = `kaidy -theme ${t.id}`;
+  if (quickModeBtn) {
+    quickModeBtn.textContent = t.mode === 'light' ? '☀ Light' : '☾ Dark';
+    quickModeBtn.title = t.mode === 'light' ? 'Switch to dark' : 'Switch to light';
+  }
 
   document.querySelectorAll('.swatch').forEach((el) => {
     el.classList.toggle('selected', el.dataset.themeId === t.id);
   });
+
   if (persist) {
     try {
       localStorage.setItem('kaidy-site-theme-manual', t.id);
@@ -120,6 +178,7 @@ function applyTheme(t, persist = false) {
 }
 
 function renderThemes() {
+  if (!themeGrid) return;
   themeGrid.innerHTML = '';
   THEMES.filter((t) => currentFilter === 'all' || t.mode === currentFilter).forEach((t) => {
     const btn = document.createElement('button');
@@ -136,19 +195,21 @@ function renderThemes() {
   });
 }
 
-document.querySelectorAll('[data-theme-filter]').forEach((pill) => {
-  pill.addEventListener('click', () => {
-    document.querySelectorAll('[data-theme-filter]').forEach((p) => p.classList.remove('active'));
-    pill.classList.add('active');
-    currentFilter = pill.dataset.themeFilter;
+document.querySelectorAll('[data-theme-filter]').forEach((seg) => {
+  seg.addEventListener('click', () => {
+    document.querySelectorAll('[data-theme-filter]').forEach((s) => s.classList.remove('active'));
+    seg.classList.add('active');
+    currentFilter = seg.dataset.themeFilter;
     renderThemes();
   });
 });
 
-quickModeBtn.addEventListener('click', () => {
-  const nextId = currentTheme.mode === 'light' ? 'kaidy' : 'mint';
-  applyTheme(THEMES.find((t) => t.id === nextId), true);
-});
+if (quickModeBtn) {
+  quickModeBtn.addEventListener('click', () => {
+    const nextId = currentTheme.mode === 'light' ? 'kaidy' : 'mint';
+    applyTheme(THEMES.find((t) => t.id === nextId), true);
+  });
+}
 
 (() => {
   try { localStorage.removeItem('kaidy-site-theme'); } catch {}
@@ -158,11 +219,7 @@ quickModeBtn.addEventListener('click', () => {
   let saved = '';
   try { saved = normalizeThemeId(localStorage.getItem('kaidy-site-theme-manual') || ''); } catch {}
   const match = THEMES.find((t) => t.id === paramTheme) || THEMES.find((t) => t.id === saved);
-  if (match) {
-    applyTheme(match, false);
-  } else {
-    applyTheme(systemDefaultTheme(), false);
-  }
+  applyTheme(match || systemDefaultTheme(), false);
   renderThemes();
 
   if (window.matchMedia) {
@@ -179,78 +236,7 @@ quickModeBtn.addEventListener('click', () => {
   }
 })();
 
-const installTabsWrap = document.getElementById('install-tabs');
-const cmdEl = document.querySelector('#install-cmd code');
-const hintEl = document.querySelector('#install-hint');
-const osDirectDl = document.getElementById('os-direct-dl');
-const osPill = document.getElementById('os-detected-pill');
-const copyBtn = document.querySelector('#copy-btn');
-const copyThemeBtn = document.querySelector('#copy-theme-btn');
-
-function detectVisitorOS() {
-  const plat = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '').toLowerCase();
-  const ua = (navigator.userAgent || '').toLowerCase();
-  const src = `${plat} ${ua}`;
-  if (src.includes('android') || src.includes('iphone') || src.includes('ipad') || src.includes('ipod')) {
-    return { key: 'linux', label: '' };
-  }
-  if (src.includes('win')) return { key: 'win', label: 'Windows' };
-  if (src.includes('mac') || src.includes('darwin')) return { key: 'macos', label: 'macOS' };
-  if (src.includes('linux') || src.includes('x11') || src.includes('ubuntu') || src.includes('arch') || src.includes('fedora')) {
-    return { key: 'linux', label: 'Linux' };
-  }
-  return { key: 'linux', label: '' };
-}
-
-function selectInstallTab(key) {
-  const info = INSTALL_COMMANDS[key] || INSTALL_COMMANDS.linux;
-  document.querySelectorAll('#install-tabs .tab').forEach((t) => {
-    t.classList.toggle('active', t.dataset.tab === key);
-  });
-  cmdEl.textContent = info.cmd;
-  hintEl.innerHTML = info.hint;
-  if (osDirectDl && info.dlUrl) {
-    osDirectDl.textContent = info.dlLabel;
-    osDirectDl.href = info.dlUrl;
-  }
-}
-
-document.querySelectorAll('#install-tabs .tab').forEach((tab) => {
-  tab.addEventListener('click', () => selectInstallTab(tab.dataset.tab));
-});
-
-(() => {
-  const os = detectVisitorOS();
-  if (os.label && osPill) {
-    osPill.textContent = `Detected · ${os.label}`;
-    osPill.hidden = false;
-  }
-  const matchedTab = installTabsWrap && installTabsWrap.querySelector(`.tab[data-tab="${os.key}"]`);
-  if (matchedTab) installTabsWrap.prepend(matchedTab);
-  const dlGrid = document.getElementById('dl-grid');
-  if (dlGrid && os.label) {
-    const matched = Array.from(dlGrid.querySelectorAll(`.dl-item[data-os="${os.key}"]`));
-    const primary = matched.find((el) => el.dataset.primary === 'true') || matched[0];
-    const ordered = primary ? [primary, ...matched.filter((el) => el !== primary)] : matched;
-    ordered.reverse().forEach((card) => dlGrid.prepend(card));
-    if (primary) {
-      primary.classList.add('recommended');
-      const strong = primary.querySelector('strong');
-      if (strong && !primary.querySelector('.rec-badge')) {
-        const head = document.createElement('div');
-        head.className = 'dl-item-head';
-        strong.replaceWith(head);
-        head.appendChild(strong);
-        const badge = document.createElement('span');
-        badge.className = 'rec-badge';
-        badge.textContent = 'Best for ' + os.label;
-        head.appendChild(badge);
-      }
-    }
-  }
-  selectInstallTab(os.key);
-})();
-
+// ── Copy Helper ───────────────────────────────────────────────────────────
 async function copyText(btn, text) {
   const old = btn.textContent;
   try {
@@ -273,19 +259,148 @@ async function copyText(btn, text) {
     setTimeout(() => (btn.textContent = old), 1400);
   }
 }
-copyBtn.addEventListener('click', () => copyText(copyBtn, cmdEl.textContent));
-copyThemeBtn.addEventListener('click', () => copyText(copyThemeBtn, themeCliCmd.textContent));
 
-document.querySelectorAll('[data-shot-filter]').forEach((pill) => {
-  pill.addEventListener('click', () => {
-    document.querySelectorAll('[data-shot-filter]').forEach((p) => p.classList.remove('active'));
-    pill.classList.add('active');
-    const f = pill.dataset.shotFilter;
-    document.querySelectorAll('#shot-grid .shot').forEach((card) => {
-      card.style.display = f === 'all' || card.dataset.shotCat === f ? '' : 'none';
-    });
+// ── OS Detection & Install Sync (Hero + Install + Packages) ──────────────
+const installTabsWrap = document.getElementById('install-tabs');
+const cmdEl = document.querySelector('#install-cmd code');
+const hintEl = document.getElementById('install-hint');
+const osDirectDl = document.getElementById('os-direct-dl');
+const osPill = document.getElementById('os-detected-pill');
+const heroOsLabel = document.getElementById('hero-os-label');
+const heroCmdEl = document.getElementById('hero-cmd');
+const heroDlBtn = document.getElementById('hero-dl-btn');
+
+function detectVisitorOS() {
+  const plat = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '').toLowerCase();
+  const ua = (navigator.userAgent || '').toLowerCase();
+  const src = `${plat} ${ua}`;
+  if (src.includes('android') || src.includes('iphone') || src.includes('ipad') || src.includes('ipod')) {
+    return { key: 'linux', label: '' };
+  }
+  if (src.includes('win')) return { key: 'win', label: 'Windows' };
+  if (src.includes('mac') || src.includes('darwin')) return { key: 'macos', label: 'macOS' };
+  if (src.includes('linux') || src.includes('x11') || src.includes('ubuntu') || src.includes('arch') || src.includes('fedora')) {
+    return { key: 'linux', label: 'Linux' };
+  }
+  return { key: 'linux', label: '' };
+}
+
+function selectInstallTab(key) {
+  const info = INSTALL_COMMANDS[key] || INSTALL_COMMANDS.linux;
+  document.querySelectorAll('#install-tabs .itab').forEach((t) => {
+    t.classList.toggle('active', t.dataset.tab === key);
   });
+  if (cmdEl) cmdEl.textContent = info.cmd;
+  if (hintEl) hintEl.innerHTML = info.hint;
+  if (osDirectDl && info.dlUrl) {
+    osDirectDl.textContent = info.dlLabel;
+    osDirectDl.href = info.dlUrl;
+  }
+  if (heroOsLabel) heroOsLabel.textContent = `Quick install · ${info.label}`;
+  if (heroCmdEl) heroCmdEl.textContent = info.cmd;
+  if (heroDlBtn && info.dlUrl) {
+    heroDlBtn.textContent = info.dlLabel;
+    heroDlBtn.href = info.dlUrl;
+  }
+}
+
+document.querySelectorAll('#install-tabs .itab').forEach((tab) => {
+  tab.addEventListener('click', () => selectInstallTab(tab.dataset.tab));
 });
+
+(() => {
+  const os = detectVisitorOS();
+  if (os.label && osPill) {
+    osPill.textContent = `Detected · ${os.label}`;
+    osPill.hidden = false;
+  }
+  const matchedTab = installTabsWrap && installTabsWrap.querySelector(`.itab[data-tab="${os.key}"]`);
+  if (matchedTab) installTabsWrap.prepend(matchedTab);
+
+  const dlGrid = document.getElementById('dl-grid');
+  if (dlGrid && os.label) {
+    const matched = Array.from(dlGrid.querySelectorAll(`.pkg-card[data-os="${os.key}"]`));
+    const primary = matched.find((el) => el.dataset.primary === 'true') || matched[0];
+    const ordered = primary ? [primary, ...matched.filter((el) => el !== primary)] : matched;
+    ordered.reverse().forEach((card) => dlGrid.prepend(card));
+    if (primary) {
+      primary.classList.add('recommended');
+      const top = primary.querySelector('.pkg-top');
+      const ext = primary.querySelector('.pkg-ext');
+      if (top && !primary.querySelector('.rec-badge')) {
+        const badge = document.createElement('span');
+        badge.className = 'rec-badge';
+        badge.textContent = `Best for ${os.label}`;
+        if (ext) ext.replaceWith(badge);
+        else top.appendChild(badge);
+      }
+    }
+  }
+  selectInstallTab(os.key);
+})();
+
+document.getElementById('copy-btn')?.addEventListener('click', (e) => copyText(e.currentTarget, cmdEl.textContent));
+document.getElementById('hero-copy-btn')?.addEventListener('click', (e) => copyText(e.currentTarget, heroCmdEl.textContent));
+document.getElementById('copy-theme-btn')?.addEventListener('click', (e) => copyText(e.currentTarget, themeCliCmd.textContent));
+document.getElementById('copy-mode-btn')?.addEventListener('click', (e) => copyText(e.currentTarget, document.getElementById('mode-cmd').textContent));
+
+// ── Four Modes Interactive Switcher ──────────────────────────────────────
+function selectMode(key) {
+  const m = MODES[key] || MODES.tui;
+  document.querySelectorAll('.mode-btn').forEach((btn) => {
+    const active = btn.dataset.mode === key;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', String(active));
+  });
+  document.getElementById('mode-badge').textContent = m.badge;
+  document.getElementById('mode-cmd').textContent = m.cmd;
+  document.getElementById('mode-heading').textContent = m.heading;
+  document.getElementById('mode-desc').innerHTML = m.desc;
+  document.getElementById('mode-points').innerHTML = m.points.map((p) => `<li>${p}</li>`).join('');
+}
+
+document.querySelectorAll('.mode-btn').forEach((btn) => {
+  btn.addEventListener('click', () => selectMode(btn.dataset.mode));
+});
+
+// ── Hero Tabbed Stage & Lightbox ─────────────────────────────────────────
+const stageImg = document.getElementById('stage-img');
+const stageCap = document.getElementById('stage-caption');
+let stageIdx = 0;
+
+function setStage(i) {
+  stageIdx = (i + SHOTS.length) % SHOTS.length;
+  const s = SHOTS[stageIdx];
+  stageImg.onerror = () => {
+    stageImg.onerror = null;
+    if (s.fallback) stageImg.src = s.fallback;
+  };
+  stageImg.src = s.src;
+  stageImg.alt = `${s.tag} — ${s.caption}`;
+  stageCap.innerHTML = `<strong>${s.tag}</strong> — ${s.caption}`;
+  document.querySelectorAll('.stage-tab').forEach((tab) => {
+    const active = Number(tab.dataset.stage) === stageIdx;
+    tab.classList.toggle('active', active);
+    tab.setAttribute('aria-selected', String(active));
+  });
+}
+
+document.querySelectorAll('.stage-tab').forEach((tab) => {
+  tab.addEventListener('click', () => setStage(Number(tab.dataset.stage)));
+});
+document.getElementById('stage-prev')?.addEventListener('click', () => setStage(stageIdx - 1));
+document.getElementById('stage-next')?.addEventListener('click', () => setStage(stageIdx + 1));
+
+// Swipe on stage image (mobile)
+let stageTouchX = 0;
+stageImg?.addEventListener('touchstart', (e) => {
+  if (e.touches && e.touches.length === 1) stageTouchX = e.touches[0].clientX;
+}, { passive: true });
+stageImg?.addEventListener('touchend', (e) => {
+  if (!e.changedTouches || e.changedTouches.length !== 1) return;
+  const dx = e.changedTouches[0].clientX - stageTouchX;
+  if (Math.abs(dx) > 45) setStage(dx < 0 ? stageIdx + 1 : stageIdx - 1);
+}, { passive: true });
 
 const lightbox = document.getElementById('lightbox');
 const lbImg = document.getElementById('lb-img');
@@ -300,95 +415,94 @@ function showShot(i) {
     if (s.fallback) lbImg.src = s.fallback;
   };
   lbImg.src = s.src;
-  lbImg.alt = s.caption;
-  lbCap.textContent = s.caption;
+  lbImg.alt = `${s.tag} — ${s.caption}`;
+  lbCap.textContent = `${s.tag} — ${s.caption}`;
   lightbox.hidden = false;
   document.body.style.overflow = 'hidden';
 }
+
 function closeLightbox() {
   lightbox.hidden = true;
   document.body.style.overflow = '';
 }
 
-document.querySelectorAll('[data-shot]').forEach((el) => {
-  el.addEventListener('click', () => showShot(Number(el.dataset.shot)));
-});
-document.getElementById('lb-close').addEventListener('click', closeLightbox);
-document.getElementById('lb-prev').addEventListener('click', () => showShot(lbIdx - 1));
-document.getElementById('lb-next').addEventListener('click', () => showShot(lbIdx + 1));
-lightbox.addEventListener('click', (e) => { if (e.target === lightbox) closeLightbox(); });
-let touchStartX = 0;
-lightbox.addEventListener('touchstart', (e) => {
-  if (e.touches && e.touches.length === 1) touchStartX = e.touches[0].clientX;
+document.getElementById('stage-open-lb')?.addEventListener('click', () => showShot(stageIdx));
+document.getElementById('lb-close')?.addEventListener('click', closeLightbox);
+document.getElementById('lb-prev')?.addEventListener('click', () => showShot(lbIdx - 1));
+document.getElementById('lb-next')?.addEventListener('click', () => showShot(lbIdx + 1));
+lightbox?.addEventListener('click', (e) => { if (e.target === lightbox) closeLightbox(); });
+
+let lbTouchX = 0;
+lightbox?.addEventListener('touchstart', (e) => {
+  if (e.touches && e.touches.length === 1) lbTouchX = e.touches[0].clientX;
 }, { passive: true });
-lightbox.addEventListener('touchend', (e) => {
+lightbox?.addEventListener('touchend', (e) => {
   if (!e.changedTouches || e.changedTouches.length !== 1) return;
-  const dx = e.changedTouches[0].clientX - touchStartX;
+  const dx = e.changedTouches[0].clientX - lbTouchX;
   if (Math.abs(dx) > 45) showShot(dx < 0 ? lbIdx + 1 : lbIdx - 1);
 }, { passive: true });
+
 document.addEventListener('keydown', (e) => {
-  if (lightbox.hidden) return;
+  if (!lightbox || lightbox.hidden) return;
   if (e.key === 'Escape') closeLightbox();
   if (e.key === 'ArrowLeft') showShot(lbIdx - 1);
   if (e.key === 'ArrowRight') showShot(lbIdx + 1);
 });
 
+// ── Reference Search ─────────────────────────────────────────────────────
 const refSearch = document.getElementById('ref-search');
-const refGrid = document.querySelector('.ref-grid');
+const refGrid = document.getElementById('ref-grid');
 const refEmpty = document.getElementById('ref-empty');
-refSearch.addEventListener('input', () => {
+refSearch?.addEventListener('input', () => {
   const q = refSearch.value.trim().toLowerCase();
-  let visiblePanels = 0;
-  document.querySelectorAll('.ref-panel').forEach((panel) => {
+  let visibleCards = 0;
+  document.querySelectorAll('.ref-card').forEach((card) => {
     let matches = 0;
-    panel.querySelectorAll('li').forEach((li) => {
+    card.querySelectorAll('li').forEach((li) => {
       const ok = !q || li.textContent.toLowerCase().includes(q);
       li.style.display = ok ? '' : 'none';
       if (ok) matches++;
     });
-    panel.hidden = Boolean(q) && matches === 0;
-    if (!panel.hidden) visiblePanels++;
+    card.hidden = Boolean(q) && matches === 0;
+    if (!card.hidden) visibleCards++;
   });
-  if (refGrid) refGrid.classList.toggle('single-result', visiblePanels === 1);
-  if (refEmpty) refEmpty.hidden = visiblePanels > 0;
+  if (refGrid) refGrid.classList.toggle('single-result', visibleCards === 1);
+  if (refEmpty) refEmpty.hidden = visibleCards > 0;
 });
 
+// ── Scrollspy (Desktop Nav + Mobile Dock) & Smooth Top ──────────────────
 const backTop = document.getElementById('back-top');
-const navMap = new Map();
-document.querySelectorAll('.nav-links a[href^="#"]').forEach((a) => {
-  navMap.set(a.getAttribute('href').slice(1), a);
-});
+const deskLinks = Array.from(document.querySelectorAll('.desk-nav a[href^="#"]'));
+const dockLinks = Array.from(document.querySelectorAll('.mobile-dock a[href^="#"]'));
 const navSections = Array.from(document.querySelectorAll('main section[id]'));
 
 function updateScrollSpy() {
-  backTop.classList.toggle('visible', window.scrollY > 400);
+  backTop?.classList.toggle('visible', window.scrollY > 420);
   const firstSec = navSections[0];
-  const heroCutoff = firstSec ? Math.max(220, firstSec.offsetTop - 220) : 260;
-  if (window.scrollY < heroCutoff) {
-    navMap.forEach((link) => link.classList.remove('active'));
-    return;
-  }
-  const probeY = window.scrollY + window.innerHeight * 0.35;
+  const heroCutoff = firstSec ? Math.max(220, firstSec.offsetTop - 200) : 260;
   let activeId = '';
-  for (const sec of navSections) {
-    if (sec.offsetTop <= probeY) activeId = sec.id;
+  if (window.scrollY >= heroCutoff) {
+    const probeY = window.scrollY + window.innerHeight * 0.35;
+    for (const sec of navSections) {
+      if (sec.offsetTop <= probeY) activeId = sec.id;
+    }
   }
-  navMap.forEach((link, id) => link.classList.toggle('active', id === activeId));
+  deskLinks.forEach((a) => a.classList.toggle('active', a.getAttribute('href').slice(1) === activeId));
+  dockLinks.forEach((a) => a.classList.toggle('active', a.dataset.dock === activeId));
 }
 
 window.addEventListener('scroll', updateScrollSpy, { passive: true });
 window.addEventListener('resize', updateScrollSpy, { passive: true });
 updateScrollSpy();
-backTop.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
-const brandTop = document.querySelector('.brand[href="#top"]');
-if (brandTop) {
-  brandTop.addEventListener('click', (e) => {
-    e.preventDefault();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-    try { window.history.replaceState(null, '', window.location.pathname + window.location.search); } catch {}
-  });
-}
 
+backTop?.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
+document.querySelector('.brand[href="#top"]')?.addEventListener('click', (e) => {
+  e.preventDefault();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  try { window.history.replaceState(null, '', window.location.pathname + window.location.search); } catch {}
+});
+
+// ── Live Latest GitHub Release Version ───────────────────────────────────
 fetch('https://api.github.com/repos/v4vytsc-bit/kaidy/releases/latest')
   .then((r) => (r.ok ? r.json() : null))
   .then((d) => {
@@ -398,10 +512,8 @@ fetch('https://api.github.com/repos/v4vytsc-bit/kaidy/releases/latest')
     const badge = document.getElementById('version-badge');
     if (badge) badge.textContent = tag;
     const dlBtn = document.getElementById('download-btn');
-    if (dlBtn) dlBtn.textContent = `Download ${tag}`;
-    const tuiVer = document.getElementById('tui-ver');
-    if (tuiVer) tuiVer.textContent = `${tag} · sub · best`;
+    if (dlBtn) dlBtn.textContent = `Releases ${tag} ↗`;
     const note = document.getElementById('live-release-note');
-    if (note) note.textContent = `· ${tag} (${count} files)`;
+    if (note) note.textContent = ` · ${tag} (${count} files)`;
   })
   .catch(() => {});

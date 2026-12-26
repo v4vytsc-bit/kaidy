@@ -5,287 +5,266 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" id="meta-theme-color" content="#11121a" />
   <title>Kaidy — Fast, Portable Anime App</title>
-  <meta name="description" content="Fast, portable anime app built in Go. Stream via mpv, download MP4/HLS, theme in 18 palettes, and sync AniList & MyAnimeList." />
+  <meta name="description" content="Fast, portable anime app built in Go. Full TUI dashboard, local Web streaming UI, Rofi launcher, Classic picker, 18 live themes, and AniList/MAL sync." />
   <link rel="icon" href="https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/assets/kaidy.png" type="image/png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" />
-  <link rel="stylesheet" href="./styles.css?v=23" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" />
+  <link rel="stylesheet" href="./styles.css?v=25" />
 </head>
 <body>
-  <!-- Subtle ambient geometric backdrop (colored live by active theme) -->
-  <div class="bg-canvas" aria-hidden="true">
-    <div class="bg-grid"></div>
-    <div class="bg-shape bg-shape-1"></div>
-    <div class="bg-shape bg-shape-2"></div>
-    <svg class="bg-ring" viewBox="0 0 420 420" fill="none">
-      <circle cx="210" cy="210" r="188" stroke="currentColor" stroke-width="1" stroke-dasharray="6 10" />
-      <circle cx="210" cy="210" r="132" stroke="currentColor" stroke-width="1" opacity="0.55" />
-      <rect x="198" y="10" width="24" height="24" rx="5" transform="rotate(45 210 22)" stroke="currentColor" stroke-width="1.2" />
-    </svg>
-  </div>
-
-  <header class="site-header">
-    <div class="container nav-shell">
+  <header class="topbar" id="topbar">
+    <div class="wrap topbar-inner">
       <a class="brand" href="#top">
-        <img src="https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/assets/kaidy.png" onerror="this.onerror=null;this.src='./assets/kaidy.png'" alt="Kaidy" width="30" height="30" decoding="async" />
-        <span class="brand-word">kaidy</span>
-        <span class="badge" id="version-badge">v1.1.22</span>
+        <img src="https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/assets/kaidy.png" onerror="this.onerror=null;this.src='./assets/kaidy.png'" alt="Kaidy" width="28" height="28" decoding="async" />
+        <span class="brand-name">kaidy</span>
+        <span class="ver-tag" id="version-badge">v1.1.22</span>
       </a>
-      <nav class="nav-links" aria-label="Primary">
-        <a href="#install">Install</a>
+
+      <nav class="desk-nav" aria-label="Primary">
+        <a href="#modes">Modes</a>
         <a href="#themes">Themes</a>
-        <a href="#screenshots">Screens</a>
-        <a href="#features">Built-ins</a>
-        <a href="#reference">Keys</a>
+        <a href="#install">Install</a>
+        <a href="#reference">Reference</a>
         <a href="#downloads">Packages</a>
-        <a class="nav-ext" href="https://github.com/v4vytsc-bit/kaidy" target="_blank" rel="noopener">GitHub ↗</a>
       </nav>
-      <div class="header-actions">
-        <button class="icon-btn" id="quick-mode-btn" type="button" title="Toggle dark / light mode">☾ Dark</button>
+
+      <div class="topbar-actions">
+        <a class="chip-btn theme-jump" href="#themes" title="Choose from 18 themes">
+          <span class="chip-dot" aria-hidden="true"></span>
+          <span id="nav-theme-name">kaidy</span>
+        </a>
+        <button class="chip-btn" id="quick-mode-btn" type="button" title="Switch dark / light">☾ Dark</button>
+        <a class="chip-btn gh-btn" href="https://github.com/v4vytsc-bit/kaidy" target="_blank" rel="noopener">GitHub ↗</a>
       </div>
     </div>
   </header>
 
   <main id="top">
-    <section class="hero container">
-      <div class="hero-copy">
-        <div class="eyebrow-row">
-          <span class="hero-brand-lockup">
-            <span class="logo-chip">
-              <img class="hero-logo" src="https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/assets/kaidy.png" onerror="this.onerror=null;this.src='./assets/kaidy.png'" alt="Kaidy emblem" width="52" height="52" decoding="async" />
-            </span>
-            <span class="hero-brand-name">Kaidy</span>
+    <!-- HERO: Asymmetric Desktop Split, Clean Stacked Mobile -->
+    <section class="hero wrap">
+      <div class="hero-left">
+        <div class="hero-kicker">
+          <span class="brand-emblem">
+            <img src="https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/assets/kaidy.png" onerror="this.onerror=null;this.src='./assets/kaidy.png'" alt="" width="34" height="34" decoding="async" />
           </span>
-          <span class="status-pill">
-            <i class="pulse-dot"></i>
-            Portable single binary · Zero ads
-          </span>
+          <span class="kicker-text">Go single binary · Linux · macOS · Windows</span>
         </div>
 
         <h1 class="hero-title">
-          Watch anime, light &amp; <span class="serif-accent">portable.</span>
+          Anime streaming,<br />without the <span class="accent-word">bloat.</span>
         </h1>
 
-        <p class="tagline">
-          Stream through <code>mpv</code>, queue offline MP4/HLS downloads, switch between 18 live themes, and sync AniList &amp; MyAnimeList — as a portable desktop app, Rofi launcher, or TUI.
+        <p class="hero-sub">
+          One portable app with four interfaces — terminal dashboard, local web player, Rofi launcher, and classic picker — backed by <code>mpv</code>, offline downloads, 18 themes, and AniList/MAL sync.
         </p>
 
-        <div class="hero-actions">
-          <a class="btn btn-primary" href="#install">
-            <span>Install Kaidy</span>
-            <span class="btn-arrow" aria-hidden="true">→</span>
-          </a>
-          <a class="btn btn-secondary" id="download-btn" href="https://github.com/v4vytsc-bit/kaidy/releases/latest" target="_blank" rel="noopener">Download v1.1.22</a>
-          <a class="btn btn-ghost" href="#themes">Try 18 palettes</a>
+        <!-- Inline OS-aware quick install right in hero -->
+        <div class="hero-install">
+          <div class="hero-install-head">
+            <span class="mono-label" id="hero-os-label">Quick install · Linux</span>
+            <a class="text-link" href="#install">All platforms →</a>
+          </div>
+          <div class="cmd-row">
+            <span class="cmd-dollar" aria-hidden="true">$</span>
+            <code class="cmd-text" id="hero-cmd">curl -fsSL https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/install.sh | bash</code>
+            <button class="copy-btn" id="hero-copy-btn" type="button">Copy</button>
+          </div>
         </div>
 
-        <div class="hero-meta">
-          <span>Linux · macOS · Windows</span>
-          <i class="diamond" aria-hidden="true"></i>
-          <span>TUI · Web · Rofi · Classic</span>
-          <i class="diamond" aria-hidden="true"></i>
-          <span>Portable &amp; GPLv3</span>
+        <div class="hero-cta-row">
+          <a class="btn btn-solid" id="hero-dl-btn" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-x86_64.AppImage">
+            Download AppImage
+          </a>
+          <a class="btn btn-outline" id="download-btn" href="https://github.com/v4vytsc-bit/kaidy/releases/latest" target="_blank" rel="noopener">
+            Releases v1.1.22 ↗
+          </a>
         </div>
+
+        <dl class="hero-stats">
+          <div><dt>Frontends</dt><dd>TUI · Web · Rofi · Classic</dd></div>
+          <div><dt>Palettes</dt><dd>18 live dark &amp; light</dd></div>
+          <div><dt>License</dt><dd>GPLv3 · Zero ads</dd></div>
+        </dl>
       </div>
 
-      <div class="demo-frame">
-        <button class="shot-btn demo-trigger" type="button" data-shot="0" aria-label="Open full demo">
-          <img src="https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/assets/screenshots/demo.gif" onerror="this.onerror=null;this.src='./assets/screenshots/demo.gif?v=4'" alt="Kaidy demo" width="1176" height="736" loading="eager" decoding="async" />
-          <span class="zoom-hint">Expand ⤢</span>
-        </button>
+      <!-- Interactive Screen Preview Stage -->
+      <div class="hero-stage" id="screens">
+        <div class="stage-tabs" role="tablist" aria-label="App screenshots">
+          <button class="stage-tab active" data-stage="0" role="tab" aria-selected="true" type="button">Demo</button>
+          <button class="stage-tab" data-stage="1" role="tab" aria-selected="false" type="button">Watch</button>
+          <button class="stage-tab" data-stage="2" role="tab" aria-selected="false" type="button">Library</button>
+          <button class="stage-tab" data-stage="3" role="tab" aria-selected="false" type="button">Downloads</button>
+          <button class="stage-tab" data-stage="4" role="tab" aria-selected="false" type="button">Settings</button>
+        </div>
+
+        <div class="stage-frame">
+          <button class="stage-trigger" id="stage-open-lb" type="button" aria-label="Expand current screenshot">
+            <img id="stage-img" src="https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/assets/screenshots/demo.gif" onerror="this.onerror=null;this.src='./assets/screenshots/demo.gif?v=4'" alt="Kaidy UI walkthrough" width="1176" height="736" loading="eager" decoding="async" />
+            <span class="expand-pill">Expand ⤢</span>
+          </button>
+        </div>
+
+        <div class="stage-foot">
+          <p id="stage-caption"><strong>Walkthrough</strong> — Full multi-theme UI tour</p>
+          <div class="stage-arrows">
+            <button class="mini-nav" id="stage-prev" type="button" aria-label="Previous screen">‹</button>
+            <button class="mini-nav" id="stage-next" type="button" aria-label="Next screen">›</button>
+          </div>
+        </div>
       </div>
     </section>
 
-    <div class="section-divider container" aria-hidden="true"><span></span><i class="diamond"></i><span></span></div>
-
-    <section id="install" class="section container">
-      <div class="section-head-row">
+    <!-- FOUR FRONTENDS INTERACTIVE SWITCHER -->
+    <section class="sec wrap" id="modes">
+      <div class="sec-head">
         <div>
-          <span class="sec-kicker">01 · Get started</span>
-          <h2>Install in <span class="serif-accent">one line.</span></h2>
+          <p class="eyebrow">Four interfaces, one binary</p>
+          <h2>Pick how you watch.</h2>
         </div>
-        <span class="detected-pill" id="os-detected-pill" hidden></span>
+        <p class="sec-note">Set any mode as your default in Settings, or switch per run with one flag.</p>
       </div>
 
-      <div class="install-shell">
-        <div class="tabs" id="install-tabs" role="tablist">
-          <button class="tab active" data-tab="linux" role="tab" type="button">Linux</button>
-          <button class="tab" data-tab="macos" role="tab" type="button">macOS</button>
-          <button class="tab" data-tab="win" role="tab" type="button">Windows</button>
-          <button class="tab" data-tab="src" role="tab" type="button">From Source</button>
-          <button class="tab" data-tab="nix" role="tab" type="button">Nix Flake</button>
+      <div class="modes-layout">
+        <div class="mode-rail" role="tablist" aria-label="Kaidy modes">
+          <button class="mode-btn active" data-mode="tui" role="tab" aria-selected="true" type="button">
+            <span class="mode-flag">kaidy</span>
+            <span class="mode-title">Full TUI Dashboard</span>
+            <span class="mode-brief">Multi-pane Watch, Library, Downloads &amp; Settings with inline cover art.</span>
+          </button>
+          <button class="mode-btn" data-mode="web" role="tab" aria-selected="false" type="button">
+            <span class="mode-flag">-web</span>
+            <span class="mode-title">Local Web Streaming App</span>
+            <span class="mode-brief">Standalone desktop window with built-in HLS/MP4 player, AniSkip &amp; spotlight.</span>
+          </button>
+          <button class="mode-btn" data-mode="rofi" role="tab" aria-selected="false" type="button">
+            <span class="mode-flag">-rofi</span>
+            <span class="mode-title">Theme-Synced Rofi UI</span>
+            <span class="mode-brief">Poster-grid desktop launcher colored live from your active Kaidy theme.</span>
+          </button>
+          <button class="mode-btn" data-mode="classic" role="tab" aria-selected="false" type="button">
+            <span class="mode-flag">-classic</span>
+            <span class="mode-title">Classic Fuzzy Picker</span>
+            <span class="mode-brief">Minimal centered keyboard list for ultra-fast launches on any terminal.</span>
+          </button>
         </div>
-        <div class="code-card">
-          <span class="prompt-sigil" aria-hidden="true">$</span>
+
+        <div class="mode-detail" id="mode-detail">
+          <div class="mode-detail-top">
+            <span class="detail-badge" id="mode-badge">Default mode</span>
+            <div class="detail-cmd-wrap">
+              <code id="mode-cmd">kaidy -tui</code>
+              <button class="copy-btn sm" id="copy-mode-btn" type="button">Copy</button>
+            </div>
+          </div>
+          <h3 id="mode-heading">Full TUI Dashboard</h3>
+          <p id="mode-desc">Five synchronized panes built for keyboard speed: trending discovery, Sub/Dub episode lists, AniList &amp; MyAnimeList library tracking, offline download queue, and 39 live settings.</p>
+          <ul class="mode-points" id="mode-points">
+            <li>Inline covers via Kitty, Sixel, Halfblock, or ASCII</li>
+            <li>Smart 10-provider fallback with latency ranking</li>
+            <li>Rebindable keys (<code>K</code>), Sources manager (<code>P</code>), Discord RPC editor (<code>D</code>)</li>
+            <li>Encrypted AniList/MAL tokens &amp; private <code>-nh</code> sessions</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- Compact Core Capabilities Strip -->
+      <div class="cap-strip">
+        <div class="cap-item">
+          <strong>Encrypted Sync</strong>
+          <p>AniList &amp; MAL tokens stored with AES-256-GCM and local <code>0600</code> key. Pass <code>-nh</code> for zero-trace sessions.</p>
+        </div>
+        <div class="cap-item">
+          <strong>Offline Queue</strong>
+          <p>Queue MP4/HLS episodes straight from Watch, Library, or Web with pause/resume, subtitles, and <code>ffmpeg</code> remuxing.</p>
+        </div>
+        <div class="cap-item">
+          <strong>Auto-Skip &amp; RPC</strong>
+          <p>AniSkip skips intros, outros, and recaps automatically while live Discord Rich Presence updates as you watch.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- LIVE 18 THEMES -->
+    <section class="sec wrap" id="themes">
+      <div class="sec-head">
+        <div>
+          <p class="eyebrow">1:1 synced with app presets</p>
+          <h2>18 palettes, live on this page.</h2>
+        </div>
+        <div class="seg-control" role="group" aria-label="Filter palettes">
+          <button class="seg active" data-theme-filter="all" type="button">All (18)</button>
+          <button class="seg" data-theme-filter="dark" type="button">Dark (9)</button>
+          <button class="seg" data-theme-filter="light" type="button">Light (9)</button>
+        </div>
+      </div>
+
+      <div class="theme-bar">
+        <div class="theme-current">
+          <span class="tri-dots" aria-hidden="true">
+            <i class="dot-bg"></i>
+            <i class="dot-ac"></i>
+            <i class="dot-ac2"></i>
+          </span>
+          <strong id="active-theme-name">kaidy</strong>
+          <span class="mode-pill" id="active-theme-mode">dark</span>
+        </div>
+        <div class="theme-cmd">
+          <code id="theme-cli-cmd">kaidy -theme kaidy</code>
+          <button class="copy-btn sm" id="copy-theme-btn" type="button">Copy</button>
+        </div>
+      </div>
+
+      <div class="swatch-grid" id="theme-grid"></div>
+    </section>
+
+    <!-- INSTALL -->
+    <section class="sec wrap" id="install">
+      <div class="sec-head">
+        <div>
+          <p class="eyebrow">Get started</p>
+          <h2>Install in seconds.</h2>
+        </div>
+        <span class="os-badge" id="os-detected-pill" hidden></span>
+      </div>
+
+      <div class="install-box">
+        <div class="install-tabs" id="install-tabs" role="tablist">
+          <button class="itab active" data-tab="linux" role="tab" type="button">Linux</button>
+          <button class="itab" data-tab="macos" role="tab" type="button">macOS</button>
+          <button class="itab" data-tab="win" role="tab" type="button">Windows</button>
+          <button class="itab" data-tab="src" role="tab" type="button">From Source</button>
+          <button class="itab" data-tab="nix" role="tab" type="button">Nix Flake</button>
+        </div>
+
+        <div class="cmd-row cmd-row-lg">
+          <span class="cmd-dollar" aria-hidden="true">$</span>
           <pre id="install-cmd"><code>curl -fsSL https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/install.sh | bash</code></pre>
           <button class="copy-btn" id="copy-btn" type="button">Copy</button>
         </div>
-        <div class="install-footer">
-          <p class="hint" id="install-hint">Installs to <code>~/.local/bin/kaidy</code>. Works with <code>mpv</code>, <code>vlc</code>, or <code>iina</code>.</p>
-          <a class="btn btn-secondary btn-sm" id="os-direct-dl" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-x86_64.AppImage">Download AppImage</a>
+
+        <div class="install-foot">
+          <p class="hint" id="install-hint">Installs to <code>~/.local/bin/kaidy</code>. Works with <code>mpv</code> or <code>vlc</code>.</p>
+          <a class="btn btn-outline btn-sm" id="os-direct-dl" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-x86_64.AppImage">Download AppImage</a>
         </div>
-        <p class="ref-empty" id="ref-empty" hidden>No matching keys or CLI flags.</p>
       </div>
     </section>
 
-    <section id="themes" class="section container">
-      <div class="section-head-row">
+    <!-- REFERENCE: KEYS & CLI FLAGS -->
+    <section class="sec wrap" id="reference">
+      <div class="sec-head">
         <div>
-          <span class="sec-kicker">02 · Themes</span>
-          <h2>Eighteen palettes, <span class="serif-accent">live.</span></h2>
-          <p class="section-lead">Tap any swatch to retheme this page and copy the matching CLI flag.</p>
+          <p class="eyebrow">Cheat sheet</p>
+          <h2>Keys &amp; CLI flags.</h2>
         </div>
-        <div class="filter-pills" role="group" aria-label="Filter themes">
-          <button class="pill active" data-theme-filter="all" type="button">All · 18</button>
-          <button class="pill" data-theme-filter="dark" type="button">Dark · 9</button>
-          <button class="pill" data-theme-filter="light" type="button">Light · 9</button>
-        </div>
+        <input class="filter-input" id="ref-search" type="search" placeholder="Search (web, rofi, nh, theme, skip)..." aria-label="Filter keys and CLI flags" />
       </div>
 
-      <div class="theme-cmd-bar">
-        <div class="theme-preview-meta">
-          <span class="triad-preview" aria-hidden="true">
-            <i class="t-bg"></i>
-            <i class="t-ac"></i>
-            <i class="t-ac2"></i>
-          </span>
-          <strong id="active-theme-name">kaidy</strong>
-          <span class="mode-tag" id="active-theme-mode">dark</span>
-        </div>
-        <div class="theme-cmd-copy">
-          <code id="theme-cli-cmd">kaidy -theme kaidy</code>
-          <button class="copy-btn small" id="copy-theme-btn" type="button">Copy</button>
-        </div>
-      </div>
-
-      <div class="theme-grid" id="theme-grid"></div>
-    </section>
-
-    <section id="screenshots" class="section container">
-      <div class="section-head-row">
-        <div>
-          <span class="sec-kicker">03 · Inside the UI</span>
-          <h2>Every pane, <span class="serif-accent">keyboard-first.</span></h2>
-        </div>
-        <div class="filter-pills" role="group" aria-label="Screenshots">
-          <button class="pill active" data-shot-filter="all" type="button">All</button>
-          <button class="pill" data-shot-filter="browse" type="button">Watch</button>
-          <button class="pill" data-shot-filter="library" type="button">Library</button>
-          <button class="pill" data-shot-filter="downloads" type="button">Downloads</button>
-          <button class="pill" data-shot-filter="settings" type="button">Settings</button>
-          <button class="pill" data-shot-filter="demo" type="button">Demo</button>
-        </div>
-      </div>
-
-      <div class="shot-grid" id="shot-grid">
-        <figure class="shot" data-shot-cat="browse">
-          <button class="shot-btn" type="button" data-shot="1" aria-label="Watch screenshot">
-            <img src="https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/assets/screenshots/browse.png" onerror="this.onerror=null;this.src='./assets/screenshots/browse.png?v=2'" alt="Watch tab" width="1176" height="736" loading="lazy" decoding="async" />
-            <span class="zoom-hint">Expand ⤢</span>
-          </button>
-          <figcaption><span class="cap-tag">Watch</span> Trending auto-load, Sub/Dub lists &amp; inline covers</figcaption>
-        </figure>
-        <figure class="shot" data-shot-cat="library">
-          <button class="shot-btn" type="button" data-shot="2" aria-label="Library screenshot">
-            <img src="https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/assets/screenshots/library.png" onerror="this.onerror=null;this.src='./assets/screenshots/library.png?v=2'" alt="Library tab" width="1176" height="736" loading="lazy" decoding="async" />
-            <span class="zoom-hint">Expand ⤢</span>
-          </button>
-          <figcaption><span class="cap-tag">Library</span> AniList &amp; MAL sync, scores, and related sequels</figcaption>
-        </figure>
-        <figure class="shot" data-shot-cat="downloads">
-          <button class="shot-btn" type="button" data-shot="3" aria-label="Downloads screenshot">
-            <img src="https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/assets/screenshots/downloads.png" onerror="this.onerror=null;this.src='./assets/screenshots/downloads.png?v=2'" alt="Downloads tab" width="1176" height="736" loading="lazy" decoding="async" />
-            <span class="zoom-hint">Expand ⤢</span>
-          </button>
-          <figcaption><span class="cap-tag">Downloads</span> MP4 &amp; HLS queue with pause/resume &amp; ffmpeg remux</figcaption>
-        </figure>
-        <figure class="shot" data-shot-cat="settings">
-          <button class="shot-btn" type="button" data-shot="4" aria-label="Settings screenshot">
-            <img src="https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/assets/screenshots/settings.png" onerror="this.onerror=null;this.src='./assets/screenshots/settings.png?v=2'" alt="Settings tab" width="1176" height="736" loading="lazy" decoding="async" />
-            <span class="zoom-hint">Expand ⤢</span>
-          </button>
-          <figcaption><span class="cap-tag">Settings</span> 39 options, sources, keybindings &amp; live Discord RPC editor</figcaption>
-        </figure>
-        <figure class="shot shot-wide" data-shot-cat="demo">
-          <button class="shot-btn" type="button" data-shot="0" aria-label="Demo GIF">
-            <img src="https://raw.githubusercontent.com/v4vytsc-bit/kaidy/main/assets/screenshots/demo.gif" onerror="this.onerror=null;this.src='./assets/screenshots/demo.gif?v=4'" alt="Kaidy demo GIF" width="1176" height="736" loading="lazy" decoding="async" />
-            <span class="zoom-hint">Expand ⤢</span>
-          </button>
-          <figcaption><span class="cap-tag">Walkthrough</span> Full multi-theme UI tour</figcaption>
-        </figure>
-      </div>
-    </section>
-
-    <section id="features" class="section container">
-      <div class="section-head-row">
-        <div>
-          <span class="sec-kicker">04 · What's inside</span>
-          <h2>Built to stay <span class="serif-accent">out of your way.</span></h2>
-        </div>
-      </div>
-
-      <div class="bento-grid">
-        <article class="bento-card bento-span-7 bento-accent">
-          <div class="bento-top">
-            <span class="bento-num">01</span>
-            <div class="mini-pills">
-              <code>-tui</code>
-              <code>-web</code>
-              <code>-rofi</code>
-              <code>-classic</code>
-            </div>
-          </div>
-          <h3>Four frontends, one binary</h3>
-          <p>Switch seamlessly between the full terminal dashboard, local Web Streaming app with built-in player, theme-synced Rofi poster grid, or Classic fuzzy picker — and set any as your default.</p>
-        </article>
-
-        <article class="bento-card bento-span-5">
-          <div class="bento-top">
-            <span class="bento-num">02</span>
-            <span class="bento-chip">AES-256-GCM</span>
-          </div>
-          <h3>Encrypted tokens &amp; <code>-nh</code></h3>
-          <p>AniList and MyAnimeList tokens stay encrypted on disk with a local <code>0600</code> key. Pass <code>-nh</code> to keep history and Discord RPC completely off.</p>
-        </article>
-
-        <article class="bento-card bento-span-5">
-          <div class="bento-top">
-            <span class="bento-num">03</span>
-            <span class="bento-chip">MP4 · HLS</span>
-          </div>
-          <h3>Offline download queue</h3>
-          <p>Queue episodes straight from Watch or Library with pause/resume, subtitle sidecars, and automatic <code>ffmpeg</code> remuxing.</p>
-        </article>
-
-        <article class="bento-card bento-span-7">
-          <div class="bento-top">
-            <span class="bento-num">04</span>
-            <div class="mini-pills">
-              <span>Smart Sources</span>
-              <span>AniSkip</span>
-              <span>Discord RPC</span>
-            </div>
-          </div>
-          <h3>Smart sources, auto-skips &amp; live presence</h3>
-          <p>Providers rank themselves by latency and fall back automatically on 404s. Add custom sites or env-backed Consumet sources, skip OP/ED and fillers, and customize your Discord card live.</p>
-        </article>
-      </div>
-    </section>
-
-    <section id="reference" class="section container">
-      <div class="section-head-row">
-        <div>
-          <span class="sec-kicker">05 · Reference</span>
-          <h2>Keys &amp; <span class="serif-accent">CLI flags.</span></h2>
-        </div>
-        <input class="search-input" id="ref-search" type="search" placeholder="Filter (theme, rofi, nh, skip)..." aria-label="Filter controls and flags" />
-      </div>
-      <div class="ref-grid">
-        <div class="ref-panel">
-          <div class="panel-head">
+      <div class="ref-grid" id="ref-grid">
+        <div class="ref-card">
+          <div class="ref-card-head">
             <h3>Keybindings</h3>
-            <span class="panel-badge">Rebindable via K</span>
+            <span class="ref-meta">Rebind via K</span>
           </div>
           <ul class="ref-list" id="keys-list">
             <li><kbd>Tab</kbd><span>Switch tabs</span></li>
@@ -294,31 +273,33 @@
             <li><kbd>d</kbd><span>Queue download</span></li>
             <li><kbd>Ctrl+D</kbd><span>Jump to Downloads</span></li>
             <li><kbd>m</kbd><span>Action menu</span></li>
-            <li><kbd>t</kbd><span>AniList / Provider stack</span></li>
+            <li><kbd>t</kbd><span>AniList / 10-Provider stack</span></li>
             <li><kbd>v</kbd><span>Reveal 18+ cover</span></li>
-            <li><kbd>P</kbd><span>Sources manager</span></li>
-            <li><kbd>K</kbd><span>Edit keybindings</span></li>
-            <li><kbd>D</kbd><span>Discord RPC editor</span></li>
+            <li><kbd>P</kbd><span>Sources manager (Settings)</span></li>
+            <li><kbd>K</kbd><span>Keybindings editor (Settings)</span></li>
+            <li><kbd>D</kbd><span>Discord RPC editor (Settings)</span></li>
             <li><kbd>?</kbd><span>Help overlay</span></li>
           </ul>
         </div>
-        <div class="ref-panel">
-          <div class="panel-head">
+
+        <div class="ref-card">
+          <div class="ref-card-head">
             <h3>CLI Flags</h3>
-            <span class="panel-badge">Strict validation</span>
+            <span class="ref-meta">Strict validation</span>
           </div>
           <ul class="ref-list" id="flags-list">
+            <li><code>-web</code><span>Local web streaming app</span></li>
+            <li><code>-web-window</code><span><code>app</code> / <code>browser</code> / <code>none</code></span></li>
+            <li><code>-tui</code><span>Full TUI dashboard</span></li>
+            <li><code>-rofi</code><span>Theme-synced Rofi UI</span></li>
+            <li><code>-classic</code><span>Classic fuzzy picker</span></li>
             <li><code>-theme &lt;name&gt;</code><span>Apply theme preset</span></li>
             <li><code>-setup</code><span>Run setup wizard</span></li>
             <li><code>-n 5 "title"</code><span>Play episode 5 directly</span></li>
             <li><code>-nh</code><span>Private no-history mode</span></li>
-            <li><code>-web</code><span>Local web streaming app</span></li>
-            <li><code>-tui</code><span>Full TUI dashboard</span></li>
-            <li><code>-rofi</code><span>Theme-synced Rofi UI</span></li>
-            <li><code>-classic</code><span>Classic fuzzy list</span></li>
-            <li><code>-vlc</code><span>Use VLC player</span></li>
             <li><code>-quality 720p</code><span>Set stream quality</span></li>
             <li><code>-sub / -dub</code><span>Preferred audio</span></li>
+            <li><code>-vlc</code><span>Use VLC player</span></li>
             <li><code>-no-discord</code><span>Disable Discord RPC</span></li>
             <li><code>-c</code><span>Continue last watched</span></li>
             <li><code>-u / -v</code><span>Update / version</span></li>
@@ -328,43 +309,83 @@
       </div>
     </section>
 
-    <section id="downloads" class="section container">
-      <div class="section-head-row">
+    <!-- DIRECT PACKAGES -->
+    <section class="sec wrap" id="downloads">
+      <div class="sec-head">
         <div>
-          <span class="sec-kicker">06 · Packages</span>
-          <h2>Direct <span class="serif-accent">downloads.</span></h2>
-          <p class="section-lead"><a href="https://github.com/v4vytsc-bit/kaidy/releases/latest" target="_blank" rel="noopener">GitHub Releases ↗</a> <span id="live-release-note"></span></p>
+          <p class="eyebrow">Prebuilt binaries</p>
+          <h2>Direct packages.</h2>
         </div>
+        <p class="sec-note">
+          <a class="text-link" href="https://github.com/v4vytsc-bit/kaidy/releases/latest" target="_blank" rel="noopener">GitHub Releases ↗</a>
+          <span id="live-release-note"></span>
+        </p>
       </div>
-      <div class="dl-grid" id="dl-grid">
-        <a class="dl-item" data-os="win" data-primary="true" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-windows-installer.exe"><strong>Windows Installer</strong><span>kaidy-windows-installer.exe</span></a>
-        <a class="dl-item" data-os="win" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-windows-x86_64.exe"><strong>Windows Portable</strong><span>kaidy-windows-x86_64.exe</span></a>
-        <a class="dl-item" data-os="macos" data-primary="true" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-macos-universal.dmg"><strong>macOS App Bundle</strong><span>kaidy-macos-universal.dmg</span></a>
-        <a class="dl-item" data-os="macos" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-macos-universal"><strong>macOS CLI</strong><span>kaidy-macos-universal</span></a>
-        <a class="dl-item" data-os="linux" data-primary="true" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-x86_64.AppImage"><strong>Linux AppImage</strong><span>kaidy-linux-x86_64.AppImage</span></a>
-        <a class="dl-item" data-os="linux" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-x86_64.deb"><strong>Debian / Ubuntu</strong><span>kaidy-linux-x86_64.deb</span></a>
-        <a class="dl-item" data-os="linux" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-x86_64.rpm"><strong>Fedora / RHEL</strong><span>kaidy-linux-x86_64.rpm</span></a>
-        <a class="dl-item" data-os="linux" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-x86_64"><strong>Linux x86_64</strong><span>kaidy-linux-x86_64</span></a>
-        <a class="dl-item" data-os="linux" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-arm64"><strong>Linux ARM64</strong><span>kaidy-linux-arm64</span></a>
+
+      <div class="pkg-grid" id="dl-grid">
+        <a class="pkg-card" data-os="linux" data-primary="true" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-x86_64.AppImage">
+          <div class="pkg-top"><strong>Linux AppImage</strong><span class="pkg-ext">AppImage</span></div>
+          <span class="pkg-file">kaidy-linux-x86_64.AppImage</span>
+        </a>
+        <a class="pkg-card" data-os="linux" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-x86_64.deb">
+          <div class="pkg-top"><strong>Debian / Ubuntu</strong><span class="pkg-ext">.deb</span></div>
+          <span class="pkg-file">kaidy-linux-x86_64.deb</span>
+        </a>
+        <a class="pkg-card" data-os="linux" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-x86_64.rpm">
+          <div class="pkg-top"><strong>Fedora / RHEL</strong><span class="pkg-ext">.rpm</span></div>
+          <span class="pkg-file">kaidy-linux-x86_64.rpm</span>
+        </a>
+        <a class="pkg-card" data-os="linux" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-x86_64">
+          <div class="pkg-top"><strong>Linux x86_64</strong><span class="pkg-ext">binary</span></div>
+          <span class="pkg-file">kaidy-linux-x86_64</span>
+        </a>
+        <a class="pkg-card" data-os="linux" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-linux-arm64">
+          <div class="pkg-top"><strong>Linux ARM64</strong><span class="pkg-ext">binary</span></div>
+          <span class="pkg-file">kaidy-linux-arm64</span>
+        </a>
+        <a class="pkg-card" data-os="macos" data-primary="true" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-macos-universal.dmg">
+          <div class="pkg-top"><strong>macOS App Bundle</strong><span class="pkg-ext">.dmg</span></div>
+          <span class="pkg-file">kaidy-macos-universal.dmg</span>
+        </a>
+        <a class="pkg-card" data-os="macos" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-macos-universal">
+          <div class="pkg-top"><strong>macOS CLI</strong><span class="pkg-ext">universal</span></div>
+          <span class="pkg-file">kaidy-macos-universal</span>
+        </a>
+        <a class="pkg-card" data-os="win" data-primary="true" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-windows-installer.exe">
+          <div class="pkg-top"><strong>Windows Installer</strong><span class="pkg-ext">.exe</span></div>
+          <span class="pkg-file">kaidy-windows-installer.exe</span>
+        </a>
+        <a class="pkg-card" data-os="win" href="https://github.com/v4vytsc-bit/kaidy/releases/latest/download/kaidy-windows-x86_64.exe">
+          <div class="pkg-top"><strong>Windows Portable</strong><span class="pkg-ext">.exe</span></div>
+          <span class="pkg-file">kaidy-windows-x86_64.exe</span>
+        </a>
       </div>
     </section>
   </main>
 
-  <footer class="site-footer container">
-    <div class="footer-row">
-      <p class="footer-brand"><strong>kaidy</strong> · GPLv3 · Does not host media files.</p>
-      <p class="footer-links">
-        <a href="https://github.com/v4vytsc-bit/kaidy" target="_blank" rel="noopener">GitHub</a>
-        <a href="https://github.com/v4vytsc-bit/kaidy/blob/main/docs/providers.md" target="_blank" rel="noopener">Docs</a>
-        <a href="https://github.com/v4vytsc-bit/kaidy/releases/latest" target="_blank" rel="noopener">Releases</a>
-        <a href="https://nekoweb.org/" target="_blank" rel="noopener">Nekoweb</a>
-      </p>
-    </div>
+  <footer class="site-footer wrap">
+    <p class="foot-left"><strong>kaidy</strong> · GPLv3 · Does not host media files.</p>
+    <nav class="foot-links" aria-label="Footer">
+      <a href="https://github.com/v4vytsc-bit/kaidy" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/v4vytsc-bit/kaidy/blob/main/docs/providers.md" target="_blank" rel="noopener">Docs</a>
+      <a href="https://github.com/v4vytsc-bit/kaidy/releases/latest" target="_blank" rel="noopener">Releases</a>
+      <a href="https://nekoweb.org/" target="_blank" rel="noopener">Nekoweb</a>
+    </nav>
   </footer>
+
+  <!-- Mobile Bottom Dock (only visible on small screens) -->
+  <nav class="mobile-dock" aria-label="Mobile navigation">
+    <a href="#modes" data-dock="modes">Modes</a>
+    <a href="#themes" data-dock="themes">Themes</a>
+    <a href="#install" data-dock="install">Install</a>
+    <a href="#reference" data-dock="reference">Keys</a>
+    <a href="#downloads" data-dock="downloads">Get</a>
+  </nav>
 
   <button class="back-top" id="back-top" type="button" aria-label="Back to top">↑</button>
 
-  <div class="lightbox" id="lightbox" hidden role="dialog" aria-modal="true" aria-label="Screenshot">
+  <!-- Lightbox -->
+  <div class="lightbox" id="lightbox" hidden role="dialog" aria-modal="true" aria-label="Screenshot viewer">
     <button class="lb-close" id="lb-close" type="button" aria-label="Close">×</button>
     <button class="lb-nav lb-prev" id="lb-prev" type="button" aria-label="Previous">‹</button>
     <figure class="lb-figure">
@@ -374,6 +395,6 @@
     <button class="lb-nav lb-next" id="lb-next" type="button" aria-label="Next">›</button>
   </div>
 
-  <script src="./script.js?v=23"></script>
+  <script src="./script.js?v=25"></script>
 </body>
 </html>
