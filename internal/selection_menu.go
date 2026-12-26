@@ -829,10 +829,10 @@ func DynamicSelectPreviewWithRefresh(options map[string]RofiSelectPreview, addne
 		}
 
 		if addnewoption {
-			rofiInput.WriteString("Add new anime\n")
+			rofiInput.WriteString("Add new anime\x00icon\x1flist-add\n")
 		}
-		rofiInput.WriteString("Back\n")
-		rofiInput.WriteString("Quit\n")
+		rofiInput.WriteString("Back\x00icon\x1fgo-previous\n")
+		rofiInput.WriteString("Quit\x00icon\x1fapplication-exit\n")
 
 		configPath := filepath.Join(GetStoragePath(), "selectanimepreview.rasi")
 		// NOTE: Need `-markup-rows` to enable pango
