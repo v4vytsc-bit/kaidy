@@ -471,29 +471,47 @@ const deskLinks = Array.from(document.querySelectorAll('.desk-nav a[href^="#"]')
 const dockLinks = Array.from(document.querySelectorAll('.mobile-dock a[href^="#"]'));
 const navSections = Array.from(document.querySelectorAll('main section[id]'));
 
+function setActiveNav(activeId) {
+  deskLinks.forEach((a) => a.classList.toggle('active', Boolean(activeId) && a.getAttribute('href').slice(1) === activeId));
+  dockLinks.forEach((a) => a.classList.toggle('active', Boolean(activeId) && a.dataset.dock === activeId));
+}
+
 function updateScrollSpy() {
-  backTop?.classList.toggle('visible', window.scrollY > 420);
+  const y = window.scrollY || document.documentElement.scrollTop || 0;
+  backTop?.classList.toggle('visible', y > 420);
   const firstSec = navSections[0];
   const heroCutoff = firstSec ? Math.max(220, firstSec.offsetTop - 200) : 260;
-  let activeId = '';
-  if (window.scrollY >= heroCutoff) {
-    const probeY = window.scrollY + window.innerHeight * 0.35;
-    for (const sec of navSections) {
-      if (sec.offsetTop <= probeY) activeId = sec.id;
-    }
+  if (y <= 40 || y < heroCutoff) {
+    setActiveNav('');
+    return;
   }
-  deskLinks.forEach((a) => a.classList.toggle('active', a.getAttribute('href').slice(1) === activeId));
-  dockLinks.forEach((a) => a.classList.toggle('active', a.dataset.dock === activeId));
+  const probeY = y + window.innerHeight * 0.35;
+  let activeId = '';
+  for (const sec of navSections) {
+    if (sec.offsetTop <= probeY) activeId = sec.id;
+  }
+  setActiveNav(activeId);
 }
 
 window.addEventListener('scroll', updateScrollSpy, { passive: true });
+window.addEventListener('scrollend', updateScrollSpy, { passive: true });
 window.addEventListener('resize', updateScrollSpy, { passive: true });
 updateScrollSpy();
 
-backTop?.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
+function scrollToTopClean(triggerEl, isPointerClick) {
+  setActiveNav('');
+  if (isPointerClick && triggerEl && typeof triggerEl.blur === 'function') {
+    triggerEl.blur();
+  }
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  setTimeout(updateScrollSpy, 350);
+  setTimeout(updateScrollSpy, 750);
+}
+
+backTop?.addEventListener('click', (e) => scrollToTopClean(e.currentTarget, e.detail > 0));
 document.querySelector('.brand[href="#top"]')?.addEventListener('click', (e) => {
   e.preventDefault();
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+  scrollToTopClean(e.currentTarget, e.detail > 0);
   try { window.history.replaceState(null, '', window.location.pathname + window.location.search); } catch {}
 });
 

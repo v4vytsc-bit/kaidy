@@ -71,6 +71,10 @@ kbd {
   outline-offset: 2px;
 }
 
+.brand:focus:not(:focus-visible) {
+  outline: none;
+}
+
 .wrap {
   width: min(1160px, calc(100% - 32px));
   margin-inline: auto;
