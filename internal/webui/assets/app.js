@@ -13,7 +13,6 @@
     continueWatching: [],
     searchItems: null,
     searchQuery: "",
-    sidebarMode: "airing",
     library: { Watching: [], Planning: [], Completed: [], Paused: [], Dropped: [], Rewatching: [] },
     libCat: "Watching",
     watch: {
@@ -230,40 +229,6 @@
     } else {
       items.forEach((a) => grid.appendChild(makeAnimeCard(a)));
     }
-    renderSidebar();
-  }
-
-  function renderSidebar() {
-    const list = $("#ranked-list");
-    const items = state.sidebarMode === "watching"
-      ? state.continueWatching
-      : [...state.trending]
-          .filter((a) => (a.CommunityScore || 0) > 0)
-          .sort((a, b) => (b.CommunityScore || 0) - (a.CommunityScore || 0))
-          .slice(0, 10);
-    $("#sidebar-title").textContent = state.sidebarMode === "watching" ? "Watching" : "Top Rated";
-    list.innerHTML = "";
-    if (!items.length) {
-      list.innerHTML = `<p class="muted small">Empty list.</p>`;
-      return;
-    }
-    items.forEach((a) => {
-      const row = document.createElement("div");
-      row.className = "rank-item";
-      const meta = [];
-      if (a.CommunityScore > 0) meta.push(`★ ${a.CommunityScore.toFixed(1)}`);
-      if (a.Progress > 0) meta.push(`Ep ${a.Progress}/${a.TotalEpisodes || "?"}`);
-      else if (a.TotalEpisodes > 0) meta.push(`${a.TotalEpisodes} eps`);
-      row.innerHTML = `
-        <img class="rank-thumb" src="${esc(a.CoverURL || "./kaidy.png")}" alt="" loading="lazy" />
-        <div>
-          <div class="rank-title">${esc(animeTitle(a))}</div>
-          <div class="rank-sub">${esc(meta.join(" · ") || a.Format || "TV")}</div>
-        </div>
-      `;
-      row.onclick = () => openWatch(a);
-      list.appendChild(row);
-    });
   }
 
   async function openWatch(animeItem) {
@@ -741,13 +706,6 @@
     $("#brand-home").onclick = () => { state.searchItems = null; switchView("home"); renderHome(); };
     document.querySelectorAll(".nav-pill").forEach((b) => { b.onclick = () => switchView(b.dataset.view); });
     document.querySelectorAll("[data-jump]").forEach((b) => { b.onclick = () => switchView(b.dataset.jump); });
-    document.querySelectorAll("[data-side]").forEach((b) => {
-      b.onclick = () => {
-        state.sidebarMode = b.dataset.side;
-        document.querySelectorAll("[data-side]").forEach((x) => x.classList.toggle("active", x === b));
-        renderSidebar();
-      };
-    });
 
     $("#search-mode-btn").onclick = () => {
       state.searchMode = state.searchMode === "anilist" ? "providers" : "anilist";
