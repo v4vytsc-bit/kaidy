@@ -604,7 +604,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusForbidden, "cross-origin request blocked")
 			return
 		}
-		var next tui.SettingsState
+		next := s.backend.LoadSettings()
 		if err := decodeJSONBody(r, &next); err != nil {
 			writeJSONError(w, http.StatusBadRequest, "invalid settings payload")
 			return

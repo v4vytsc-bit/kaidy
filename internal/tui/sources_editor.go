@@ -663,7 +663,7 @@ func (s *sourcesEditorModal) render(styles theme.Styles, spinnerView string, wid
 	lines := []string{
 		styles.PaneTitle.Render(truncateDisplayWidth("Streaming Sources — Smart Auto / Manual / Custom", innerW)),
 		styles.Accent.Render(truncateDisplayWidth(fmt.Sprintf("Order Mode: ◀  %s  ▶   (m or ←/→ to switch)", modeLabel), innerW)),
-		styles.Foreground.Render(truncateDisplayWidth(fmt.Sprintf("Private (-nh) Custom Sources: ◀  %s  ▶   (p to toggle)", privateStorageLabel), innerW)),
+		styles.Foreground.Render(truncateDisplayWidth(fmt.Sprintf("Private (-nh) Sources: ◀ %s ▶  (p to toggle)", privateStorageLabel), innerW)),
 	}
 	if s.state.PrivateMode && s.state.NoSaveCustomSourcesInPrivate {
 		lines = append(lines, styles.Warning.Render(truncateDisplayWidth("[PRIVATE · -nh] Custom sources added here won't be saved to disk", innerW)))

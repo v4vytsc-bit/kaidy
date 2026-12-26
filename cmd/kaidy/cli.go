@@ -368,6 +368,31 @@ func parseAndValidateCLI(progName string, args []string, cfg *internal.KaidyConf
 		return opts, 2, err
 	}
 
+	// Reject -v / -version when combined with other flags or positional args.
+	if opts.Version {
+		if len(modeFlags) > 0 {
+			err := fmt.Errorf("conflicting flags: -v cannot be used together with %s", strings.Join(modeFlags, " and "))
+			fmt.Fprintln(out, err)
+			fs.Usage()
+			return opts, 2, err
+		}
+		if len(fs.Args()) > 0 {
+			err := fmt.Errorf("unexpected argument %q with -v", fs.Args()[0])
+			fmt.Fprintln(out, err)
+			fs.Usage()
+			return opts, 2, err
+		}
+		return opts, 0, nil
+	}
+
+	// Reject bare "--" with no positional search title following it.
+	if sawDoubleDash && len(fs.Args()) == 0 {
+		err := fmt.Errorf("invalid argument \"--\": expected a search title after \"--\"")
+		fmt.Fprintln(out, err)
+		fs.Usage()
+		return opts, 2, err
+	}
+
 	// Validate positional arguments.
 	directQuery, posErr := validatePositionalArgs(fs.Args(), sawDoubleDash)
 	if posErr != nil {
@@ -376,6 +401,17 @@ func parseAndValidateCLI(progName string, args []string, cfg *internal.KaidyConf
 		return opts, 2, posErr
 	}
 	opts.DirectQuery = directQuery
+
+	if len(modeFlags) > 0 && opts.DirectQuery != "" {
+		hint := ""
+		if explicit["web"] {
+			hint = " (use -web-window app|browser|none to configure the window)"
+		}
+		err := fmt.Errorf("conflicting arguments: %s cannot be combined with positional argument %q%s", modeFlags[0], opts.DirectQuery, hint)
+		fmt.Fprintln(out, err)
+		fs.Usage()
+		return opts, 2, err
+	}
 
 	if explicit["n"] && opts.DirectQuery == "" {
 		err := fmt.Errorf("flag -n requires an anime search title (e.g. kaidy -n 5 \"Frieren\")")

@@ -179,3 +179,68 @@ func TestWebUIServerHLSProxySubtitleAndCSRF(t *testing.T) {
 		t.Fatalf("expected SRT->VTT subtitle, got status=%d body=%q", rec.Code, rec.Body.String())
 	}
 }
+
+func TestWebUISettingsPartialMergePreservesOtherFields(t *testing.T) {
+	dm := downloader.NewManager(downloader.Options{BaseDir: t.TempDir()})
+	defer dm.Close()
+	backend := &mockWebBackend{
+		settings: tui.SettingsState{
+			Theme:             "kaidy",
+			DefaultMode:       "web",
+			SubOrDub:          "sub",
+			StreamQuality:     "720p",
+			SkipOp:            true,
+			SkipEd:            true,
+			HideMatureContent: true,
+		},
+		dm: dm,
+	}
+	srv, err := NewServer(backend, http.DefaultClient)
+	if err != nil {
+		t.Fatalf("NewServer failed: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/settings", strings.NewReader(`{"Theme":"nord"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/settings failed: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if backend.settings.Theme != "nord" {
+		t.Fatalf("expected Theme=nord, got %q", backend.settings.Theme)
+	}
+	if backend.settings.SubOrDub != "sub" || backend.settings.StreamQuality != "720p" || !backend.settings.SkipOp || !backend.settings.SkipEd || !backend.settings.HideMatureContent || backend.settings.DefaultMode != "web" {
+		t.Fatalf("partial POST /api/settings clobbered omitted fields: %+v", backend.settings)
+	}
+}
+
+func TestWebUISubtitleProxyRetriesWithoutOriginOrReferer(t *testing.T) {
+	// Simulate a subtitle CDN that rejects requests carrying Origin or Referer with 403.
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Origin") != "" || r.Header.Get("Referer") != "" {
+			http.Error(w, "forbidden with origin/referer", http.StatusForbidden)
+			return
+		}
+		_, _ = w.Write([]byte("WEBVTT\n\n00:00.000 --> 00:02.000\nClean subtitle!\n"))
+	}))
+	defer up.Close()
+
+	dm := downloader.NewManager(downloader.Options{BaseDir: t.TempDir()})
+	defer dm.Close()
+	backend := &mockWebBackend{
+		upstreamURL: up.URL + "/video.mp4",
+		subURL:      up.URL + "/sub.vtt",
+		settings:    tui.SettingsState{Theme: "kaidy"},
+		dm:          dm,
+	}
+	srv, err := NewServer(backend, up.Client())
+	if err != nil {
+		t.Fatalf("NewServer failed: %v", err)
+	}
+	tok := srv.proxy.Register(up.URL+"/sub.vtt", "https://anilight.live/", "")
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/proxy/sub?tok="+tok, nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Clean subtitle!") {
+		t.Fatalf("expected 200 after header fallback, got status=%d body=%q", rec.Code, rec.Body.String())
+	}
+}

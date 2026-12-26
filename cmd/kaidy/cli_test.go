@@ -64,6 +64,16 @@ func TestParseAndValidateCLIRejectsInvalidAndConflictingArgs(t *testing.T) {
 		{"conflict dub sub", []string{"-dub", "-sub"}},
 		{"help with invalid flag", []string{"-h", "-invalidflag"}},
 		{"continue with title", []string{"-c", "extraarg"}},
+		{"bare double dash", []string{"--"}},
+		{"web with port positional", []string{"-web", "8080"}},
+		{"web with extraarg", []string{"-web", "extraarg"}},
+		{"web with localhost", []string{"-web", "localhost"}},
+		{"rofi with extraarg", []string{"-rofi", "extraarg"}},
+		{"classic with extraarg", []string{"-classic", "extraarg"}},
+		{"tui with extraarg", []string{"-tui", "extraarg"}},
+		{"version with extraarg", []string{"-v", "extraarg"}},
+		{"version with rofi", []string{"-v", "-rofi"}},
+		{"version with web", []string{"-v", "-web"}},
 	}
 
 	for _, tc := range cases {

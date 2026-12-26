@@ -83,6 +83,20 @@ func main() {
 		internal.SetPrivateSession(true)
 	}
 
+	// Validate CLI flags before touching disk (prevents creating default kaidy.conf on invalid flags).
+	preCfg := internal.PopulateConfig(map[string]string{})
+	preCLI, preExitCode, preErr := parseAndValidateCLI(os.Args[0], os.Args[1:], &preCfg, os.Stderr)
+	if preErr != nil {
+		os.Exit(preExitCode)
+	}
+	if preCLI.Help {
+		os.Exit(0)
+	}
+	if preCLI.Version {
+		printVersionAndUpdateStatus()
+		os.Exit(0)
+	}
+
 	var anime internal.Anime
 	var user internal.User
 
@@ -330,9 +344,6 @@ func main() {
 		return
 	}
 
-	internal.InstallTerminalInterruptHandler()
-	defer internal.RestoreScreen()
-
 	// Set SubOrDub based on the flags
 	if *subFlag {
 		userKaidyConfig.SubOrDub = "sub"
@@ -386,6 +397,8 @@ func main() {
 	var lastPlayView *tui.ViewSnapshot
 
 	// Local Web Streaming App (-web / DefaultMode=web): Anikoto-style streaming web app on localhost.
+	// Handled before InstallTerminalInterruptHandler so SIGINT/SIGTERM triggers webui.Run's
+	// graceful HTTP shutdown and exits cleanly with status 0 (instead of exit 130).
 	if userKaidyConfig.WebUI && directQuery == "" && !*addNewAnime {
 		if err := internal.RunWebUI(context.Background(), &userKaidyConfig, configFilePath, &user, &databaseAnimes, resolvedVersion(), cli.WebWindow); err != nil {
 			fmt.Fprintf(os.Stderr, "Error running Web UI (-web): %v\n", err)
@@ -393,6 +406,9 @@ func main() {
 		}
 		return
 	}
+
+	internal.InstallTerminalInterruptHandler()
+	defer internal.RestoreScreen()
 
 sessionLoop:
 	for {

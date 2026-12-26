@@ -269,29 +269,71 @@ func (p *streamProxy) ServeSubtitle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	upReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, entry.targetURL, nil)
-	if err != nil {
-		http.Error(w, "invalid subtitle URL", http.StatusBadGateway)
-		return
-	}
-	applyUpstreamHeaders(upReq, entry)
-
-	resp, err := p.client.Do(upReq)
-	if err != nil {
-		http.Error(w, fmt.Sprintf("subtitle fetch error: %v", err), http.StatusBadGateway)
-		return
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		http.Error(w, fmt.Sprintf("subtitle upstream status %d", resp.StatusCode), http.StatusBadGateway)
-		return
+	// Some subtitle CDNs reject requests carrying an Origin header or provider Referer,
+	// while others require the Referer. Try the strictest headers first, then relax.
+	attempts := []struct {
+		sendReferer bool
+		sendOrigin  bool
+	}{
+		{sendReferer: true, sendOrigin: true},
+		{sendReferer: true, sendOrigin: false},
+		{sendReferer: false, sendOrigin: false},
 	}
 
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxSubtitleBytes))
-	if err != nil {
-		http.Error(w, "failed reading subtitle", http.StatusBadGateway)
+	var raw []byte
+	lastStatus := 0
+	var lastErr error
+	fetched := false
+	for idx, att := range attempts {
+		if idx > 0 && entry.referer == "" {
+			break
+		}
+		upReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, entry.targetURL, nil)
+		if err != nil {
+			http.Error(w, "invalid subtitle URL", http.StatusBadGateway)
+			return
+		}
+		if entry.userAgent != "" {
+			upReq.Header.Set("User-Agent", entry.userAgent)
+		}
+		if att.sendReferer && entry.referer != "" {
+			upReq.Header.Set("Referer", entry.referer)
+			if att.sendOrigin {
+				if u, uErr := url.Parse(entry.referer); uErr == nil && u.Scheme != "" && u.Host != "" {
+					upReq.Header.Set("Origin", u.Scheme+"://"+u.Host)
+				}
+			}
+		}
+
+		resp, err := p.client.Do(upReq)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		status := resp.StatusCode
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxSubtitleBytes))
+		resp.Body.Close()
+		if readErr != nil {
+			lastErr = readErr
+			continue
+		}
+		if status >= 200 && status < 300 {
+			raw = body
+			fetched = true
+			break
+		}
+		lastStatus = status
+	}
+
+	if !fetched {
+		if lastStatus > 0 {
+			http.Error(w, fmt.Sprintf("subtitle upstream status %d", lastStatus), http.StatusBadGateway)
+			return
+		}
+		http.Error(w, fmt.Sprintf("subtitle fetch error: %v", lastErr), http.StatusBadGateway)
 		return
 	}
+
 	vtt := convertSRTToVTT(string(raw))
 	w.Header().Set("Content-Type", "text/vtt; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
