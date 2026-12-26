@@ -14,16 +14,28 @@ import (
 func findAppModeBrowser() string {
 	switch runtime.GOOS {
 	case "darwin":
-		candidates := []string{
-			"/Applications/Helium.app/Contents/MacOS/Helium",
-			"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-			"/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
-			"/Applications/Chromium.app/Contents/MacOS/Chromium",
-			"/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+		homeDir, _ := os.UserHomeDir()
+		relApps := []string{
+			"Helium.app/Contents/MacOS/Helium",
+			"Google Chrome.app/Contents/MacOS/Google Chrome",
+			"Brave Browser.app/Contents/MacOS/Brave Browser",
+			"Chromium.app/Contents/MacOS/Chromium",
+			"Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+			"Vivaldi.app/Contents/MacOS/Vivaldi",
+			"Arc.app/Contents/MacOS/Arc",
+			"Opera.app/Contents/MacOS/Opera",
+			"Thorium.app/Contents/MacOS/Thorium",
 		}
-		for _, p := range candidates {
-			if _, err := os.Stat(p); err == nil {
-				return p
+		roots := []string{"/Applications"}
+		if strings.TrimSpace(homeDir) != "" {
+			roots = append(roots, filepath.Join(homeDir, "Applications"))
+		}
+		for _, root := range roots {
+			for _, rel := range relApps {
+				p := filepath.Join(root, rel)
+				if _, err := os.Stat(p); err == nil {
+					return p
+				}
 			}
 		}
 		return ""
