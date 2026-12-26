@@ -15,6 +15,9 @@
     sourceFormType: "web",
     sourceProbeBusy: false,
     sourceProbeRes: null,
+    sourceSkipVerify: (() => {
+      try { return localStorage.getItem("kaidy-web-skip-probe") === "1"; } catch { return false; }
+    })(),
     privateMode: false,
     isAndroid: false,
     playbackRate: 1,
@@ -1591,6 +1594,9 @@
                <input class="tracker-input" id="src-new-url" type="url" style="flex:1" placeholder="${state.sourceFormType === "web" ? "https://example-anime-site.com" : "https://your-consumet-api.example"}" value="${esc((state.sourceProbeRes && state.sourceProbeRes.BaseURL) || "")}" autocomplete="off" />
                ${state.sourceFormType === "web" ? `<button class="tb-btn" id="src-probe-btn" type="button" ${state.sourceProbeBusy ? "disabled" : ""}>${state.sourceProbeBusy ? "Testing…" : "Test & Auto-Fill"}</button>` : ""}
              </div>`}
+        ${state.sourceFormType === "web" ? `
+          <label class="toggle-chip" style="align-self:flex-start"><input type="checkbox" id="src-skip-verify" ${state.sourceSkipVerify ? "checked" : ""} /><span class="toggle-dot"></span>Skip strict 5-anime episode check</label>
+        ` : ""}
         ${probeHtml}
         ${state.sourceFormType === "web" ? `
           <div class="custom-source-grid">
@@ -1690,6 +1696,14 @@
     const typeSel = $("#src-new-type");
     if (typeSel) typeSel.onchange = (e) => { state.sourceFormType = e.target.value; state.sourceProbeRes = null; renderSourcesPanel(); };
 
+    const skipVerifyCb = $("#src-skip-verify");
+    if (skipVerifyCb) {
+      skipVerifyCb.onchange = () => {
+        state.sourceSkipVerify = skipVerifyCb.checked;
+        try { localStorage.setItem("kaidy-web-skip-probe", state.sourceSkipVerify ? "1" : "0"); } catch {}
+      };
+    }
+
     const probeBtn = $("#src-probe-btn");
     if (probeBtn) {
       probeBtn.onclick = async () => {
@@ -1701,7 +1715,7 @@
           const res = await api("/api/sources/probe", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ url: rawUrl }),
+            body: JSON.stringify({ url: rawUrl, skipCheck: !!state.sourceSkipVerify }),
           });
           state.sourceProbeRes = res.result || null;
           showToast(state.sourceProbeRes && state.sourceProbeRes.OK ? "Website verified & auto-filled!" : "Probe finished");

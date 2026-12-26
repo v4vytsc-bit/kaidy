@@ -111,6 +111,29 @@ nix run github:v4vytsc-bit/kaidy
 
 </details>
 
+<details>
+<summary><strong>📱 Run on Android with Termux (No Root Needed)</strong></summary>
+
+You can run Kaidy's full Web UI right on your Android phone using **Termux** (install Termux from [F-Droid](https://f-droid.org/packages/com.termux/) — not the outdated Play Store version):
+
+1. Open Termux and install Go & Git:
+```bash
+pkg update && pkg install -y golang git
+```
+2. Install Kaidy:
+```bash
+go install github.com/v4vytsc-bit/kaidy/cmd/kaidy@latest
+```
+3. Start Kaidy's local web app:
+```bash
+~/go/bin/kaidy -web -web-window none -web-port 8080
+```
+4. Open **`http://127.0.0.1:8080`** in Chrome or Brave on your phone, tap the browser menu (**⋮**) → **Add to Home screen** to use it like a native app!
+
+> **Tip:** To stop it anytime, go back to Termux and press `Ctrl+C`.
+
+</details>
+
 > [!TIP]
 > - **Setup Wizard Anytime:** Run `kaidy -setup` (or press <kbd>Shift</kbd>+<kbd>S</kbd> inside **Settings**) to reconfigure trackers, theme, UI scale, player, Discord RPC, and optional desktop icon.
 > - **Optional Start Menu / App Icon *(off by default)*:** Toggle **Start Menu / App Icon** in **Settings**, or run `kaidy -install-icon` (`kaidy -remove-icon` to remove).
@@ -161,7 +184,7 @@ nix run github:v4vytsc-bit/kaidy
 
 | Feature | What You Get |
 | :--- | :--- |
-| 🖥️ **Four UI Modes** | Multi-pane **Dashboard TUI** (`kaidy` / `-tui`), **Local Web Streaming App** (`kaidy -web` — standalone window or mobile-responsive PWA with built-in HLS/MP4 player, AniSkip & tracker sync), **Rofi `-show-icons`** cover grid (`kaidy -rofi`), and **Classic Fuzzy List** (`kaidy -classic`) — set any as your `DefaultMode` in Settings |
+| 🖥️ **Four UI Modes** | Multi-pane **Dashboard TUI** (`kaidy` / `-tui`), **Local Web Streaming App** (`kaidy -web` — standalone window or mobile-responsive PWA with built-in HLS/MP4 player, verified multi-server switcher, Sub & Dub captions with ASS→VTT conversion, AniSkip, smart search sorting, Sources manager & tracker sync), **Rofi `-show-icons`** cover grid (`kaidy -rofi`), and **Classic Fuzzy List** (`kaidy -classic`) — set any as your `DefaultMode` in Settings |
 | 🧭 **First-Boot Setup Wizard** | Guided **Setup Wizard** (`kaidy -setup` / <kbd>Shift</kbd>+<kbd>S</kbd>) configures **AniList**, **MyAnimeList**, **Dual-Sync**, or **Local** history, player, audio, quality, theme, and privacy |
 | 📡 **Smart & Custom Sources** | Automatic **Smart Sources** ranking by live latency and health (`Auto` or `Manual` order), per-anime **Remap Source**, **Easy Website URL** (<kbd>w</kbd> in Sources — tests 5 anime + episodes, merges split-card titles/posters & deduplicates repeated titles), plus Consumet (`TokenEnv` env-var bearer auth, HTTPS & same-origin checks) and CLI custom endpoints (<kbd>P</kbd> in Settings) |
 | 🔍 **Watch Homepage Auto-Load** | Opens with deduplicated catalog/homepage titles and covers loaded automatically from enabled sources (falls back cleanly to search when none are configured) |

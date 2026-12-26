@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"runtime"
@@ -948,15 +949,51 @@ func (s *Server) handleSources(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSourcesProbe(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		URL string `json:"url"`
+		URL       string `json:"url"`
+		SkipCheck bool   `json:"skipCheck"`
 	}
 	if err := decodeJSONBody(r, &req); err != nil || strings.TrimSpace(req.URL) == "" {
 		writeJSONError(w, http.StatusBadRequest, "website url is required")
 		return
 	}
+	rawURL := strings.TrimSpace(req.URL)
+	if req.SkipCheck {
+		normalized := rawURL
+		if !strings.HasPrefix(strings.ToLower(normalized), "http://") && !strings.HasPrefix(strings.ToLower(normalized), "https://") {
+			normalized = "https://" + normalized
+		}
+		base := normalized
+		name := "custom"
+		if u, err := url.Parse(normalized); err == nil && u.Host != "" {
+			base = u.Scheme + "://" + u.Host
+			host := strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.")
+			if dot := strings.IndexByte(host, '.'); dot > 0 {
+				host = host[:dot]
+			}
+			var clean strings.Builder
+			for _, ch := range host {
+				if (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') {
+					clean.WriteRune(ch)
+				}
+			}
+			if clean.Len() > 0 {
+				name = clean.String()
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"result": tui.WebProbeResult{
+				OK:      true,
+				URL:     normalized,
+				BaseURL: base,
+				Name:    name,
+				Reason:  "5-anime verification skipped — ready to save",
+			},
+		})
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 18*time.Second)
 	defer cancel()
-	res := s.backend.ProbeWebSource(ctx, strings.TrimSpace(req.URL))
+	res := s.backend.ProbeWebSource(ctx, rawURL)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"result": res,
 	})
