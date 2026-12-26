@@ -63,6 +63,7 @@ var (
 	reInputTag      = regexp.MustCompile(`(?is)<input\b([^>]*)>`)
 	reIframeTag     = regexp.MustCompile(`(?is)<iframe\b([^>]*)>`)
 	reMediaTag      = regexp.MustCompile(`(?is)<(?:source|video)\b([^>]*)>`)
+	rePageHeading   = regexp.MustCompile(`(?is)<(?:title|h[12])\b[^>]*>(.*?)</(?:title|h[12])\s*>`)
 	reHTMLTags      = regexp.MustCompile(`(?is)<[^>]+>`)
 	reWhitespace    = regexp.MustCompile(`\s+`)
 	reAttrHref      = regexp.MustCompile(`(?i)\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))`)
@@ -180,17 +181,19 @@ func detectAntiBotOrBlock(status int, headers http.Header, body string) string {
 		}
 	}
 	if strings.Contains(lower, "cf-browser-verification") ||
-		strings.Contains(lower, "just a moment...") ||
-		strings.Contains(lower, "challenge-platform") ||
-		strings.Contains(lower, "attention required! | cloudflare") {
+		strings.Contains(lower, "challenge-platform/h/") {
 		return "Protected by Cloudflare anti-bot check (only low-security open sites are supported)"
 	}
-	if strings.Contains(lower, "turnstile") ||
-		strings.Contains(lower, "hcaptcha") ||
-		strings.Contains(lower, "g-recaptcha") ||
-		strings.Contains(lower, "verify you are human") ||
-		strings.Contains(lower, "ddos-guard") {
-		return "Protected by CAPTCHA or anti-bot wall (only low-security open sites are supported)"
+	// Sites may load reCAPTCHA/Turnstile scripts for login or comment forms on open pages.
+	// Only treat the page as a CAPTCHA/anti-bot wall when the visible heading itself is a challenge.
+	for _, match := range rePageHeading.FindAllStringSubmatch(lower, -1) {
+		heading := cleanHTMLText(match[1])
+		switch {
+		case heading == "just a moment...", heading == "just a moment…", heading == "attention required! | cloudflare":
+			return "Protected by Cloudflare anti-bot check (only low-security open sites are supported)"
+		case heading == "ddos-guard", heading == "captcha required", strings.Contains(heading, "verify you are human"), strings.Contains(heading, "verify that you are human"):
+			return "Protected by CAPTCHA or anti-bot wall (only low-security open sites are supported)"
+		}
 	}
 	switch status {
 	case http.StatusUnauthorized:
