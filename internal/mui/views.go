@@ -2,6 +2,8 @@ package mui
 
 import (
 	"fmt"
+	"html"
+	"regexp"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -11,13 +13,19 @@ import (
 )
 
 func (m Model) View() string {
-	// Clear all previous Kitty graphics placements at the start of every frame so
-	// multi-card covers, sidebar thumbs, scrolling, and tab/modal switches never ghost.
+	// Emit wildcard + explicit per-ID Kitty clear sequences on every Kitty frame
+	// so Konsole, Kitty, Ghostty, and WezTerm never leave ghosted covers behind.
 	clearPrefix := ""
 	if m.proto == cover.ProtocolKitty {
-		clearPrefix = cover.ClearKitty(0)
+		clearPrefix = clearAllMUIGraphics()
 	}
 
+	if m.editModal != nil {
+		return clearPrefix + m.renderEditModal()
+	}
+	if m.showActionMenu {
+		return clearPrefix + m.renderActionMenuModal()
+	}
 	if m.showHelp {
 		return clearPrefix + m.renderHelpModal()
 	}
@@ -41,7 +49,6 @@ func (m Model) View() string {
 	}
 	footer := m.renderFooter()
 
-	// Pin footer cleanly to bottom of terminal height.
 	bodyLines := strings.Split(body, "\n")
 	headerH := lipgloss.Height(header)
 	footerH := lipgloss.Height(footer)
@@ -62,43 +69,6 @@ func (m Model) View() string {
 		strings.Join(bodyLines, "\n"),
 		footer,
 	}, "\n")
-}
-
-func (m Model) activeViewShowsKittyCover() bool {
-	if m.showHelp || m.showRelated || m.proto != cover.ProtocolKitty || m.width-2 < 78 {
-		return false
-	}
-	var item tui.AnimeItem
-	switch m.page {
-	case PageHome:
-		var ok bool
-		item, _, _, _, ok = m.activeHeroItem()
-		if !ok {
-			return false
-		}
-	case PageWatch:
-		item = m.watchAnime
-		if m.isRestrictedCoverHidden(item) {
-			return false
-		}
-	case PageLibrary:
-		items := m.filteredLibraryItems()
-		if len(items) == 0 {
-			return false
-		}
-		idx := m.libCursor
-		if idx < 0 || idx >= len(items) {
-			idx = 0
-		}
-		item = items[idx]
-		if m.isRestrictedCoverHidden(item) {
-			return false
-		}
-	default:
-		return false
-	}
-	rc, ok := m.covers[item.CoverURL]
-	return ok && rc.Protocol == cover.ProtocolKitty && strings.TrimSpace(rc.Output) != ""
 }
 
 func (m Model) isRestrictedCoverHidden(item tui.AnimeItem) bool {
@@ -135,7 +105,6 @@ func (m Model) renderCoverCellSlot(item tui.AnimeItem, fallbackLabel string, cov
 	key := coverCacheKey(item.CoverURL, coverW, coverH, slotID)
 	if rc, ok := m.covers[key]; ok && strings.TrimSpace(rc.Output) != "" && rc.Protocol != cover.ProtocolASCII {
 		if rc.Protocol == cover.ProtocolKitty || rc.Protocol == cover.ProtocolSixel {
-			// Reserve exact blank cell rectangle so Lipgloss never collapses under the graphics overlay.
 			return rc.Output + lipgloss.NewStyle().Width(coverW).Height(coverH).Render("")
 		}
 		return lipgloss.NewStyle().Width(coverW).Height(coverH).MaxHeight(coverH).Render(rc.Output)
@@ -158,7 +127,6 @@ func (m Model) renderCoverCellSlot(item tui.AnimeItem, fallbackLabel string, cov
 		Render(m.styles.AsciiArt.Render(fallbackLabel))
 }
 
-// renderTopBar renders the Anikoto-style navigation header with logo, tabs, live search bar, and theme pill.
 func (m Model) renderTopBar() string {
 	logo := m.styles.TabActive.Render(" ▶ KAIDY ") + m.styles.PillInactive.Render("MUI")
 
@@ -226,7 +194,6 @@ func (m Model) renderTopBar() string {
 	leftSide := lipgloss.JoinHorizontal(lipgloss.Center, logo, "  ", nav)
 	gapW := m.width - lipgloss.Width(leftSide) - lipgloss.Width(searchBox) - lipgloss.Width(right) - 2
 	if gapW < 1 {
-		// Narrow fallback: drop inline search box from top bar when terminal is very narrow.
 		gap2 := maxInt(1, m.width-lipgloss.Width(leftSide)-lipgloss.Width(right)-2)
 		row := lipgloss.JoinHorizontal(lipgloss.Center, leftSide, strings.Repeat(" ", gap2), right)
 		return lipgloss.NewStyle().
@@ -246,13 +213,9 @@ func (m Model) renderTopBar() string {
 		strings.Repeat(" ", maxInt(1, rightGap)),
 		right,
 	)
-	return lipgloss.NewStyle().
-		Width(m.width).
-		Padding(0, 1).
-		Render(row)
+	return lipgloss.NewStyle().Width(m.width).Padding(0, 1).Render(row)
 }
 
-// renderHomePage renders Anikoto's iconic Spotlight Hero + Left Poster Card Grid + Right Ranked Sidebar.
 func (m Model) renderHomePage() string {
 	hero := m.renderSpotlightHero()
 
@@ -263,16 +226,15 @@ func (m Model) renderHomePage() string {
 	if sideW <= 0 {
 		return lipgloss.JoinVertical(lipgloss.Left, hero, leftCol)
 	}
-	// Make leftCol + 1 + rightCol match the Spotlight Hero right edge cleanly.
 	usedLeft := lipgloss.Width(leftCol)
-	rightExactW := maxInt(26, (m.width-1)-usedLeft-1)
+	rightExactW := maxInt(30, (m.width-1)-usedLeft-1)
 	rightCol := m.renderRankedSidebar(rightExactW)
 	columns := lipgloss.JoinHorizontal(lipgloss.Top, leftCol, " ", rightCol)
 	return lipgloss.JoinVertical(lipgloss.Left, hero, columns)
 }
 
 func (m Model) renderSpotlightHero() string {
-	boxW := maxInt(50, m.width-2)
+	boxW := maxInt(56, m.width-2)
 	spots := m.spotlightItems()
 	borderColor := m.styles.Palette.BorderInactive
 	if m.homeZone == ZoneSpotlight {
@@ -291,23 +253,18 @@ func (m Model) renderSpotlightHero() string {
 		if m.loading {
 			msg = m.spinner.View() + " " + m.styles.Muted.Render(m.loadMsg)
 		}
-		return indentBlock(heroBox.Height(7).Render("\n  "+msg), 1)
+		return indentBlock(heroBox.Height(heroCoverH).Render("\n  "+msg), 1)
 	}
 
-	// Cover art column (when available; reserves exact cell box for Kitty/Sixel)
 	coverW := 0
 	var coverBlock string
-	if m.proto != cover.ProtocolOff && boxW >= 78 {
-		coverW = 18
-		coverBlock = m.renderCoverCell(item, fmt.Sprintf("KAIDY\n#%d", idx+1), coverW, 7)
+	if m.proto != cover.ProtocolOff && boxW >= 80 {
+		coverW = heroCoverW
+		coverBlock = m.renderCoverCell(item, fmt.Sprintf("KAIDY\n#%d", idx+1), coverW, heroCoverH)
 	}
 
-	infoW := boxW - 8 - coverW
-	if infoW < 30 {
-		infoW = 30
-	}
+	infoW := maxInt(30, boxW-8-coverW)
 
-	// Row 1: Spotlight / Live-selection badge + metadata pills + carousel dots
 	spotPill := m.styles.TabActive.Render(" " + heroBadge + " ")
 	metaPills := []string{spotPill}
 	if item.Format != "" {
@@ -340,7 +297,6 @@ func (m Model) renderSpotlightHero() string {
 	topGap := maxInt(1, infoW-lipgloss.Width(topLeft)-lipgloss.Width(pager))
 	row1 := topLeft + strings.Repeat(" ", topGap) + pager
 
-	// Row 2: Title + Romaji
 	titleStr := lipgloss.NewStyle().
 		Foreground(lipgloss.Color(m.styles.Palette.Foreground)).
 		Bold(true).
@@ -349,27 +305,25 @@ func (m Model) renderSpotlightHero() string {
 	if item.RomajiTitle != "" && !strings.EqualFold(item.RomajiTitle, item.DisplayTitle()) {
 		romaji = m.styles.Muted.Render(truncateRunes(item.RomajiTitle, infoW))
 	}
-
-	// Row 3: Genres
 	genres := ""
 	if len(item.Genres) > 0 {
-		maxG := minInt(4, len(item.Genres))
-		genres = m.styles.Accent.Render(strings.Join(item.Genres[:maxG], " · "))
+		genres = m.styles.Accent.Render(strings.Join(item.Genres[:minInt(5, len(item.Genres))], " · "))
 	}
 
-	// Row 4-5: Synopsis (2 clean lines)
-	synLines := wrapLines(cleanSynopsis(item.Description), infoW, 2)
+	synLines := wrapLines(cleanSynopsis(item.Description), infoW, 3)
 	if len(synLines) == 0 {
-		synLines = []string{"Press Enter to open the episode grid and start streaming via Kaidy's 10-provider stack."}
+		synLines = []string{"Press Enter to open the episode grid or m for the full action menu."}
 	}
 	synStyled := m.styles.Muted.Render(strings.Join(synLines, "\n"))
 
-	// Row 6: CTA pills
 	watchCTA := m.styles.TabActive.Render(" ▶ Watch Now ")
 	if m.homeZone != ZoneSpotlight {
 		watchCTA = m.styles.PillActive.Render(" ▶ Watch Now ")
 	}
-	detailHint := m.styles.PillInactive.Render("Enter: Episodes & Stream") + "  " + m.styles.Muted.Render("[ / ] Slide")
+	actionRow := watchCTA + "  " +
+		m.styles.PillInactive.Render("m: Actions") + " " +
+		m.styles.PillInactive.Render("d: Download") + " " +
+		m.styles.PillInactive.Render("C: Continue")
 
 	lines := []string{row1, titleStr}
 	if romaji != "" {
@@ -378,7 +332,7 @@ func (m Model) renderSpotlightHero() string {
 	if genres != "" {
 		lines = append(lines, genres)
 	}
-	lines = append(lines, synStyled, watchCTA+"  "+detailHint)
+	lines = append(lines, synStyled, actionRow)
 
 	rightCol := lipgloss.NewStyle().Width(infoW).Render(strings.Join(lines, "\n"))
 	content := rightCol
@@ -389,7 +343,6 @@ func (m Model) renderSpotlightHero() string {
 }
 
 func (m Model) renderHomeGrid(width int) string {
-	// Shelf header pills
 	trendLbl := "Trending Now"
 	if m.recSource != "" && !strings.Contains(strings.ToLower(m.recSource), "anilist") {
 		trendLbl = m.recSource
@@ -427,13 +380,10 @@ func (m Model) renderHomeGrid(width int) string {
 	}
 
 	cols := m.gridCols()
-	cardW := maxInt(20, (width-cols-1)/cols)
+	cardW := maxInt(30, (width-cols-1)/cols)
 	visRows := m.homeGridVisibleRows()
 	totalRows := (len(items) + cols - 1) / cols
-	startRow := m.gridScrollRow
-	if startRow >= totalRows {
-		startRow = maxInt(0, totalRows-1)
-	}
+	startRow := minInt(m.gridScrollRow, maxInt(0, totalRows-1))
 	endRow := minInt(totalRows, startRow+visRows)
 
 	var renderedRows []string
@@ -442,9 +392,9 @@ func (m Model) renderHomeGrid(width int) string {
 	for r := startRow; r < endRow; r++ {
 		var rowCards []string
 		for c := 0; c < cols; c++ {
-			idx := r*cols + colOffset(c)
+			idx := r*cols + c
 			if idx >= len(items) {
-				rowCards = append(rowCards, lipgloss.NewStyle().Width(cardW).Height(6).Render(""))
+				rowCards = append(rowCards, lipgloss.NewStyle().Width(cardW).Height(cardOuterH).Render(""))
 				slot++
 				continue
 			}
@@ -458,17 +408,15 @@ func (m Model) renderHomeGrid(width int) string {
 	return lipgloss.JoinVertical(lipgloss.Left, renderedRows...)
 }
 
-func colOffset(c int) int { return c }
-
 func (m Model) renderAnimeCard(item tui.AnimeItem, rank, width int, selected, showProgress bool, slotID uint32) string {
-	showThumb := m.proto != cover.ProtocolOff && m.proto != cover.ProtocolASCII && width >= 22
+	showThumb := m.proto != cover.ProtocolOff && m.proto != cover.ProtocolASCII && width >= 28
 	thumbW := 0
 	if showThumb {
-		thumbW = 6
+		thumbW = cardCoverW
 	}
-	innerW := maxInt(12, width-4-thumbW)
+	innerW := maxInt(14, width-4-thumbW)
 	if showThumb {
-		innerW = maxInt(11, width-5-thumbW)
+		innerW = maxInt(14, width-6-thumbW)
 	}
 	borderCol := m.styles.Palette.BorderInactive
 	titleStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(m.styles.Palette.Foreground)).Bold(true)
@@ -477,7 +425,6 @@ func (m Model) renderAnimeCard(item tui.AnimeItem, rank, width int, selected, sh
 		titleStyle = lipgloss.NewStyle().Foreground(lipgloss.Color(m.styles.Palette.Accent)).Bold(true)
 	}
 
-	// Row 1: Rank / NEW pill + Score
 	leftBadge := m.styles.Muted.Render(fmt.Sprintf("#%02d", rank))
 	if item.HasNewEpisodes {
 		leftBadge = m.styles.BadgeNew.Render("NEW")
@@ -486,49 +433,67 @@ func (m Model) renderAnimeCard(item tui.AnimeItem, rank, width int, selected, sh
 	}
 	scoreStr := ""
 	if item.CommunityScore > 0 {
-		scoreStr = m.styles.BadgeNew.Render(fmt.Sprintf("★%.1f", item.CommunityScore))
+		scoreStr = m.styles.BadgeNew.Render(fmt.Sprintf("★ %.1f", item.CommunityScore))
 	} else if item.Score > 0 {
-		scoreStr = m.styles.BadgeNew.Render(fmt.Sprintf("★%.1f", item.Score))
+		scoreStr = m.styles.BadgeNew.Render(fmt.Sprintf("★ %.1f", item.Score))
 	}
 	topGap := maxInt(1, innerW-lipgloss.Width(leftBadge)-lipgloss.Width(scoreStr))
 	topLine := leftBadge + strings.Repeat(" ", topGap) + scoreStr
 
-	// Row 2-3: Title wrapped to exactly 2 lines
+	// 2 clean lines for full readable anime title
 	tLines := wrapLines(item.DisplayTitle(), innerW, 2)
 	for len(tLines) < 2 {
 		tLines = append(tLines, "")
 	}
 	titleBlock := titleStyle.Render(tLines[0]) + "\n" + titleStyle.Render(tLines[1])
 
-	// Row 4: Bottom meta / progress bar
+	// Line 4: genres or studio/status subtitle
+	subInfo := ""
+	if len(item.Genres) > 0 {
+		subInfo = m.styles.Muted.Render(truncateRunes(strings.Join(item.Genres[:minInt(3, len(item.Genres))], " · "), innerW))
+	} else if item.Status != "" {
+		subInfo = m.styles.Muted.Render(truncateRunes(item.Status, innerW))
+	}
+
+	// Line 5-6: episodes/format chip + progress bar (if tracked)
+	var metaLine string
+	var tags []string
+	if item.TotalEpisodes > 0 {
+		tags = append(tags, m.styles.BadgeSub.Render(fmt.Sprintf("EP %d", item.TotalEpisodes)))
+	} else {
+		tags = append(tags, m.styles.BadgeSub.Render("SUB"))
+	}
+	meta := strings.TrimSpace(item.Format)
+	if item.Year > 0 {
+		if meta != "" {
+			meta += " · "
+		}
+		meta += fmt.Sprintf("%d", item.Year)
+	}
+	if meta != "" {
+		tags = append(tags, m.styles.Muted.Render(truncateRunes(meta, maxInt(6, innerW-lipgloss.Width(tags[0])-1))))
+	}
+	metaLine = strings.Join(tags, " ")
+
 	var bottomLine string
 	if showProgress || item.Progress > 0 {
 		bottomLine = m.renderMiniProgress(item.Progress, item.TotalEpisodes, innerW)
 	} else {
-		var tags []string
-		if item.TotalEpisodes > 0 {
-			tags = append(tags, m.styles.BadgeSub.Render(fmt.Sprintf("EP %d", item.TotalEpisodes)))
-		} else {
-			tags = append(tags, m.styles.BadgeSub.Render("SUB"))
-		}
-		meta := strings.TrimSpace(item.Format)
-		if item.Year > 0 {
-			if meta != "" {
-				meta += " · "
-			}
-			meta += fmt.Sprintf("%d", item.Year)
-		}
-		if meta != "" {
-			tags = append(tags, m.styles.Muted.Render(truncateRunes(meta, maxInt(4, innerW-lipgloss.Width(tags[0])-1))))
-		}
-		bottomLine = strings.Join(tags, " ")
+		bottomLine = m.styles.Muted.Render(truncateRunes("Enter: Watch · m: Menu", innerW))
 	}
 
-	textCol := lipgloss.NewStyle().Width(innerW).Render(strings.Join([]string{topLine, titleBlock, bottomLine}, "\n"))
+	textCol := lipgloss.NewStyle().Width(innerW).Render(strings.Join([]string{
+		topLine,
+		titleBlock,
+		subInfo,
+		metaLine,
+		bottomLine,
+	}, "\n"))
+
 	cardBody := textCol
 	if showThumb {
-		thumb := m.renderCoverCellSlot(item, fmt.Sprintf("#%02d", rank), thumbW, 4, slotID, false)
-		cardBody = lipgloss.JoinHorizontal(lipgloss.Top, thumb, " ", textCol)
+		thumb := m.renderCoverCellSlot(item, fmt.Sprintf("#%02d", rank), thumbW, cardCoverH, slotID, false)
+		cardBody = lipgloss.JoinHorizontal(lipgloss.Top, thumb, "  ", textCol)
 	}
 
 	return lipgloss.NewStyle().
@@ -536,7 +501,7 @@ func (m Model) renderAnimeCard(item tui.AnimeItem, rank, width int, selected, sh
 		BorderForeground(lipgloss.Color(borderCol)).
 		Padding(0, 1).
 		Width(width - 2).
-		Height(4).
+		Height(cardCoverH).
 		Render(cardBody)
 }
 
@@ -568,7 +533,7 @@ func (m Model) renderRankedSidebar(width int) string {
 	if m.homeZone == ZoneSidebar {
 		borderCol = m.styles.Palette.BorderActive
 	}
-	innerW := maxInt(18, width-4)
+	innerW := maxInt(20, width-4)
 
 	title := "Top Airing"
 	if m.sidebarWatching {
@@ -577,7 +542,7 @@ func (m Model) renderRankedSidebar(width int) string {
 	head := m.styles.PaneTitle.Render(" "+title+" ") + " " + m.styles.Muted.Render("(w)")
 
 	items := m.activeSidebarItems()
-	maxItems := maxInt(3, (m.height-20)/2)
+	maxItems := m.sidebarVisibleItems()
 	var rows []string
 	rows = append(rows, head, m.styles.Muted.Render(strings.Repeat("─", innerW)))
 
@@ -603,13 +568,17 @@ func (m Model) renderRankedSidebar(width int) string {
 			}
 			textW := innerW - 4
 			if showSideThumb {
-				textW = maxInt(10, innerW-9)
+				textW = maxInt(12, innerW-sideCoverW-2)
 			}
-			tStr := truncateRunes(it.DisplayTitle(), textW)
+			tLines := wrapLines(it.DisplayTitle(), maxInt(8, textW-3), 2)
+			tLine1 := ""
+			if len(tLines) > 0 {
+				tLine1 = tLines[0]
+			}
 			if selected {
-				tStr = lipgloss.NewStyle().Foreground(lipgloss.Color(m.styles.Palette.BorderActive)).Bold(true).Render(tStr)
+				tLine1 = lipgloss.NewStyle().Foreground(lipgloss.Color(m.styles.Palette.BorderActive)).Bold(true).Render(tLine1)
 			} else {
-				tStr = m.styles.Foreground.Render(tStr)
+				tLine1 = m.styles.Foreground.Render(tLine1)
 			}
 			meta := ""
 			if it.CommunityScore > 0 {
@@ -627,12 +596,21 @@ func (m Model) renderRankedSidebar(width int) string {
 				meta += fmt.Sprintf("%d eps", it.TotalEpisodes)
 			}
 			if showSideThumb {
-				thumb := m.renderCoverCellSlot(it, fmt.Sprintf("%02d", i+1), 4, 2, sSlot, false)
-				info := rankStr + " " + tStr + "\n" + "   " + m.styles.Muted.Render(truncateRunes(meta, maxInt(6, textW-3)))
+				thumb := m.renderCoverCellSlot(it, fmt.Sprintf("%02d", i+1), sideCoverW, sideCoverH, sSlot, false)
+				line2 := "   " + m.styles.Muted.Render(truncateRunes(meta, maxInt(6, textW-3)))
+				line3 := ""
+				if len(tLines) > 1 {
+					line2 = "   " + m.styles.Foreground.Render(tLines[1])
+					line3 = "   " + m.styles.Muted.Render(truncateRunes(meta, maxInt(6, textW-3)))
+				}
+				info := rankStr + " " + tLine1 + "\n" + line2
+				if line3 != "" {
+					info += "\n" + line3
+				}
 				rows = append(rows, lipgloss.JoinHorizontal(lipgloss.Top, thumb, " ", info))
 			} else {
 				rows = append(rows,
-					rankStr+" "+tStr,
+					rankStr+" "+tLine1,
 					"   "+m.styles.Muted.Render(truncateRunes(meta, innerW-3)),
 				)
 			}
@@ -645,27 +623,22 @@ func (m Model) renderRankedSidebar(width int) string {
 		BorderForeground(lipgloss.Color(borderCol)).
 		Padding(0, 1).
 		Width(width - 2).
-		Height(maxInt(10, m.height-18)).
+		Height(maxInt(12, m.height-16)).
 		Render(strings.Join(rows, "\n"))
 }
 
-// renderWatchPage renders the Anikoto-style Anime Detail Banner + Numbered Episode Grid.
 func (m Model) renderWatchPage() string {
 	boxW := maxInt(56, m.width-2)
 	item := m.watchAnime
 
-	// Top detail banner
 	coverW := 0
 	var coverBlock string
-	if m.proto != cover.ProtocolOff && boxW >= 78 {
-		coverW = 18
-		coverBlock = m.renderCoverCell(item, "KAIDY\nWATCH", coverW, 7)
+	if m.proto != cover.ProtocolOff && boxW >= 80 {
+		coverW = heroCoverW
+		coverBlock = m.renderCoverCell(item, "KAIDY\nWATCH", coverW, heroCoverH)
 	}
 
-	infoW := boxW - 8 - coverW
-	if infoW < 30 {
-		infoW = 30
-	}
+	infoW := maxInt(30, boxW-8-coverW)
 
 	backBadge := m.styles.PillInactive.Render("← Esc Back")
 	provName := item.ProviderName
@@ -694,17 +667,14 @@ func (m Model) renderWatchPage() string {
 		subMeta = append(subMeta, "Studio: "+item.Studios[0])
 	}
 	if len(item.Genres) > 0 {
-		subMeta = append(subMeta, strings.Join(item.Genres[:minInt(4, len(item.Genres))], ", "))
+		subMeta = append(subMeta, strings.Join(item.Genres[:minInt(5, len(item.Genres))], ", "))
 	}
 	if item.Progress > 0 || item.TotalEpisodes > 0 {
 		subMeta = append(subMeta, fmt.Sprintf("Progress: %d/%d", item.Progress, item.TotalEpisodes))
 	}
 
 	synLines := wrapLines(cleanSynopsis(item.Description), infoW, 3)
-	infoParts := []string{
-		strings.Join(badges, " "),
-		titleLine,
-	}
+	infoParts := []string{strings.Join(badges, " "), titleLine}
 	if len(subMeta) > 0 {
 		infoParts = append(infoParts, m.styles.Accent.Render(truncateRunes(strings.Join(subMeta, "  ·  "), infoW)))
 	}
@@ -727,7 +697,6 @@ func (m Model) renderWatchPage() string {
 		Width(boxW-2).
 		Render(bannerContent), 1)
 
-	// Controls Strip: SUB / DUB + Episode Ranges + Actions
 	subPill := m.styles.PillInactive.Render(fmt.Sprintf("SUB (%d)", len(m.watchSubEps)))
 	dubPill := m.styles.PillInactive.Render(fmt.Sprintf("DUB (%d)", len(m.watchDubEps)))
 	if m.watchAudioMode == "sub" {
@@ -756,9 +725,8 @@ func (m Model) renderWatchPage() string {
 	if len(rangePills) > 0 {
 		controls += "   " + strings.Join(rangePills, " ") + " " + m.styles.Muted.Render("[/]")
 	}
-	controls += "   " + m.styles.TabActive.Render(" ▶ Enter: Play ") + " " + m.styles.PillInactive.Render("d: Download") + " " + m.styles.PillInactive.Render("+: Watched")
+	controls += "   " + m.styles.TabActive.Render(" ▶ Enter: Play ") + " " + m.styles.PillInactive.Render("d: Download") + " " + m.styles.PillInactive.Render("m: Actions")
 
-	// Numbered Episode Tile Grid
 	visEps, startOff := m.watchVisibleEpisodes()
 	var epBody string
 	if m.loading {
@@ -792,7 +760,7 @@ func (m Model) renderWatchPage() string {
 		BorderForeground(lipgloss.Color(m.styles.Palette.BorderInactive)).
 		Padding(0, 1).
 		Width(boxW-2).
-		Height(maxInt(7, m.height-16)).
+		Height(maxInt(7, m.height-17)).
 		Render(epBody), 1)
 
 	return lipgloss.JoinVertical(lipgloss.Left, banner, controls, epPanel)
@@ -828,7 +796,6 @@ func (m Model) renderEpisodeTile(ep tui.EpisodeItem, selected, watched bool) str
 		Render(truncateRunes(lbl, 6))
 }
 
-// renderLibraryPage renders the user's AniList/MAL/Local watchlist as an Anikoto Poster Card Grid.
 func (m Model) renderLibraryPage() string {
 	var catPills []string
 	for i, cat := range libraryCats {
@@ -850,18 +817,14 @@ func (m Model) renderLibraryPage() string {
 		return bar + "\n\n  " + m.styles.Muted.Render("No anime in this category. Press [ / ] to switch or / to search new anime.")
 	}
 
-	// Selected Library Anime Preview Banner (with live Kitty/Sixel/Halfblock cover art!)
-	selIdx := m.libCursor
-	if selIdx < 0 || selIdx >= len(items) {
-		selIdx = 0
-	}
+	selIdx := minInt(maxInt(0, m.libCursor), len(items)-1)
 	sel := items[selIdx]
 	boxW := maxInt(56, m.width-2)
 	coverW := 0
 	var coverBlock string
-	if m.proto != cover.ProtocolOff && boxW >= 78 {
-		coverW = 18
-		coverBlock = m.renderCoverCell(sel, "KAIDY\nLIB", coverW, 7)
+	if m.proto != cover.ProtocolOff && boxW >= 80 {
+		coverW = heroCoverW
+		coverBlock = m.renderCoverCell(sel, "KAIDY\nLIB", coverW, heroCoverH)
 	}
 	infoW := maxInt(28, boxW-8-coverW)
 	catName := libraryCats[m.libCatIdx%len(libraryCats)]
@@ -874,8 +837,8 @@ func (m Model) renderLibraryPage() string {
 	if sel.Format != "" {
 		metaChips = append(metaChips, m.styles.PillInactive.Render(sel.Format))
 	}
-	progLine := m.renderMiniProgress(sel.Progress, sel.TotalEpisodes, minInt(36, infoW))
-	synLines := wrapLines(cleanSynopsis(sel.Description), infoW, 2)
+	progLine := m.renderMiniProgress(sel.Progress, sel.TotalEpisodes, minInt(42, infoW))
+	synLines := wrapLines(cleanSynopsis(sel.Description), infoW, 3)
 	previewParts := []string{
 		strings.Join(metaChips, " "),
 		lipgloss.NewStyle().Foreground(lipgloss.Color(m.styles.Palette.Foreground)).Bold(true).Render(truncateRunes(sel.DisplayTitle(), infoW)),
@@ -884,7 +847,12 @@ func (m Model) renderLibraryPage() string {
 	if len(synLines) > 0 {
 		previewParts = append(previewParts, m.styles.Muted.Render(strings.Join(synLines, "\n")))
 	}
-	previewParts = append(previewParts, m.styles.TabActive.Render(" ▶ Enter: Episodes ")+"  "+m.styles.PillInactive.Render("+: +1 Watched")+"  "+m.styles.Muted.Render("/: filter"))
+	previewParts = append(previewParts,
+		m.styles.TabActive.Render(" ▶ Enter: Episodes ")+"  "+
+			m.styles.PillInactive.Render("m: Actions")+" "+
+			m.styles.PillInactive.Render("e: Edit")+" "+
+			m.styles.PillInactive.Render("d: Download")+" "+
+			m.styles.PillInactive.Render("+: +1 Ep"))
 	rightPreview := lipgloss.NewStyle().Width(infoW).Render(strings.Join(previewParts, "\n"))
 	prevContent := rightPreview
 	if coverBlock != "" {
@@ -898,8 +866,8 @@ func (m Model) renderLibraryPage() string {
 		Render(prevContent), 1)
 
 	cols := m.libGridCols()
-	cardW := maxInt(22, (m.width-cols-3)/cols)
-	visRows := maxInt(1, (m.height-19)/6)
+	cardW := maxInt(30, (m.width-cols-3)/cols)
+	visRows := m.libGridVisibleRows()
 	totalRows := (len(items) + cols - 1) / cols
 	startRow := minInt(m.libScrollRow, maxInt(0, totalRows-1))
 	endRow := minInt(totalRows, startRow+visRows)
@@ -911,7 +879,7 @@ func (m Model) renderLibraryPage() string {
 		for c := 0; c < cols; c++ {
 			idx := r*cols + c
 			if idx >= len(items) {
-				rowCards = append(rowCards, lipgloss.NewStyle().Width(cardW).Height(6).Render(""))
+				rowCards = append(rowCards, lipgloss.NewStyle().Width(cardW).Height(cardOuterH).Render(""))
 				slot++
 				continue
 			}
@@ -940,7 +908,7 @@ func (m Model) renderDownloadsPage() string {
 			BorderForeground(lipgloss.Color(m.styles.Palette.BorderInactive)).
 			Padding(2, 3).
 			Width(boxW - 2).
-			Render(m.styles.Muted.Render("No downloads queued.\nOpen any anime and press 'd' on an episode tile to start downloading MP4 / HLS."))
+			Render(m.styles.Muted.Render("No downloads queued.\nPress 'd' on any anime card or episode tile to start downloading MP4 / HLS."))
 		return head + "\n" + indentBlock(empty, 1)
 	}
 
@@ -952,13 +920,7 @@ func (m Model) renderDownloadsPage() string {
 			borderCol = m.styles.Palette.BorderActive
 		}
 		barW := maxInt(12, boxW-38)
-		filled := int((j.Percent / 100.0) * float64(barW))
-		if filled < 0 {
-			filled = 0
-		}
-		if filled > barW {
-			filled = barW
-		}
+		filled := minInt(barW, maxInt(0, int((j.Percent/100.0)*float64(barW))))
 		bar := lipgloss.NewStyle().Foreground(lipgloss.Color(m.styles.Palette.DownloadAccent)).Render(strings.Repeat("█", filled)) +
 			m.styles.Muted.Render(strings.Repeat("░", barW-filled))
 		line1 := fmt.Sprintf("%s  ·  Ep %s (%s)  [%s]",
@@ -987,7 +949,6 @@ func (m Model) renderSettingsPage() string {
 	leftW := totalW * 48 / 100
 	rightW := totalW - leftW - 1
 
-	// Left Pane: Live 18-Theme Swatch Studio
 	leftBorder := m.styles.Palette.BorderInactive
 	if m.settingsPane == SettingsPaneThemes {
 		leftBorder = m.styles.Palette.BorderActive
@@ -1010,10 +971,7 @@ func (m Model) renderSettingsPage() string {
 				activeMark = "✓"
 			}
 			lbl := fmt.Sprintf("%s %s %s", dot, activeMark, truncateRunes(name, swatchW-7))
-			st := lipgloss.NewStyle().
-				Width(swatchW).
-				Padding(0, 1).
-				Foreground(lipgloss.Color(m.styles.Palette.Foreground))
+			st := lipgloss.NewStyle().Width(swatchW).Padding(0, 1).Foreground(lipgloss.Color(m.styles.Palette.Foreground))
 			if m.settingsPane == SettingsPaneThemes && idx == m.themeCursor {
 				st = st.Background(lipgloss.Color(m.styles.Palette.TableSelectedBg)).
 					Foreground(lipgloss.Color(m.styles.Palette.TableSelectedFg)).
@@ -1034,14 +992,13 @@ func (m Model) renderSettingsPage() string {
 		Height(maxInt(16, m.height-7)).
 		Render(strings.Join(themeRows, "\n"))
 
-	// Right Pane: Modern Settings Options
 	rightBorder := m.styles.Palette.BorderInactive
 	if m.settingsPane == SettingsPaneOptions {
 		rightBorder = m.styles.Palette.BorderActive
 	}
 	optInnerW := maxInt(24, rightW-6)
 	var optRows []string
-	optRows = append(optRows, m.styles.PaneTitle.Render(" Preferences ")+" "+m.styles.Muted.Render("(←/→/Enter to change · h: themes)"))
+	optRows = append(optRows, m.styles.PaneTitle.Render(" Preferences ")+" "+m.styles.Muted.Render("(←/→/Enter · h: themes)"))
 	optRows = append(optRows, "")
 	for i, opt := range muiSettingsOpts {
 		val := opt.value(m.settings)
@@ -1062,7 +1019,7 @@ func (m Model) renderSettingsPage() string {
 		}
 	}
 	optRows = append(optRows, "", m.styles.Muted.Render("T: Tracker Account & Sync  ·  S: Setup Wizard"))
-	optRows = append(optRows, m.styles.Muted.Render("CLI: kaidy -tui | -mui | -rofi | -classic"))
+	optRows = append(optRows, m.styles.Muted.Render("CLI: kaidy -tui | -mui | -web | -rofi | -classic"))
 
 	rightPane := lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
@@ -1079,11 +1036,11 @@ func (m Model) renderFooter() string {
 	var hints string
 	switch m.page {
 	case PageHome:
-		hints = "←/→/↑/↓: browse • Enter: open • /: search • s: shelf • [/]: spotlight • f: focus • c: theme • Tab: tabs • ?: help • q: quit"
+		hints = "←/→/↑/↓: browse • Enter: open • m: actions • e: edit • d: download • /: search • s: shelf • C: continue • c: theme • ?: help"
 	case PageWatch:
-		hints = "←/→/↑/↓: episode • Enter: play • a: sub/dub • d: download • +: +1 ep • r: related • Esc: back • c: theme • ?: help"
+		hints = "←/→/↑/↓: episode • Enter: play • a: sub/dub • d: download • m: actions • e: edit • +: +1 ep • r: related • Esc: back"
 	case PageLibrary:
-		hints = "←/→/↑/↓: browse • Enter: watch • [/]: category • /: filter • +: +1 ep • c: theme • Tab: tabs • q: quit"
+		hints = "←/→/↑/↓: browse • Enter: watch • m: actions • e: edit • d: download • +: +1 ep • [/]: category • /: filter • c: theme"
 	case PageDownloads:
 		hints = "↑/↓: select • p: pause/resume • x: cancel • C: clear finished • Tab: tabs • q: quit"
 	case PageSettings:
@@ -1106,10 +1063,84 @@ func (m Model) renderFooter() string {
 		Render(line)
 }
 
+func (m Model) renderActionMenuModal() string {
+	boxW := minInt(62, maxInt(44, m.width-12))
+	rows := []string{
+		m.styles.PaneTitle.Render(" Actions — " + truncateRunes(m.actionTarget.DisplayTitle(), boxW-18)),
+		"",
+	}
+	for i, lbl := range actionMenuItems {
+		if i == m.actionCursor {
+			rows = append(rows, lipgloss.NewStyle().
+				Background(lipgloss.Color(m.styles.Palette.TableSelectedBg)).
+				Foreground(lipgloss.Color(m.styles.Palette.TableSelectedFg)).
+				Bold(true).
+				Width(boxW-6).
+				Render(" "+lbl))
+		} else {
+			rows = append(rows, m.styles.Foreground.Render("  "+lbl))
+		}
+	}
+	rows = append(rows, "", m.styles.Muted.Render("↑/↓: move • Enter: run • Esc: close"))
+	box := lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(lipgloss.Color(m.styles.Palette.BorderActive)).
+		Padding(1, 2).
+		Width(boxW).
+		Render(strings.Join(rows, "\n"))
+	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, box)
+}
+
+func (m Model) renderEditModal() string {
+	em := m.editModal
+	boxW := minInt(58, maxInt(42, m.width-14))
+	progStr := fmt.Sprintf("%d", em.progress)
+	if em.anime.TotalEpisodes > 0 {
+		progStr = fmt.Sprintf("%d / %d", em.progress, em.anime.TotalEpisodes)
+	}
+	fields := []struct {
+		label string
+		val   string
+	}{
+		{"List Status", em.status},
+		{"Progress", progStr},
+		{"Score", fmt.Sprintf("%.1f / 10", em.score)},
+		{"Save Changes", "[ Enter to Save ]"},
+	}
+	rows := []string{
+		m.styles.PaneTitle.Render(" Edit Tracker — " + truncateRunes(em.anime.DisplayTitle(), boxW-22)),
+		"",
+	}
+	for i, f := range fields {
+		gap := maxInt(1, boxW-10-len(f.label)-len(f.val))
+		line := fmt.Sprintf(" %s%s%s ", f.label, strings.Repeat(" ", gap), f.val)
+		if i == em.cursor {
+			rows = append(rows, lipgloss.NewStyle().
+				Background(lipgloss.Color(m.styles.Palette.TableSelectedBg)).
+				Foreground(lipgloss.Color(m.styles.Palette.TableSelectedFg)).
+				Bold(true).
+				Width(boxW-6).
+				Render(line))
+		} else {
+			rows = append(rows, m.styles.Foreground.Render(" "+f.label)+strings.Repeat(" ", gap)+m.styles.Accent.Render(f.val))
+		}
+	}
+	rows = append(rows, "", m.styles.Muted.Render("↑/↓: field • ←/→: adjust • Enter: save • Esc: cancel"))
+	box := lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(lipgloss.Color(m.styles.Palette.BorderActive)).
+		Padding(1, 2).
+		Width(boxW).
+		Render(strings.Join(rows, "\n"))
+	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, box)
+}
+
 func (m Model) renderRelatedModal() string {
 	boxW := minInt(76, maxInt(44, m.width-10))
-	var rows []string
-	rows = append(rows, m.styles.PaneTitle.Render(" Related Anime — "+truncateRunes(m.watchAnime.DisplayTitle(), boxW-24)), "")
+	rows := []string{
+		m.styles.PaneTitle.Render(" Related Anime — " + truncateRunes(m.watchAnime.DisplayTitle(), boxW-24)),
+		"",
+	}
 	for i, rel := range m.watchAnime.Related {
 		line := fmt.Sprintf("[%s] %s (%s)", rel.RelationType, rel.DisplayTitle(m.settings.AnimeNameLanguage), rel.Format)
 		if i == m.relatedCursor {
@@ -1134,7 +1165,7 @@ func (m Model) renderRelatedModal() string {
 }
 
 func (m Model) renderHelpModal() string {
-	boxW := minInt(72, maxInt(46, m.width-10))
+	boxW := minInt(74, maxInt(46, m.width-10))
 	lines := []string{
 		m.styles.PaneTitle.Render(" Kaidy Modern UI (-mui) Shortcuts "),
 		"",
@@ -1143,14 +1174,14 @@ func (m Model) renderHelpModal() string {
 		"  ←/→/↑/↓ (hjkl)   Navigate Spotlight, Poster Cards & Episode Grid",
 		"  f                Cycle Home focus (Spotlight / Grid / Sidebar)",
 		"  [ / ]            Slide Spotlight, Library Category, or Episode Range",
-		"  s / w            Switch Home Shelf / Toggle Sidebar (Top Airing vs Watching)",
+		"  s / w            Switch Home Shelf / Toggle Sidebar (Top vs Watching)",
 		"",
-		m.styles.Accent.Render("Watch & Actions"),
+		m.styles.Accent.Render("Watch & Tracker Actions"),
 		"  /                Search anime (t toggles AniList vs 10-Provider Stack)",
 		"  Enter            Open Anime / Play selected Episode tile",
-		"  a                Toggle SUB / DUB episodes",
-		"  d / + / r        Download episode / +1 Watched / Related seasons",
-		"  c                Cycle all 18 Kaidy themes live",
+		"  m / e            Open Action Menu / Edit Tracker (Status, Ep, Score)",
+		"  a / d / + / r    Toggle SUB-DUB / Download / +1 Ep / Related seasons",
+		"  C / c            Continue Last Session / Cycle all 18 Kaidy themes",
 		"  T / S / q        Tracker Sync / Setup Wizard / Back or Quit",
 		"",
 		m.styles.Muted.Render("Press Esc, Enter, or ? to close"),
@@ -1164,11 +1195,16 @@ func (m Model) renderHelpModal() string {
 	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, box)
 }
 
+var htmlTagRe = regexp.MustCompile(`<[^>]+>`)
+var brTagRe = regexp.MustCompile(`(?i)<br\s*/?>`)
+
 func cleanSynopsis(raw string) string {
-	s := strings.ReplaceAll(raw, "\r", " ")
+	s := brTagRe.ReplaceAllString(raw, " ")
+	s = htmlTagRe.ReplaceAllString(s, "")
+	s = html.UnescapeString(s)
+	s = strings.ReplaceAll(s, "\r", " ")
 	s = strings.ReplaceAll(s, "\n", " ")
-	fields := strings.Fields(s)
-	return strings.Join(fields, " ")
+	return strings.Join(strings.Fields(s), " ")
 }
 
 func wrapLines(text string, width, maxLines int) []string {

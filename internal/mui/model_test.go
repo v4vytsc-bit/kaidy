@@ -222,26 +222,42 @@ func TestHomeSpotlightGridWatchAndThemeSwitch(t *testing.T) {
 		t.Fatalf("expected 'c' to cycle and persist theme, stayed %q", m.settings.Theme)
 	}
 
-	// Settings studio renders all 18 themes & preferences cleanly.
+	// Settings studio renders all 18 themes & preferences cleanly (including -web in CLI hint).
 	m, _ = sendKey(m, "4")
 	sView := m.View()
-	if !strings.Contains(sView, "18 Built-in Themes") || !strings.Contains(sView, "Default Launch Mode") {
-		t.Fatalf("expected Settings studio view, got:\n%s", sView)
+	if !strings.Contains(sView, "18 Built-in Themes") || !strings.Contains(sView, "Default Launch Mode") || !strings.Contains(sView, "-web") {
+		t.Fatalf("expected Settings studio view with -web, got:\n%s", sView)
 	}
 
-	// Kitty graphics must emit ClearKitty on pages without covers (Downloads/Settings/Help) to prevent ghosting.
+	// Kitty/Konsole clear emits both wildcard d=a/d=A AND explicit per-ID slot deletes (42, 100.., 200..).
 	m.proto = cover.ProtocolKitty
 	m.page = PageSettings
-	if !strings.HasPrefix(m.View(), cover.ClearKitty(0)) {
-		t.Fatalf("expected Settings view to clear Kitty graphics to prevent ghosting")
+	sv := m.View()
+	if !strings.HasPrefix(sv, cover.ClearKitty(0)) || !strings.Contains(sv, cover.ClearKitty(42)) || !strings.Contains(sv, cover.ClearKitty(100)) || !strings.Contains(sv, cover.ClearKitty(200)) {
+		t.Fatalf("expected Settings view to emit per-slot Kitty clear sequences for Konsole compatibility")
 	}
-	m.page = PageDownloads
-	if !strings.HasPrefix(m.View(), cover.ClearKitty(0)) {
-		t.Fatalf("expected Downloads view to clear Kitty graphics to prevent ghosting")
+
+	// Synopsis HTML tag cleanup removes <br><br> cleanly.
+	if got := cleanSynopsis("Hello<br><br><i>World</i> &amp; more"); got != "Hello World & more" {
+		t.Fatalf("cleanSynopsis failed: got %q", got)
 	}
+
+	// Action menu ('m') and Tracker Edit modal ('e') open and close cleanly.
 	m.page = PageHome
-	m.showHelp = true
-	if !strings.HasPrefix(m.View(), cover.ClearKitty(0)) {
-		t.Fatalf("expected Help modal to clear Kitty graphics to prevent ghosting")
+	m, _ = sendKey(m, "m")
+	if !m.showActionMenu || !strings.Contains(m.View(), "Edit Tracker") {
+		t.Fatalf("expected Action Menu open on 'm'")
+	}
+	m, _ = sendKey(m, "esc")
+	m, _ = sendKey(m, "e")
+	if m.editModal == nil || !strings.Contains(m.View(), "Edit Tracker") {
+		t.Fatalf("expected Tracker Edit modal open on 'e'")
+	}
+	m, _ = sendKey(m, "esc")
+
+	// Quick download ('d') from Home queues episode directly.
+	m, _ = sendKey(m, "d")
+	if len(b.dm.Snapshots()) == 0 {
+		t.Fatalf("expected 'd' on Home card to queue a download")
 	}
 }

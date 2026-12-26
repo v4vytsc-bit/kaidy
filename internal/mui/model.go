@@ -53,7 +53,35 @@ const (
 	SettingsPaneOptions
 )
 
+const (
+	heroCoverW    = 22
+	heroCoverH    = 8
+	cardCoverW    = 10
+	cardCoverH    = 6
+	sideCoverW    = 6
+	sideCoverH    = 3
+	cardOuterH    = 8 // 6 inner lines + 2 rounded border lines
+	epRangeChunk  = 50
+)
+
 var libraryCats = []string{"Watching", "Planning", "Completed", "Paused", "Dropped", "Rewatching"}
+var trackerStatuses = []string{"CURRENT", "PLANNING", "COMPLETED", "PAUSED", "DROPPED", "REPEATING"}
+
+var allMUISlotIDs = func() []uint32 {
+	ids := make([]uint32, 0, 1+16+16)
+	ids = append(ids, cover.DefaultKittyImageID)
+	for i := uint32(100); i < 116; i++ {
+		ids = append(ids, i)
+	}
+	for i := uint32(200); i < 216; i++ {
+		ids = append(ids, i)
+	}
+	return ids
+}()
+
+func clearAllMUIGraphics() string {
+	return cover.ClearKitty(0) + cover.ClearKittySlots(allMUISlotIDs...)
+}
 
 // Async Bubble Tea messages.
 type recsLoadedMsg struct {
@@ -94,12 +122,30 @@ type progressDoneMsg struct {
 	err      error
 }
 
+type trackerSavedMsg struct {
+	title string
+	err   error
+}
+
+type browserDoneMsg struct {
+	err error
+}
+
 type updateNoticeMsg struct {
 	version string
 }
 
 type dlTickMsg struct{}
 type spotlightTickMsg struct{}
+
+// editState tracks the inline Tracker Entry Editor modal (Status / Progress / Score).
+type editState struct {
+	anime    tui.AnimeItem
+	cursor   int // 0=Status, 1=Progress, 2=Score, 3=Save
+	status   string
+	progress int
+	score    float64
+}
 
 // Model is the root Bubble Tea model for Kaidy's Anikoto-inspired Modern UI (-mui).
 type Model struct {
@@ -116,6 +162,10 @@ type Model struct {
 	showHelp        bool
 	showRelated     bool
 	relatedCursor   int
+	showActionMenu  bool
+	actionTarget    tui.AnimeItem
+	actionCursor    int
+	editModal       *editState
 	statusMsg       string
 	statusErr       bool
 	updateAvailable string
@@ -132,23 +182,22 @@ type Model struct {
 	searchResults []tui.AnimeItem
 
 	// Home page (Anikoto Spotlight + Card Grid + Ranked Sidebar)
-	homeZone         HomeZone
-	homeShelf        HomeShelf
-	recSource        string
-	trending         []tui.AnimeItem
-	spotlightIdx     int
-	spotlightLocked  bool // true once user moves in Grid/Sidebar; false = auto-rotating Spotlight carousel
-	gridCursor       int
-	gridScrollRow    int
-	sidebarWatching  bool // false = Top Airing, true = Watching
-	sidebarCursor    int
-	sidebarScroll    int
+	homeZone        HomeZone
+	homeShelf       HomeShelf
+	recSource       string
+	trending        []tui.AnimeItem
+	spotlightIdx    int
+	spotlightLocked bool
+	gridCursor      int
+	gridScrollRow   int
+	sidebarWatching bool
+	sidebarCursor   int
 
 	// Watch / Detail page (Anikoto Banner + Numbered Episode Grid)
 	watchAnime      tui.AnimeItem
 	watchSubEps     []tui.EpisodeItem
 	watchDubEps     []tui.EpisodeItem
-	watchAudioMode  string // "sub" or "dub"
+	watchAudioMode  string
 	watchEpCursor   int
 	watchRangeIdx   int
 	watchEpError    string
@@ -159,21 +208,21 @@ type Model struct {
 	inFlightCovers map[string]bool
 
 	// Library page
-	library       tui.LibrarySnapshot
-	libCatIdx     int
-	libCursor     int
-	libScrollRow  int
-	libFilter     textinput.Model
-	libFiltering  bool
+	library      tui.LibrarySnapshot
+	libCatIdx    int
+	libCursor    int
+	libScrollRow int
+	libFilter    textinput.Model
+	libFiltering bool
 
 	// Downloads page
 	dlCursor int
 
 	// Settings studio
-	settingsPane   SettingsPane
-	themeCursor    int
-	optCursor      int
-	themeNames     []string
+	settingsPane SettingsPane
+	themeCursor  int
+	optCursor    int
+	themeNames   []string
 
 	// Result returned to cmd/kaidy/main.go sessionLoop
 	result tui.ActionResult
@@ -227,8 +276,8 @@ func NewModel(b tui.Backend) Model {
 		styles:          styles,
 		settings:        settings,
 		proto:           proto,
-		width:           120,
-		height:          36,
+		width:           136,
+		height:          38,
 		page:            PageHome,
 		prevPage:        PageHome,
 		updateAvailable: b.AvailableUpdate(),
@@ -256,7 +305,7 @@ func Run(b tui.Backend) (tui.ActionResult, error) {
 	finalModel, err := p.Run()
 	if fm, ok := finalModel.(Model); ok {
 		if fm.proto == cover.ProtocolKitty {
-			fmt.Print(cover.ClearKitty(0))
+			fmt.Print(clearAllMUIGraphics())
 		}
 		if err != nil {
 			return tui.ActionResult{Kind: tui.ActionQuit}, err
@@ -421,6 +470,22 @@ func (m *Model) loadCoverCmd(imgURL string, cols, rows int) tea.Cmd {
 	return m.loadCoverSlotCmd(imgURL, cols, rows, cover.DefaultKittyImageID)
 }
 
+func (m Model) repaintCmd(extra ...tea.Cmd) tea.Cmd {
+	var cmds []tea.Cmd
+	if m.proto == cover.ProtocolKitty {
+		cmds = append(cmds, tea.ClearScreen)
+	}
+	for _, c := range extra {
+		if c != nil {
+			cmds = append(cmds, c)
+		}
+	}
+	if len(cmds) == 0 {
+		return nil
+	}
+	return tea.Batch(cmds...)
+}
+
 // loadVisibleHomeCoversCmd queues cover fetches for the Hero banner, every visible
 // card in the Home grid (slots 100..), and every visible sidebar item (slots 200..).
 func (m *Model) loadVisibleHomeCoversCmd() tea.Cmd {
@@ -429,7 +494,7 @@ func (m *Model) loadVisibleHomeCoversCmd() tea.Cmd {
 	}
 	var cmds []tea.Cmd
 	if hero, _, _, _, ok := m.activeHeroItem(); ok && !m.isRestrictedCoverHidden(hero) {
-		if c := m.loadCoverSlotCmd(hero.CoverURL, 18, 7, cover.DefaultKittyImageID); c != nil {
+		if c := m.loadCoverSlotCmd(hero.CoverURL, heroCoverW, heroCoverH, cover.DefaultKittyImageID); c != nil {
 			cmds = append(cmds, c)
 		}
 	}
@@ -444,7 +509,7 @@ func (m *Model) loadVisibleHomeCoversCmd() tea.Cmd {
 		for col := 0; col < cols; col++ {
 			idx := r*cols + col
 			if idx < len(items) && !m.isRestrictedCoverHidden(items[idx]) {
-				if c := m.loadCoverSlotCmd(items[idx].CoverURL, 6, 4, slot); c != nil {
+				if c := m.loadCoverSlotCmd(items[idx].CoverURL, cardCoverW, cardCoverH, slot); c != nil {
 					cmds = append(cmds, c)
 				}
 			}
@@ -453,7 +518,7 @@ func (m *Model) loadVisibleHomeCoversCmd() tea.Cmd {
 	}
 	if m.homeSidebarWidth() > 0 {
 		sideItems := m.activeSidebarItems()
-		maxSide := maxInt(3, (m.height-20)/2)
+		maxSide := m.sidebarVisibleItems()
 		sStart := 0
 		if m.sidebarCursor >= maxSide {
 			sStart = m.sidebarCursor - maxSide + 1
@@ -462,7 +527,7 @@ func (m *Model) loadVisibleHomeCoversCmd() tea.Cmd {
 		sSlot := uint32(200)
 		for i := sStart; i < sEnd; i++ {
 			if !m.isRestrictedCoverHidden(sideItems[i]) {
-				if c := m.loadCoverSlotCmd(sideItems[i].CoverURL, 4, 2, sSlot); c != nil {
+				if c := m.loadCoverSlotCmd(sideItems[i].CoverURL, sideCoverW, sideCoverH, sSlot); c != nil {
 					cmds = append(cmds, c)
 				}
 			}
@@ -488,12 +553,12 @@ func (m *Model) loadVisibleLibraryCoversCmd() tea.Cmd {
 	var cmds []tea.Cmd
 	selIdx := minInt(maxInt(0, m.libCursor), len(items)-1)
 	if !m.isRestrictedCoverHidden(items[selIdx]) {
-		if c := m.loadCoverSlotCmd(items[selIdx].CoverURL, 18, 7, cover.DefaultKittyImageID); c != nil {
+		if c := m.loadCoverSlotCmd(items[selIdx].CoverURL, heroCoverW, heroCoverH, cover.DefaultKittyImageID); c != nil {
 			cmds = append(cmds, c)
 		}
 	}
 	cols := m.libGridCols()
-	visRows := maxInt(1, (m.height-19)/6)
+	visRows := m.libGridVisibleRows()
 	totalRows := (len(items) + cols - 1) / cols
 	startRow := minInt(m.libScrollRow, maxInt(0, totalRows-1))
 	endRow := minInt(totalRows, startRow+visRows)
@@ -502,7 +567,7 @@ func (m *Model) loadVisibleLibraryCoversCmd() tea.Cmd {
 		for col := 0; col < cols; col++ {
 			idx := r*cols + col
 			if idx < len(items) && !m.isRestrictedCoverHidden(items[idx]) {
-				if c := m.loadCoverSlotCmd(items[idx].CoverURL, 6, 4, slot); c != nil {
+				if c := m.loadCoverSlotCmd(items[idx].CoverURL, cardCoverW, cardCoverH, slot); c != nil {
 					cmds = append(cmds, c)
 				}
 			}
@@ -525,6 +590,57 @@ func (m Model) updateProgressCmd(item tui.AnimeItem, nextEp int) tea.Cmd {
 	}
 }
 
+func (m Model) saveTrackerEntryCmd(upd tui.TrackerEntryUpdate) tea.Cmd {
+	b := m.backend
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		err := b.SaveTrackerEntry(ctx, upd)
+		return trackerSavedMsg{title: upd.Title, err: err}
+	}
+}
+
+func (m Model) openBrowserCmd(item tui.AnimeItem) tea.Cmd {
+	b := m.backend
+	return func() tea.Msg {
+		return browserDoneMsg{err: b.OpenInBrowser(item)}
+	}
+}
+
+func (m *Model) queueDownloadFor(item tui.AnimeItem, epNo int, mode string) {
+	dm := m.backend.DownloadManager()
+	if dm == nil {
+		m.statusMsg = "Download manager unavailable"
+		m.statusErr = true
+		return
+	}
+	if epNo < 1 {
+		epNo = item.Progress + 1
+		if epNo < 1 {
+			epNo = 1
+		}
+		if item.TotalEpisodes > 0 && epNo > item.TotalEpisodes {
+			epNo = item.TotalEpisodes
+		}
+	}
+	if mode != "dub" {
+		mode = "sub"
+	}
+	dm.Enqueue(downloader.JobRequest{
+		AnimeTitle:    item.DisplayTitle(),
+		ProviderID:    item.ProviderID,
+		ProviderName:  item.ProviderName,
+		MalID:         item.MalID,
+		AnilistID:     item.AnilistID,
+		EpisodeNumber: epNo,
+		EpisodeLabel:  fmt.Sprintf("%d", epNo),
+		Mode:          mode,
+		Quality:       m.settings.StreamQuality,
+	})
+	m.statusMsg = fmt.Sprintf("Queued download: %s Ep %d (%s)", item.DisplayTitle(), epNo, strings.ToUpper(mode))
+	m.statusErr = false
+}
+
 func animeKey(a tui.AnimeItem) string {
 	if a.AnilistID > 0 {
 		return fmt.Sprintf("al:%d", a.AnilistID)
@@ -538,14 +654,13 @@ func animeKey(a tui.AnimeItem) string {
 	return "t:" + strings.ToLower(strings.TrimSpace(a.DisplayTitle()))
 }
 
+// Spacious card column counts so cover images (10x6) and anime titles stay large and readable.
 func (m Model) gridCols() int {
 	mainW := m.homeMainWidth()
 	switch {
-	case mainW >= 116:
-		return 4
-	case mainW >= 82:
+	case mainW >= 126:
 		return 3
-	case mainW >= 50:
+	case mainW >= 66:
 		return 2
 	default:
 		return 1
@@ -555,11 +670,11 @@ func (m Model) gridCols() int {
 func (m Model) libGridCols() int {
 	w := m.width - 4
 	switch {
-	case w >= 132:
+	case w >= 180:
 		return 4
-	case w >= 94:
+	case w >= 128:
 		return 3
-	case w >= 58:
+	case w >= 72:
 		return 2
 	default:
 		return 1
@@ -579,25 +694,42 @@ func (m Model) epGridCols() int {
 }
 
 func (m Model) homeMainWidth() int {
-	if m.width < 92 {
-		return maxInt(36, m.width-4)
+	if m.width < 96 {
+		return maxInt(40, m.width-4)
 	}
 	sideW := m.homeSidebarWidth()
-	return maxInt(44, m.width-sideW-5)
+	return maxInt(54, m.width-sideW-4)
 }
 
 func (m Model) homeSidebarWidth() int {
-	if m.width < 92 {
+	if m.width < 96 {
 		return 0
 	}
-	w := m.width * 30 / 100
-	if w < 28 {
-		w = 28
+	w := m.width * 29 / 100
+	if w < 32 {
+		w = 32
 	}
-	if w > 40 {
-		w = 40
+	if w > 44 {
+		w = 44
 	}
 	return w
+}
+
+func (m Model) sidebarVisibleItems() int {
+	// Each sidebar row is 3 lines tall when thumbnails are shown, or 2 lines otherwise.
+	rowH := 3
+	if m.proto == cover.ProtocolOff || m.proto == cover.ProtocolASCII {
+		rowH = 2
+	}
+	avail := m.height - 20
+	n := avail / rowH
+	if n < 3 {
+		return 3
+	}
+	if n > 10 {
+		return 10
+	}
+	return n
 }
 
 func (m Model) spotlightItems() []tui.AnimeItem {
@@ -651,14 +783,32 @@ func (m Model) filteredLibraryItems() []tui.AnimeItem {
 	return out
 }
 
+func (m Model) currentSelectedAnime() (tui.AnimeItem, bool) {
+	switch m.page {
+	case PageHome:
+		if item, _, _, _, ok := m.activeHeroItem(); ok {
+			return item, true
+		}
+	case PageWatch:
+		if m.watchAnime.DisplayTitle() != "" {
+			return m.watchAnime, true
+		}
+	case PageLibrary:
+		items := m.filteredLibraryItems()
+		if len(items) > 0 {
+			idx := minInt(maxInt(0, m.libCursor), len(items)-1)
+			return items[idx], true
+		}
+	}
+	return tui.AnimeItem{}, false
+}
+
 func (m Model) activeWatchEpisodes() []tui.EpisodeItem {
 	if m.watchAudioMode == "dub" {
 		return m.watchDubEps
 	}
 	return m.watchSubEps
 }
-
-const epRangeChunk = 50
 
 func (m Model) watchRangeCount() int {
 	eps := m.activeWatchEpisodes()
@@ -673,19 +823,9 @@ func (m Model) watchVisibleEpisodes() ([]tui.EpisodeItem, int) {
 	if len(eps) == 0 {
 		return nil, 0
 	}
-	rIdx := m.watchRangeIdx
-	rc := m.watchRangeCount()
-	if rIdx < 0 {
-		rIdx = 0
-	}
-	if rIdx >= rc {
-		rIdx = rc - 1
-	}
+	rIdx := minInt(maxInt(0, m.watchRangeIdx), m.watchRangeCount()-1)
 	start := rIdx * epRangeChunk
-	end := start + epRangeChunk
-	if end > len(eps) {
-		end = len(eps)
-	}
+	end := minInt(len(eps), start+epRangeChunk)
 	return eps[start:end], start
 }
 
@@ -700,18 +840,32 @@ func (m *Model) openWatchPage(item tui.AnimeItem) tea.Cmd {
 	m.watchEpError = ""
 	m.watchRevealNSFW = false
 	m.showRelated = false
+	m.showActionMenu = false
+	m.editModal = nil
 	m.loading = true
 	m.loadMsg = "Loading episodes for " + item.DisplayTitle() + "..."
 	m.statusMsg = ""
 	m.statusErr = false
 
-	cmds := []tea.Cmd{
+	return m.repaintCmd(
 		m.loadWatchAnimeCmd(item),
+		m.loadCoverCmd(item.CoverURL, heroCoverW, heroCoverH),
+	)
+}
+
+func (m *Model) openEditModal(item tui.AnimeItem) tea.Cmd {
+	st := strings.ToUpper(strings.TrimSpace(item.ListStatus))
+	if st == "" {
+		st = "CURRENT"
 	}
-	if cmd := m.loadCoverCmd(item.CoverURL, 18, 7); cmd != nil {
-		cmds = append(cmds, cmd)
+	m.editModal = &editState{
+		anime:    item,
+		cursor:   0,
+		status:   st,
+		progress: item.Progress,
+		score:    item.Score,
 	}
-	return tea.Batch(cmds...)
+	return m.repaintCmd()
 }
 
 func (m *Model) applyThemeLive(preset string) {
@@ -763,12 +917,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width = maxInt(60, msg.Width)
 		m.height = maxInt(22, msg.Height)
 		if m.page == PageHome {
-			return m, m.loadVisibleHomeCoversCmd()
+			return m, m.repaintCmd(m.loadVisibleHomeCoversCmd())
 		}
 		if m.page == PageLibrary {
-			return m, m.loadVisibleLibraryCoversCmd()
+			return m, m.repaintCmd(m.loadVisibleLibraryCoversCmd())
 		}
-		return m, nil
+		return m, m.repaintCmd()
 
 	case spinner.TickMsg:
 		var cmd tea.Cmd
@@ -779,10 +933,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, dlTickCmd()
 
 	case spotlightTickMsg:
-		if m.page == PageHome && !m.spotlightLocked && !m.searchFocused && !m.showHelp && !m.showRelated {
+		if m.page == PageHome && !m.spotlightLocked && !m.searchFocused && !m.anyModalOpen() {
 			if spots := m.spotlightItems(); len(spots) > 1 {
 				m.spotlightIdx = (m.spotlightIdx + 1) % len(spots)
-				return m, tea.Batch(spotlightTickCmd(), m.loadCoverCmd(spots[m.spotlightIdx].CoverURL, 18, 7))
+				return m, tea.Batch(spotlightTickCmd(), m.loadCoverCmd(spots[m.spotlightIdx].CoverURL, heroCoverW, heroCoverH))
 			}
 		}
 		return m, spotlightTickCmd()
@@ -808,7 +962,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if len(m.trending) == 0 && len(m.library.Watching) > 0 {
 			m.homeShelf = ShelfContinue
 		}
-		return m, m.loadVisibleHomeCoversCmd()
+		return m, m.repaintCmd(m.loadVisibleHomeCoversCmd())
 
 	case searchLoadedMsg:
 		m.loading = false
@@ -828,7 +982,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.gridScrollRow = 0
 		m.statusMsg = fmt.Sprintf("Found %d results for %q", len(msg.items), msg.query)
 		m.statusErr = false
-		return m, m.loadVisibleHomeCoversCmd()
+		return m, m.repaintCmd(m.loadVisibleHomeCoversCmd())
 
 	case watchLoadedMsg:
 		if animeKey(m.watchAnime) != msg.animeID {
@@ -842,18 +996,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.watchEpError = msg.err.Error()
 		}
-		// Auto-switch audio mode if preferred has 0 episodes and alternate has some.
 		if m.watchAudioMode == "sub" && len(m.watchSubEps) == 0 && len(m.watchDubEps) > 0 {
 			m.watchAudioMode = "dub"
 		} else if m.watchAudioMode == "dub" && len(m.watchDubEps) == 0 && len(m.watchSubEps) > 0 {
 			m.watchAudioMode = "sub"
 		}
-		// Jump cursor to next unwatched episode.
 		eps := m.activeWatchEpisodes()
-		targetEp := m.watchAnime.Progress + 1
-		if targetEp < 1 {
-			targetEp = 1
-		}
+		targetEp := maxInt(1, m.watchAnime.Progress+1)
 		for i, ep := range eps {
 			if ep.Number >= targetEp {
 				m.watchEpCursor = i
@@ -861,11 +1010,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				break
 			}
 		}
-		var cmds []tea.Cmd
-		if cmd := m.loadCoverCmd(m.watchAnime.CoverURL, 18, 7); cmd != nil {
-			cmds = append(cmds, cmd)
-		}
-		return m, tea.Batch(cmds...)
+		return m, m.loadCoverCmd(m.watchAnime.CoverURL, heroCoverW, heroCoverH)
 
 	case coverReadyMsg:
 		delete(m.inFlightCovers, msg.key)
@@ -891,6 +1036,27 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case trackerSavedMsg:
+		if msg.err != nil {
+			m.statusMsg = "Tracker save failed: " + msg.err.Error()
+			m.statusErr = true
+		} else {
+			m.statusMsg = "Saved tracker entry for " + msg.title
+			m.statusErr = false
+			m.library = m.backend.LoadLibrary()
+		}
+		return m, nil
+
+	case browserDoneMsg:
+		if msg.err != nil {
+			m.statusMsg = msg.err.Error()
+			m.statusErr = true
+		} else {
+			m.statusMsg = "Opened anime page in browser"
+			m.statusErr = false
+		}
+		return m, nil
+
 	case tea.MouseMsg:
 		return m.handleMouse(msg)
 
@@ -898,6 +1064,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleKey(msg)
 	}
 	return m, nil
+}
+
+func (m Model) anyModalOpen() bool {
+	return m.showHelp || m.showRelated || m.showActionMenu || m.editModal != nil
 }
 
 func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -908,7 +1078,6 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	}
 
-	// Global search input capture.
 	if m.searchFocused {
 		switch k {
 		case "esc":
@@ -932,7 +1101,6 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 
-	// Library filter input capture.
 	if m.libFiltering {
 		switch k {
 		case "esc":
@@ -941,34 +1109,39 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.libFilter.SetValue("")
 			m.libCursor = 0
 			m.libScrollRow = 0
-			return m, nil
+			return m, m.repaintCmd(m.loadVisibleLibraryCoversCmd())
 		case "enter":
 			m.libFiltering = false
 			m.libFilter.Blur()
-			return m, nil
+			return m, m.repaintCmd(m.loadVisibleLibraryCoversCmd())
 		default:
 			var cmd tea.Cmd
 			m.libFilter, cmd = m.libFilter.Update(msg)
 			m.libCursor = 0
 			m.libScrollRow = 0
-			return m, cmd
+			return m, tea.Batch(cmd, m.repaintCmd(m.loadVisibleLibraryCoversCmd()))
 		}
 	}
 
-	// Help modal capture.
+	if m.editModal != nil {
+		return m.handleEditModalKey(k)
+	}
+	if m.showActionMenu {
+		return m.handleActionMenuKey(k)
+	}
 	if m.showHelp {
 		if k == "esc" || k == "?" || k == "q" || k == "enter" {
 			m.showHelp = false
+			return m, m.repaintCmd()
 		}
 		return m, nil
 	}
-
-	// Related Anime modal capture.
 	if m.showRelated {
 		rels := m.watchAnime.Related
 		switch k {
 		case "esc", "r", "q":
 			m.showRelated = false
+			return m, m.repaintCmd()
 		case "up", "k":
 			if m.relatedCursor > 0 {
 				m.relatedCursor--
@@ -992,8 +1165,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 					Status:        rel.Status,
 					CoverURL:      rel.CoverURL,
 				}
-				cmd := m.openWatchPage(nextItem)
-				return m, cmd
+				return m, m.openWatchPage(nextItem)
 			}
 		}
 		return m, nil
@@ -1004,12 +1176,31 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "q":
 		if m.page == PageWatch {
 			m.page = m.prevPage
-			return m, nil
+			if m.page == PageHome {
+				return m, m.repaintCmd(m.loadVisibleHomeCoversCmd())
+			}
+			if m.page == PageLibrary {
+				return m, m.repaintCmd(m.loadVisibleLibraryCoversCmd())
+			}
+			return m, m.repaintCmd()
 		}
 		m.result = tui.ActionResult{Kind: tui.ActionQuit}
 		return m, tea.Quit
 	case "?":
 		m.showHelp = true
+		return m, m.repaintCmd()
+	case "m":
+		if target, ok := m.currentSelectedAnime(); ok {
+			m.showActionMenu = true
+			m.actionTarget = target
+			m.actionCursor = 0
+			return m, m.repaintCmd()
+		}
+		return m, nil
+	case "e":
+		if target, ok := m.currentSelectedAnime(); ok {
+			return m, m.openEditModal(target)
+		}
 		return m, nil
 	case "/":
 		if m.page == PageLibrary {
@@ -1031,55 +1222,75 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.statusErr = false
 		return m, nil
 	case "c":
-		// Cycle live across all 18 Kaidy themes from anywhere in -mui!
 		if len(m.themeNames) > 0 {
 			nextIdx := (m.themeCursor + 1) % len(m.themeNames)
 			m.applyThemeLive(m.themeNames[nextIdx])
 		}
+		return m, m.repaintCmd()
+	case "C":
+		if item, ep, ok := m.backend.ContinueLast(); ok && item != nil {
+			mode := m.watchAudioMode
+			if mode != "dub" {
+				mode = "sub"
+			}
+			m.result = tui.ActionResult{
+				Kind: tui.ActionPlay,
+				Playback: &tui.PlaybackRequest{
+					Anime:   *item,
+					Episode: tui.EpisodeItem{Number: ep, Label: fmt.Sprintf("%d", ep), Mode: mode},
+					Resume:  true,
+				},
+			}
+			return m, tea.Quit
+		}
+		m.statusMsg = "No recent watching session to continue"
+		m.statusErr = false
 		return m, nil
 	case "1":
 		m.page = PageHome
-		return m, m.loadVisibleHomeCoversCmd()
+		return m, m.repaintCmd(m.loadVisibleHomeCoversCmd())
 	case "2":
 		m.page = PageLibrary
 		m.library = m.backend.LoadLibrary()
-		return m, m.loadVisibleLibraryCoversCmd()
+		return m, m.repaintCmd(m.loadVisibleLibraryCoversCmd())
 	case "3", "ctrl+d":
 		m.page = PageDownloads
-		return m, nil
+		return m, m.repaintCmd()
 	case "4":
 		m.page = PageSettings
-		return m, nil
+		return m, m.repaintCmd()
 	case "tab":
 		switch m.page {
 		case PageHome:
 			m.page = PageLibrary
 			m.library = m.backend.LoadLibrary()
-			return m, m.loadVisibleLibraryCoversCmd()
+			return m, m.repaintCmd(m.loadVisibleLibraryCoversCmd())
 		case PageLibrary:
 			m.page = PageDownloads
+			return m, m.repaintCmd()
 		case PageDownloads:
 			m.page = PageSettings
+			return m, m.repaintCmd()
 		default:
 			m.page = PageHome
-			return m, m.loadVisibleHomeCoversCmd()
+			return m, m.repaintCmd(m.loadVisibleHomeCoversCmd())
 		}
-		return m, nil
 	case "shift+tab":
 		switch m.page {
 		case PageHome:
 			m.page = PageSettings
+			return m, m.repaintCmd()
 		case PageLibrary:
 			m.page = PageHome
-			return m, m.loadVisibleHomeCoversCmd()
+			return m, m.repaintCmd(m.loadVisibleHomeCoversCmd())
 		case PageDownloads:
 			m.page = PageLibrary
 			m.library = m.backend.LoadLibrary()
-			return m, m.loadVisibleLibraryCoversCmd()
+			return m, m.repaintCmd(m.loadVisibleLibraryCoversCmd())
 		default:
 			m.page = PageDownloads
+			return m, m.repaintCmd()
 		}
-		return m, nil
 	case "T":
 		m.result = tui.ActionResult{Kind: tui.ActionChangeTracker}
 		return m, tea.Quit
@@ -1103,29 +1314,148 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+var actionMenuItems = []string{
+	"▶ Open Episodes & Stream",
+	"⬇ Download Next Episode",
+	"+1 Mark Next Episode Watched",
+	"✎ Edit Tracker (Status / Progress / Score)",
+	"↻ Related Seasons & Sequels",
+	"⇄ Remap Streaming Source",
+	"↗ Open on AniList / MAL in Browser",
+}
+
+func (m Model) handleActionMenuKey(k string) (tea.Model, tea.Cmd) {
+	switch k {
+	case "esc", "m", "q":
+		m.showActionMenu = false
+		return m, m.repaintCmd()
+	case "up", "k":
+		if m.actionCursor > 0 {
+			m.actionCursor--
+		}
+	case "down", "j":
+		if m.actionCursor < len(actionMenuItems)-1 {
+			m.actionCursor++
+		}
+	case "enter":
+		target := m.actionTarget
+		idx := m.actionCursor
+		m.showActionMenu = false
+		switch idx {
+		case 0:
+			return m, m.openWatchPage(target)
+		case 1:
+			m.queueDownloadFor(target, 0, m.watchAudioMode)
+			return m, m.repaintCmd()
+		case 2:
+			nextEp := target.Progress + 1
+			if target.TotalEpisodes > 0 && nextEp > target.TotalEpisodes {
+				nextEp = target.TotalEpisodes
+			}
+			return m, m.repaintCmd(m.updateProgressCmd(target, nextEp))
+		case 3:
+			return m, m.openEditModal(target)
+		case 4:
+			if len(target.Related) > 0 {
+				m.watchAnime = target
+				m.showRelated = true
+				m.relatedCursor = 0
+				return m, m.repaintCmd()
+			}
+			return m, m.openWatchPage(target)
+		case 5:
+			m.result = tui.ActionResult{Kind: tui.ActionRemapProvider, Anime: &target}
+			return m, tea.Quit
+		case 6:
+			return m, m.repaintCmd(m.openBrowserCmd(target))
+		}
+	}
+	return m, nil
+}
+
+func (m Model) handleEditModalKey(k string) (tea.Model, tea.Cmd) {
+	em := m.editModal
+	switch k {
+	case "esc", "q":
+		m.editModal = nil
+		return m, m.repaintCmd()
+	case "up", "k":
+		if em.cursor > 0 {
+			em.cursor--
+		}
+	case "down", "j":
+		if em.cursor < 3 {
+			em.cursor++
+		}
+	case "left", "h":
+		switch em.cursor {
+		case 0:
+			em.status = cycleListUpper(em.status, trackerStatuses, -1)
+		case 1:
+			if em.progress > 0 {
+				em.progress--
+			}
+		case 2:
+			if em.score >= 0.5 {
+				em.score -= 0.5
+			}
+		}
+	case "right", "l":
+		switch em.cursor {
+		case 0:
+			em.status = cycleListUpper(em.status, trackerStatuses, 1)
+		case 1:
+			if em.anime.TotalEpisodes <= 0 || em.progress < em.anime.TotalEpisodes {
+				em.progress++
+			}
+		case 2:
+			if em.score <= 9.5 {
+				em.score += 0.5
+			}
+		}
+	case "enter":
+		if em.cursor < 3 {
+			em.cursor++
+			return m, nil
+		}
+		upd := tui.TrackerEntryUpdate{
+			AnilistID:     em.anime.AnilistID,
+			MalID:         em.anime.MalID,
+			Title:         em.anime.DisplayTitle(),
+			Status:        em.status,
+			Progress:      em.progress,
+			TotalEpisodes: em.anime.TotalEpisodes,
+			Score:         em.score,
+		}
+		m.editModal = nil
+		return m, m.repaintCmd(m.saveTrackerEntryCmd(upd))
+	}
+	return m, nil
+}
+
 func (m Model) handleHomeKey(k string) (tea.Model, tea.Cmd) {
 	spots := m.spotlightItems()
 	gridItems := m.activeGridItems()
 	sideItems := m.activeSidebarItems()
 	cols := m.gridCols()
+	prevScroll := m.gridScrollRow
 
 	switch k {
 	case "[":
 		if len(spots) > 0 {
 			m.spotlightLocked = false
 			m.spotlightIdx = (m.spotlightIdx - 1 + len(spots)) % len(spots)
-			return m, m.loadCoverCmd(spots[m.spotlightIdx].CoverURL, 18, 7)
+			return m, m.loadCoverCmd(spots[m.spotlightIdx].CoverURL, heroCoverW, heroCoverH)
 		}
 		return m, nil
 	case "]":
 		if len(spots) > 0 {
 			m.spotlightLocked = false
 			m.spotlightIdx = (m.spotlightIdx + 1) % len(spots)
-			return m, m.loadCoverCmd(spots[m.spotlightIdx].CoverURL, 18, 7)
+			return m, m.loadCoverCmd(spots[m.spotlightIdx].CoverURL, heroCoverW, heroCoverH)
 		}
 		return m, nil
 	case "s":
-		// Cycle Home shelf: Trending -> Continue Watching -> Search Results
 		if m.homeShelf == ShelfTrending {
 			m.homeShelf = ShelfContinue
 		} else if m.homeShelf == ShelfContinue && len(m.searchResults) > 0 {
@@ -1137,14 +1467,12 @@ func (m Model) handleHomeKey(k string) (tea.Model, tea.Cmd) {
 		m.spotlightLocked = true
 		m.gridCursor = 0
 		m.gridScrollRow = 0
-		return m, m.loadHeroCoverCmd()
+		return m, m.repaintCmd(m.loadVisibleHomeCoversCmd())
 	case "w":
 		m.sidebarWatching = !m.sidebarWatching
 		m.sidebarCursor = 0
-		m.sidebarScroll = 0
-		return m, m.loadHeroCoverCmd()
+		return m, m.repaintCmd(m.loadVisibleHomeCoversCmd())
 	case "f":
-		// Focus toggle between Spotlight -> Card Grid -> Ranked Sidebar
 		switch m.homeZone {
 		case ZoneSpotlight:
 			m.homeZone = ZoneGrid
@@ -1161,7 +1489,21 @@ func (m Model) handleHomeKey(k string) (tea.Model, tea.Cmd) {
 			m.homeZone = ZoneSpotlight
 			m.spotlightLocked = false
 		}
-		return m, m.loadHeroCoverCmd()
+		return m, m.loadVisibleHomeCoversCmd()
+	case "d":
+		if target, ok := m.currentSelectedAnime(); ok {
+			m.queueDownloadFor(target, 0, m.watchAudioMode)
+		}
+		return m, nil
+	case "+":
+		if target, ok := m.currentSelectedAnime(); ok {
+			nextEp := target.Progress + 1
+			if target.TotalEpisodes > 0 && nextEp > target.TotalEpisodes {
+				nextEp = target.TotalEpisodes
+			}
+			return m, m.updateProgressCmd(target, nextEp)
+		}
+		return m, nil
 	}
 
 	switch m.homeZone {
@@ -1171,23 +1513,22 @@ func (m Model) handleHomeKey(k string) (tea.Model, tea.Cmd) {
 			if len(spots) > 0 {
 				m.spotlightLocked = false
 				m.spotlightIdx = (m.spotlightIdx - 1 + len(spots)) % len(spots)
-				return m, m.loadCoverCmd(spots[m.spotlightIdx].CoverURL, 18, 7)
+				return m, m.loadCoverCmd(spots[m.spotlightIdx].CoverURL, heroCoverW, heroCoverH)
 			}
 		case "right", "l":
 			if len(spots) > 0 {
 				m.spotlightLocked = false
 				m.spotlightIdx = (m.spotlightIdx + 1) % len(spots)
-				return m, m.loadCoverCmd(spots[m.spotlightIdx].CoverURL, 18, 7)
+				return m, m.loadCoverCmd(spots[m.spotlightIdx].CoverURL, heroCoverW, heroCoverH)
 			}
 		case "down", "j":
 			m.homeZone = ZoneGrid
 			m.spotlightLocked = true
-			return m, m.loadHeroCoverCmd()
+			return m, m.loadVisibleHomeCoversCmd()
 		case "enter":
 			if len(spots) > 0 {
 				idx := m.spotlightIdx % len(spots)
-				cmd := m.openWatchPage(spots[idx])
-				return m, cmd
+				return m, m.openWatchPage(spots[idx])
 			}
 		}
 
@@ -1202,7 +1543,7 @@ func (m Model) handleHomeKey(k string) (tea.Model, tea.Cmd) {
 			if (m.gridCursor+1)%cols == 0 && m.homeSidebarWidth() > 0 && len(sideItems) > 0 {
 				m.homeZone = ZoneSidebar
 				m.spotlightLocked = true
-				return m, m.loadHeroCoverCmd()
+				return m, m.loadVisibleHomeCoversCmd()
 			}
 			if m.gridCursor < len(gridItems)-1 {
 				m.gridCursor++
@@ -1215,7 +1556,7 @@ func (m Model) handleHomeKey(k string) (tea.Model, tea.Cmd) {
 			} else {
 				m.homeZone = ZoneSpotlight
 				m.spotlightLocked = false
-				return m, m.loadHeroCoverCmd()
+				return m, m.loadVisibleHomeCoversCmd()
 			}
 		case "down", "j":
 			if m.gridCursor+cols < len(gridItems) {
@@ -1227,19 +1568,21 @@ func (m Model) handleHomeKey(k string) (tea.Model, tea.Cmd) {
 			}
 		case "enter":
 			if m.gridCursor >= 0 && m.gridCursor < len(gridItems) {
-				cmd := m.openWatchPage(gridItems[m.gridCursor])
-				return m, cmd
+				return m, m.openWatchPage(gridItems[m.gridCursor])
 			}
 		}
 		m.ensureGridScrollVisible(cols)
-		return m, m.loadHeroCoverCmd()
+		if m.gridScrollRow != prevScroll {
+			return m, m.repaintCmd(m.loadVisibleHomeCoversCmd())
+		}
+		return m, m.loadVisibleHomeCoversCmd()
 
 	case ZoneSidebar:
 		switch k {
 		case "left", "h":
 			m.homeZone = ZoneGrid
 			m.spotlightLocked = true
-			return m, m.loadHeroCoverCmd()
+			return m, m.loadVisibleHomeCoversCmd()
 		case "up", "k":
 			if m.sidebarCursor > 0 {
 				m.sidebarCursor--
@@ -1248,25 +1591,23 @@ func (m Model) handleHomeKey(k string) (tea.Model, tea.Cmd) {
 				m.homeZone = ZoneSpotlight
 				m.spotlightLocked = false
 			}
-			return m, m.loadHeroCoverCmd()
+			return m, m.repaintCmd(m.loadVisibleHomeCoversCmd())
 		case "down", "j":
 			if m.sidebarCursor < len(sideItems)-1 {
 				m.sidebarCursor++
 				m.spotlightLocked = true
 			}
-			return m, m.loadHeroCoverCmd()
+			return m, m.repaintCmd(m.loadVisibleHomeCoversCmd())
 		case "enter":
 			if m.sidebarCursor >= 0 && m.sidebarCursor < len(sideItems) {
-				cmd := m.openWatchPage(sideItems[m.sidebarCursor])
-				return m, cmd
+				return m, m.openWatchPage(sideItems[m.sidebarCursor])
 			}
 		}
 	}
 	return m, nil
 }
 
-// activeHeroItem returns the item currently showcased in the Home Spotlight banner:
-// either the auto-rotating/slidable Spotlight pick or the active Grid/Sidebar selection.
+// activeHeroItem returns the item currently showcased in the Home Spotlight banner.
 func (m Model) activeHeroItem() (item tui.AnimeItem, badge string, isCarousel bool, carouselIdx int, ok bool) {
 	if m.spotlightLocked {
 		switch m.homeZone {
@@ -1302,10 +1643,6 @@ func (m Model) activeHeroItem() (item tui.AnimeItem, badge string, isCarousel bo
 	return spots[idx], fmt.Sprintf("#%d SPOTLIGHT", idx+1), true, idx, true
 }
 
-func (m *Model) loadHeroCoverCmd() tea.Cmd {
-	return m.loadVisibleHomeCoversCmd()
-}
-
 func (m *Model) ensureGridScrollVisible(cols int) {
 	if cols < 1 {
 		cols = 1
@@ -1323,9 +1660,18 @@ func (m *Model) ensureGridScrollVisible(cols int) {
 }
 
 func (m Model) homeGridVisibleRows() int {
-	// Header(3) + Spotlight(11) + Shelf bar(2) + Footer(2) = ~18 lines
-	avail := m.height - 19
-	rows := avail / 6
+	// Header(3) + Spotlight(10) + Shelf(1) + Footer(1) = 15
+	avail := m.height - 16
+	rows := avail / cardOuterH
+	if rows < 1 {
+		return 1
+	}
+	return rows
+}
+
+func (m Model) libGridVisibleRows() int {
+	avail := m.height - 17
+	rows := avail / cardOuterH
 	if rows < 1 {
 		return 1
 	}
@@ -1340,7 +1686,13 @@ func (m Model) handleWatchKey(k string) (tea.Model, tea.Cmd) {
 	switch k {
 	case "esc", "backspace":
 		m.page = m.prevPage
-		return m, nil
+		if m.page == PageHome {
+			return m, m.repaintCmd(m.loadVisibleHomeCoversCmd())
+		}
+		if m.page == PageLibrary {
+			return m, m.repaintCmd(m.loadVisibleLibraryCoversCmd())
+		}
+		return m, m.repaintCmd()
 	case "a":
 		if m.watchAudioMode == "sub" {
 			m.watchAudioMode = "dub"
@@ -1364,15 +1716,15 @@ func (m Model) handleWatchKey(k string) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "v":
 		m.watchRevealNSFW = !m.watchRevealNSFW
-		return m, nil
+		return m, m.repaintCmd(m.loadCoverCmd(m.watchAnime.CoverURL, heroCoverW, heroCoverH))
 	case "r", "R":
 		if len(m.watchAnime.Related) > 0 {
 			m.showRelated = true
 			m.relatedCursor = 0
-		} else {
-			m.statusMsg = "No related anime entries listed for this title"
-			m.statusErr = false
+			return m, m.repaintCmd()
 		}
+		m.statusMsg = "No related anime entries listed for this title"
+		m.statusErr = false
 		return m, nil
 	case "+":
 		nextEp := m.watchAnime.Progress + 1
@@ -1381,24 +1733,11 @@ func (m Model) handleWatchKey(k string) (tea.Model, tea.Cmd) {
 		}
 		return m, m.updateProgressCmd(m.watchAnime, nextEp)
 	case "d":
+		epNo := m.watchAnime.Progress + 1
 		if len(eps) > 0 && m.watchEpCursor >= 0 && m.watchEpCursor < len(eps) {
-			ep := eps[m.watchEpCursor]
-			if dm := m.backend.DownloadManager(); dm != nil {
-				dm.Enqueue(downloader.JobRequest{
-					AnimeTitle:    m.watchAnime.DisplayTitle(),
-					ProviderID:    m.watchAnime.ProviderID,
-					ProviderName:  m.watchAnime.ProviderName,
-					MalID:         m.watchAnime.MalID,
-					AnilistID:     m.watchAnime.AnilistID,
-					EpisodeNumber: ep.Number,
-					EpisodeLabel:  ep.Label,
-					Mode:          m.watchAudioMode,
-					Quality:       m.settings.StreamQuality,
-				})
-				m.statusMsg = fmt.Sprintf("Queued download: %s Ep %s (%s)", m.watchAnime.DisplayTitle(), ep.Label, strings.ToUpper(m.watchAudioMode))
-				m.statusErr = false
-			}
+			epNo = eps[m.watchEpCursor].Number
 		}
+		m.queueDownloadFor(m.watchAnime, epNo, m.watchAudioMode)
 		return m, nil
 	case "left", "h":
 		if m.watchEpCursor > startOff {
@@ -1429,10 +1768,7 @@ func (m Model) handleWatchKey(k string) (tea.Model, tea.Cmd) {
 		if len(eps) > 0 && m.watchEpCursor >= 0 && m.watchEpCursor < len(eps) {
 			selected = eps[m.watchEpCursor]
 		} else {
-			epNo := m.watchAnime.Progress + 1
-			if epNo < 1 {
-				epNo = 1
-			}
+			epNo := maxInt(1, m.watchAnime.Progress+1)
 			selected = tui.EpisodeItem{Number: epNo, Label: fmt.Sprintf("%d", epNo), Mode: m.watchAudioMode}
 		}
 		selected.Mode = m.watchAudioMode
@@ -1453,18 +1789,19 @@ func (m Model) handleWatchKey(k string) (tea.Model, tea.Cmd) {
 func (m Model) handleLibraryKey(k string) (tea.Model, tea.Cmd) {
 	items := m.filteredLibraryItems()
 	cols := m.libGridCols()
+	prevScroll := m.libScrollRow
 
 	switch k {
 	case "[":
 		m.libCatIdx = (m.libCatIdx - 1 + len(libraryCats)) % len(libraryCats)
 		m.libCursor = 0
 		m.libScrollRow = 0
-		return m, m.loadActiveLibraryCoverCmd()
+		return m, m.repaintCmd(m.loadVisibleLibraryCoversCmd())
 	case "]":
 		m.libCatIdx = (m.libCatIdx + 1) % len(libraryCats)
 		m.libCursor = 0
 		m.libScrollRow = 0
-		return m, m.loadActiveLibraryCoverCmd()
+		return m, m.repaintCmd(m.loadVisibleLibraryCoversCmd())
 	case "left", "h":
 		if m.libCursor > 0 {
 			m.libCursor--
@@ -1492,25 +1829,28 @@ func (m Model) handleLibraryKey(k string) (tea.Model, tea.Cmd) {
 			}
 			return m, m.updateProgressCmd(it, nextEp)
 		}
+	case "d":
+		if m.libCursor >= 0 && m.libCursor < len(items) {
+			m.queueDownloadFor(items[m.libCursor], 0, m.watchAudioMode)
+		}
+		return m, nil
 	case "enter":
 		if m.libCursor >= 0 && m.libCursor < len(items) {
-			cmd := m.openWatchPage(items[m.libCursor])
-			return m, cmd
+			return m, m.openWatchPage(items[m.libCursor])
 		}
 	}
 
 	curRow := m.libCursor / maxInt(1, cols)
-	visRows := maxInt(1, (m.height-19)/6)
+	visRows := m.libGridVisibleRows()
 	if curRow < m.libScrollRow {
 		m.libScrollRow = curRow
 	} else if curRow >= m.libScrollRow+visRows {
 		m.libScrollRow = curRow - visRows + 1
 	}
+	if m.libScrollRow != prevScroll {
+		return m, m.repaintCmd(m.loadVisibleLibraryCoversCmd())
+	}
 	return m, m.loadVisibleLibraryCoversCmd()
-}
-
-func (m *Model) loadActiveLibraryCoverCmd() tea.Cmd {
-	return m.loadVisibleLibraryCoversCmd()
 }
 
 func (m Model) handleDownloadsKey(k string) (tea.Model, tea.Cmd) {
@@ -1583,7 +1923,7 @@ var muiSettingsOpts = []muiSettingOpt{
 			}
 			return "sub"
 		},
-		step: func(s *tui.SettingsState, d int) {
+		step: func(s *tui.SettingsState, _ int) {
 			if strings.EqualFold(s.SubOrDub, "dub") {
 				s.SubOrDub = "sub"
 			} else {
@@ -1625,7 +1965,7 @@ var muiSettingsOpts = []muiSettingOpt{
 			}
 			return "english"
 		},
-		step: func(s *tui.SettingsState, d int) {
+		step: func(s *tui.SettingsState, _ int) {
 			if strings.EqualFold(s.AnimeNameLanguage, "romaji") {
 				s.AnimeNameLanguage = "english"
 			} else {
@@ -1692,7 +2032,6 @@ func (m Model) handleSettingsKey(k string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	// SettingsPaneOptions
 	switch k {
 	case "up", "k":
 		if m.optCursor > 0 {
@@ -1724,18 +2063,17 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	if msg.Action != tea.MouseActionPress {
 		return m, nil
 	}
-	// Wheel scrolling
 	if msg.Button == tea.MouseButtonWheelUp {
 		switch m.page {
 		case PageHome:
 			if m.gridScrollRow > 0 {
 				m.gridScrollRow--
-				return m, m.loadVisibleHomeCoversCmd()
+				return m, m.repaintCmd(m.loadVisibleHomeCoversCmd())
 			}
 		case PageLibrary:
 			if m.libScrollRow > 0 {
 				m.libScrollRow--
-				return m, m.loadVisibleLibraryCoversCmd()
+				return m, m.repaintCmd(m.loadVisibleLibraryCoversCmd())
 			}
 		case PageWatch:
 			return m.handleWatchKey("up")
@@ -1746,10 +2084,10 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		switch m.page {
 		case PageHome:
 			m.gridScrollRow++
-			return m, m.loadVisibleHomeCoversCmd()
+			return m, m.repaintCmd(m.loadVisibleHomeCoversCmd())
 		case PageLibrary:
 			m.libScrollRow++
-			return m, m.loadVisibleLibraryCoversCmd()
+			return m, m.repaintCmd(m.loadVisibleLibraryCoversCmd())
 		case PageWatch:
 			return m.handleWatchKey("down")
 		}
@@ -1759,20 +2097,21 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	// Top nav clicks (row 0..2)
 	if msg.Y <= 2 {
 		switch {
 		case msg.X >= 14 && msg.X <= 22:
 			m.page = PageHome
-			return m, m.loadVisibleHomeCoversCmd()
+			return m, m.repaintCmd(m.loadVisibleHomeCoversCmd())
 		case msg.X >= 23 && msg.X <= 33:
 			m.page = PageLibrary
 			m.library = m.backend.LoadLibrary()
-			return m, m.loadVisibleLibraryCoversCmd()
+			return m, m.repaintCmd(m.loadVisibleLibraryCoversCmd())
 		case msg.X >= 34 && msg.X <= 46:
 			m.page = PageDownloads
+			return m, m.repaintCmd()
 		case msg.X >= 47 && msg.X <= 58:
 			m.page = PageSettings
+			return m, m.repaintCmd()
 		case msg.X >= 59 && msg.X <= m.width-24:
 			m.searchFocused = true
 			m.searchInput.Focus()
@@ -1781,12 +2120,11 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	// Watch page click on episode tiles
-	if m.page == PageWatch && msg.Y >= 15 {
+	if m.page == PageWatch && msg.Y >= 16 {
 		visEps, startOff := m.watchVisibleEpisodes()
 		cols := m.epGridCols()
 		tileW := 9
-		row := (msg.Y - 15) / 2
+		row := (msg.Y - 16) / 2
 		col := (msg.X - 3) / tileW
 		if row >= 0 && col >= 0 && col < cols {
 			idx := startOff + row*cols + col
@@ -1809,6 +2147,16 @@ func cycleList(cur string, list []string, delta int, fallback string) string {
 		}
 	}
 	return fallback
+}
+
+func cycleListUpper(cur string, list []string, delta int) string {
+	cur = strings.ToUpper(strings.TrimSpace(cur))
+	for i, v := range list {
+		if v == cur {
+			return list[(i+delta+len(list))%len(list)]
+		}
+	}
+	return list[0]
 }
 
 func onOff(b bool) string {

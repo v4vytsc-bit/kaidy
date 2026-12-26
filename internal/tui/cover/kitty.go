@@ -76,9 +76,26 @@ func EncodeKitty(img image.Image, imageID uint32, cols, rows int) (string, error
 }
 
 // ClearKitty returns the Kitty escape sequence to delete a displayed image slot.
+// When imageID == 0, it emits both lowercase d=a (Konsole/WezTerm/Kitty placements)
+// and uppercase d=A (free image data) for maximum cross-terminal compatibility.
 func ClearKitty(imageID uint32) string {
 	if imageID == 0 {
-		return "\x1b_Ga=d,d=A,q=2\x1b\\"
+		return "\x1b_Ga=d,d=a,q=2\x1b\\\x1b_Ga=d,d=A,q=2\x1b\\"
 	}
 	return fmt.Sprintf("\x1b_Ga=d,d=i,i=%d,q=2\x1b\\", imageID)
+}
+
+// ClearKittySlots returns explicit per-ID delete sequences for every given slot ID,
+// guaranteeing clean removal in terminals like Konsole that ignore wildcard d=A.
+func ClearKittySlots(ids ...uint32) string {
+	if len(ids) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for _, id := range ids {
+		if id > 0 {
+			b.WriteString(ClearKitty(id))
+		}
+	}
+	return b.String()
 }
