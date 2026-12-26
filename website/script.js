@@ -379,6 +379,14 @@ window.addEventListener('scroll', updateScrollSpy, { passive: true });
 window.addEventListener('resize', updateScrollSpy, { passive: true });
 updateScrollSpy();
 backTop.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
+const brandTop = document.querySelector('.brand[href="#top"]');
+if (brandTop) {
+  brandTop.addEventListener('click', (e) => {
+    e.preventDefault();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    try { window.history.replaceState(null, '', window.location.pathname + window.location.search); } catch {}
+  });
+}
 
 fetch('https://api.github.com/repos/v4vytsc-bit/kaidy/releases/latest')
   .then((r) => (r.ok ? r.json() : null))

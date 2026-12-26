@@ -463,7 +463,8 @@ code, kbd {
   background: linear-gradient(90deg, transparent, var(--border), transparent);
 }
 
-.section { padding: 3.4rem 0; }
+.section { padding: 3.4rem 0; scroll-margin-top: 76px; }
+#top { scroll-margin-top: 96px; }
 
 .sec-kicker {
   display: inline-block;
