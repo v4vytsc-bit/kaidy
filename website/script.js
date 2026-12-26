@@ -145,28 +145,6 @@ document.querySelectorAll('[data-theme-filter]').forEach((pill) => {
   });
 });
 
-// Live typography pairing switcher (Editorial / Geometric / Mono)
-function applyFontStyle(style, persist = false) {
-  const valid = ['editorial', 'geometric', 'terminal'].includes(style) ? style : 'editorial';
-  document.documentElement.setAttribute('data-font', valid);
-  document.querySelectorAll('[data-font-style]').forEach((p) => {
-    p.classList.toggle('active', p.dataset.fontStyle === valid);
-  });
-  if (persist) {
-    try { localStorage.setItem('kaidy-site-font', valid); } catch {}
-  }
-}
-
-document.querySelectorAll('[data-font-style]').forEach((pill) => {
-  pill.addEventListener('click', () => applyFontStyle(pill.dataset.fontStyle, true));
-});
-
-(() => {
-  let savedFont = 'editorial';
-  try { savedFont = localStorage.getItem('kaidy-site-font') || 'editorial'; } catch {}
-  applyFontStyle(savedFont, false);
-})();
-
 quickModeBtn.addEventListener('click', () => {
   const nextId = currentTheme.mode === 'light' ? 'kaizen' : 'mint';
   applyTheme(THEMES.find((t) => t.id === nextId), true);

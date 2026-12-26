@@ -28,23 +28,6 @@
   --dot-color: color-mix(in srgb, var(--muted) 22%, transparent);
 }
 
-html[data-font="geometric"] {
-  --font-display: "Outfit", ui-sans-serif, system-ui, sans-serif;
-  --font-serif: "Outfit", ui-sans-serif, system-ui, sans-serif;
-  --font-sans: "DM Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
-}
-
-html[data-font="geometric"] .serif-accent {
-  font-style: normal;
-  font-weight: 700;
-}
-
-html[data-font="terminal"] {
-  --font-display: "JetBrains Mono", ui-monospace, monospace;
-  --font-serif: "JetBrains Mono", ui-monospace, monospace;
-  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
-}
-
 @media (prefers-color-scheme: light) {
   :root {
     --bg: #f0fdfa;
@@ -150,11 +133,6 @@ h1, h2, h3, .brand-word {
   font-weight: 400;
   color: var(--accent);
   letter-spacing: -0.01em;
-}
-
-html[data-font="terminal"] .serif-accent {
-  font-style: normal;
-  font-weight: 700;
 }
 
 button, a, input { font-family: inherit; }
@@ -570,12 +548,6 @@ code, kbd {
   background: var(--accent);
   color: var(--accent-fg);
   border-color: var(--accent);
-}
-
-.font-switcher .pill.active {
-  background: var(--accent-2);
-  border-color: var(--accent-2);
-  color: var(--accent-fg);
 }
 
 .code-card {
