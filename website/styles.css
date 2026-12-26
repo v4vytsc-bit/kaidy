@@ -406,21 +406,21 @@ code, kbd {
   opacity: 0.85;
 }
 
-/* Framed Demo Showcase — crops baked-in 14px screenshot padding so window corners sit flush */
+/* Framed Demo Showcase — crops outer dark margin while keeping the window border intact */
 .demo-frame {
-  border-radius: 12px;
+  border-radius: 14px;
   overflow: hidden;
-  border: 1px solid var(--border-strong);
+  border: 1.5px solid var(--accent);
   background: #0e0e16;
   box-shadow: 0 24px 64px var(--shadow), 0 0 0 4px var(--accent-soft);
 }
 .demo-frame .shot-btn { overflow: hidden; }
 .demo-frame img {
   display: block;
-  width: 102.5%;
+  width: 101.9%;
   max-width: none;
   height: auto;
-  margin: -1.65% -1.25%;
+  margin: -1.25% -0.95%;
 }
 
 /* ---------- Section Rhythm & Divider ---------- */
@@ -699,14 +699,14 @@ code, kbd {
 .shot {
   margin: 0;
   background: var(--surface);
-  border: 1px solid var(--border-soft);
-  border-radius: 12px;
+  border: 1.5px solid var(--border);
+  border-radius: 14px;
   overflow: hidden;
   transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
 }
 .shot:hover {
   transform: translateY(-3px);
-  border-color: var(--border-strong);
+  border-color: var(--accent);
   box-shadow: 0 16px 40px var(--shadow);
 }
 
@@ -724,10 +724,10 @@ code, kbd {
 }
 .shot-btn img {
   display: block;
-  width: 102.5%;
+  width: 101.9%;
   max-width: none;
   height: auto;
-  margin: -1.65% -1.25%;
+  margin: -1.25% -0.95%;
 }
 
 .zoom-hint {
