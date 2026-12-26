@@ -11,6 +11,7 @@ import (
 type Meta struct {
 	Name            string
 	Aliases         []string
+	WebDomains      []string
 	Referrer        string
 	DefaultDisabled bool
 	DisableReason   string
@@ -140,6 +141,56 @@ func New(name string) (Provider, error) {
 		return nil, fmt.Errorf("unknown provider %q", name)
 	}
 	return entry.factory(), nil
+}
+
+// RegisteredNameForms returns every registered canonical provider name and alias.
+func RegisteredNameForms() []string {
+	registryMu.RLock()
+	defer registryMu.RUnlock()
+	set := make(map[string]bool, len(registry)+len(aliases))
+	for name := range registry {
+		set[name] = true
+	}
+	for alias := range aliases {
+		set[alias] = true
+	}
+	out := make([]string, 0, len(set))
+	for name := range set {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func normalizeWebDomain(raw string) string {
+	host := strings.ToLower(strings.TrimSpace(raw))
+	host = strings.TrimPrefix(host, "www.")
+	host = strings.TrimSuffix(host, ".")
+	return host
+}
+
+// MetaForWebDomain returns metadata for the built-in provider owning host, if any.
+func MetaForWebDomain(host string) (Meta, bool) {
+	host = normalizeWebDomain(host)
+	if host == "" {
+		return Meta{}, false
+	}
+	registryMu.RLock()
+	defer registryMu.RUnlock()
+	names := make([]string, 0, len(registry))
+	for name := range registry {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		meta := registry[name].meta
+		for _, domain := range meta.WebDomains {
+			if normalizeWebDomain(domain) == host {
+				return meta, true
+			}
+		}
+	}
+	return Meta{}, false
 }
 
 // Referrer returns the stream referrer for a provider, if configured.
