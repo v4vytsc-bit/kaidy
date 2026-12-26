@@ -302,7 +302,7 @@ func (b *webUIBridge) ClearWatchingPresence() {
 func (b *webUIBridge) AllThemes() []webui.ThemePalette {
 	names := theme.PresetNames()
 	surfaceOverrides := map[string][4]string{
-		"kaizen":          {"dark", "#0f1018", "#161724", "#1f2134"},
+		"kaidy":           {"dark", "#0f1018", "#161724", "#1f2134"},
 		"catppuccin":      {"dark", "#181825", "#1e1e2e", "#292a3d"},
 		"tokyo-night":     {"dark", "#16161e", "#1a1b26", "#24283b"},
 		"nord":            {"dark", "#242933", "#2e3440", "#3b4252"},

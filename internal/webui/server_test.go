@@ -75,7 +75,7 @@ func (m *mockWebBackend) SaveSettings(s tui.SettingsState) error {
 func (m *mockWebBackend) LoadSources() tui.SourcesState        { return tui.SourcesState{} }
 func (m *mockWebBackend) DownloadManager() *downloader.Manager { return m.dm }
 func (m *mockWebBackend) AllThemes() []ThemePalette {
-	return []ThemePalette{{Name: "kaizen", Mode: "dark", Bg: "#0f1018", Accent: "#9b6dff"}}
+	return []ThemePalette{{Name: "kaidy", Mode: "dark", Bg: "#0f1018", Accent: "#9b6dff"}}
 }
 func (m *mockWebBackend) Version() string         { return "1.1.22" }
 func (m *mockWebBackend) AvailableUpdate() string { return "" }
@@ -109,7 +109,7 @@ func TestWebUIServerHLSProxySubtitleAndCSRF(t *testing.T) {
 	backend := &mockWebBackend{
 		upstreamURL: up.URL + "/playlist.m3u8",
 		subURL:      up.URL + "/subs.srt",
-		settings:    tui.SettingsState{Theme: "kaizen", DefaultMode: "web"},
+		settings:    tui.SettingsState{Theme: "kaidy", DefaultMode: "web"},
 		dm:          dm,
 	}
 

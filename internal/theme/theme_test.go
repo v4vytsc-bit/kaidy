@@ -13,6 +13,21 @@ func TestPresetsAndNormalize(t *testing.T) {
 	if len(names) < 5 {
 		t.Fatalf("expected at least 5 presets, got %d (%v)", len(names), names)
 	}
+	foundKaidy := false
+	for _, n := range names {
+		if n == "kaidy" {
+			foundKaidy = true
+		}
+		if n == "kaizen" {
+			t.Fatalf("legacy preset name 'kaizen' should not appear in PresetNames(): %v", names)
+		}
+	}
+	if !foundKaidy {
+		t.Fatalf("expected 'kaidy' in PresetNames(), got %v", names)
+	}
+	if got := NormalizePreset("kaizen"); got != "kaidy" {
+		t.Fatalf("expected legacy alias 'kaizen' to normalize to 'kaidy', got %q", got)
+	}
 	if got := NormalizePreset("CATPPUCCIN"); got != "catppuccin" {
 		t.Fatalf("expected catppuccin, got %q", got)
 	}

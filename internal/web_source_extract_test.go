@@ -50,8 +50,9 @@ func TestSourceHomepageRecommendationsScopedToEnabled(t *testing.T) {
 	defer srv.Close()
 
 	sources := []tui.SourceEntry{
-		{Name: "disabledsrc", Enabled: false, BaseURL: "http://127.0.0.1:1"},
-		{Name: "enabledsrc", Enabled: true, BaseURL: srv.URL},
+		{Name: "disabledsrc", Enabled: false, Custom: true, Type: "web", BaseURL: "http://127.0.0.1:1"},
+		{Name: "builtinsrc", Enabled: true, Custom: false, Type: "builtin", BaseURL: "http://127.0.0.1:1"},
+		{Name: "enabledsrc", Enabled: true, Custom: true, Type: "web", BaseURL: srv.URL},
 	}
 	srcName, items := SourceHomepageRecommendations(context.Background(), sources, srv.Client())
 	if srcName != "enabledsrc" {

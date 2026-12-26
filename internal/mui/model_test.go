@@ -66,7 +66,7 @@ func newMockBackend(t *testing.T) *mockBackend {
 			},
 		},
 		settings: tui.SettingsState{
-			Theme:         "kaizen",
+			Theme:         "kaidy",
 			StreamQuality: "best",
 			SubOrDub:      "sub",
 			Player:        "mpv",

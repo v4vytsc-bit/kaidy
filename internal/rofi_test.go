@@ -13,7 +13,7 @@ import (
 
 func TestRofiBaseArgs(t *testing.T) {
 	prevCfg := GetGlobalConfig()
-	SetGlobalConfig(&KaidyConfig{Theme: "kaizen"})
+	SetGlobalConfig(&KaidyConfig{Theme: "kaidy"})
 	t.Cleanup(func() { SetGlobalConfig(prevCfg) })
 
 	got := rofiBaseArgs("/tmp/selectanime.rasi", "-i", "-p", "Kaidy")
@@ -24,7 +24,7 @@ func TestRofiBaseArgs(t *testing.T) {
 		"-theme",
 		"/tmp/selectanime.rasi",
 		"-theme-str",
-		rofiThemeColorOverride(theme.Preset("kaizen")),
+		rofiThemeColorOverride(theme.Preset("kaidy")),
 		"-i",
 		"-p",
 		"Kaidy",

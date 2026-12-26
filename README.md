@@ -257,7 +257,7 @@ Switch presets live in **Settings** or launch with `-theme <name>`:
 
 | Preset | Style & Accent Palette |
 | :--- | :--- |
-| **`kaizen`** | Midnight indigo, electric violet `#9b6dff`, sakura pink `#ff6699`, cyan `#00d2d3` |
+| **`kaidy`** | Midnight indigo, electric violet `#9b6dff`, sakura pink `#ff6699`, cyan `#00d2d3` |
 | **`catppuccin`** | Soothing Mocha pastel mauve `#cba6f7`, pink `#f5c2e7`, blue `#89b4fa` |
 | **`tokyo-night`** | Deep storm slate, vibrant blue `#7aa2f7`, soft purple `#bb9af7`, cyan `#7dcfff` |
 | **`nord`** *(default dark)* | Arctic cyan `#88c0d0`, frost `#8fbcbb`, slate `#81a1c1` — matches Kaidy's cyan-on-obsidian logo |
@@ -295,7 +295,7 @@ Switch presets live in **Settings** or launch with `-theme <name>`:
 
 Example `~/.config/kaidy/theme.yaml`:
 ```yaml
-preset: nord # dark: nord (default), kaizen, catppuccin, tokyo-night, dracula, gruvbox, rose-pine, kanagawa, monokai
+preset: nord # dark: nord (default), kaidy, catppuccin, tokyo-night, dracula, gruvbox, rose-pine, kanagawa, monokai
 #              light: mint (default light), latte, daylight, paper, sakura, lavender, nord-light, solarized-light, peach
 border_active: "#9b6dff"
 border_inactive: "#44475a"
@@ -340,7 +340,7 @@ kaidy -u                      # Self-update to the latest GitHub Release
 | `-nh` / `-no-history` / `-private` | `false` | Private session: disables tracker sync, local history, and Discord RPC |
 | `-hide-mature` / `-show-mature` | `true` / `false` | Hide (default) or show mature / 18+ entries across Library & searches |
 | `-quality` | `best` | Preferred stream & download quality: `best`, `1080p`, `720p`, `480p`, `360p`, `worst` |
-| `-theme` | `nord` | Theme preset (dark: `nord` [default], `kaizen`, `catppuccin`, `tokyo-night`, `dracula`, `gruvbox`, `rose-pine`, `kanagawa`, `monokai`; light: `mint` [default light], `latte`, `daylight`, `paper`, `sakura`, `lavender`, `nord-light`, `solarized-light`, `peach`) |
+| `-theme` | `nord` | Theme preset (dark: `nord` [default], `kaidy`, `catppuccin`, `tokyo-night`, `dracula`, `gruvbox`, `rose-pine`, `kanagawa`, `monokai`; light: `mint` [default light], `latte`, `daylight`, `paper`, `sakura`, `lavender`, `nord-light`, `solarized-light`, `peach`) |
 | `-image-protocol` | `auto` | Inline cover protocol: `auto`, `kitty`, `sixel`, `ueberzug`, `halfblock`, `ascii`, `off` |
 | `-metadata-source` | `auto` | Synopsis, score, and details source (`auto`, `anilist`, `myanimelist`) |
 | `-player` / `-vlc` | `mpv` / `false` | Video player binary (`mpv`, `vlc`, `iina`) or `-vlc` shortcut |

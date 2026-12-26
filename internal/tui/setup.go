@@ -246,7 +246,7 @@ func (m SetupModel) focusWalkthrough() string {
 	case 3:
 		return "Title Language: Show English or Romaji titles across Library, Related Anime, and InfoBox details."
 	case 4:
-		return "Theme Preset: Live preview across kaizen, catppuccin, tokyo-night, nord, and dracula (customizable in theme.yaml)."
+		return "Theme Preset: Live preview across kaidy, catppuccin, tokyo-night, nord, and dracula (customizable in theme.yaml)."
 	case 5:
 		return "UI Scale (Layout): Adjusts list row spacing, padding & cover size (compact / normal / large). Terminal font zoom: Ctrl+= / Ctrl+- / Ctrl+0."
 	case 6:

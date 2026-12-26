@@ -2,7 +2,7 @@
 // tuned with accessible WCAG AA+ muted ink and harmonized color-theory tokens.
 const THEMES = [
   // Dark (9)
-  { id: 'kaizen', mode: 'dark', bg: '#11121a', surface: '#171826', s2: '#1f2133', border: '#44475a', text: '#f8f8f2', muted: '#9aa0bd', accent: '#9b6dff', accent2: '#ff6699', accentFg: '#11121a', code: '#0d0e15' },
+  { id: 'kaidy', mode: 'dark', bg: '#11121a', surface: '#171826', s2: '#1f2133', border: '#44475a', text: '#f8f8f2', muted: '#9aa0bd', accent: '#9b6dff', accent2: '#ff6699', accentFg: '#11121a', code: '#0d0e15' },
   { id: 'nord', mode: 'dark', bg: '#222730', surface: '#2e3440', s2: '#3b4252', border: '#4c566a', text: '#eceff4', muted: '#9fb0cc', accent: '#88c0d0', accent2: '#8fbcbb', accentFg: '#222730', code: '#1c2028' },
   { id: 'catppuccin', mode: 'dark', bg: '#181825', surface: '#1e1e2e', s2: '#313244', border: '#45475a', text: '#cdd6f4', muted: '#9ca2bc', accent: '#cba6f7', accent2: '#f5c2e7', accentFg: '#1e1e2e', code: '#11111b' },
   { id: 'tokyo-night', mode: 'dark', bg: '#15161f', surface: '#1a1b26', s2: '#24283b', border: '#414868', text: '#c0caf5', muted: '#9199c0', accent: '#7aa2f7', accent2: '#bb9af7', accentFg: '#15161f', code: '#111219' },
@@ -76,7 +76,7 @@ let currentFilter = 'all';
 
 function systemDefaultTheme() {
   const isLight = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
-  return THEMES.find((t) => t.id === (isLight ? 'mint' : 'kaizen')) || THEMES[0];
+  return THEMES.find((t) => t.id === (isLight ? 'mint' : 'kaidy')) || THEMES[0];
 }
 
 function applyTheme(t, persist = false) {
@@ -146,16 +146,17 @@ document.querySelectorAll('[data-theme-filter]').forEach((pill) => {
 });
 
 quickModeBtn.addEventListener('click', () => {
-  const nextId = currentTheme.mode === 'light' ? 'kaizen' : 'mint';
+  const nextId = currentTheme.mode === 'light' ? 'kaidy' : 'mint';
   applyTheme(THEMES.find((t) => t.id === nextId), true);
 });
 
 (() => {
   try { localStorage.removeItem('kaidy-site-theme'); } catch {}
+  const normalizeThemeId = (v) => (v === 'kaizen' ? 'kaidy' : v);
   let paramTheme = '';
-  try { paramTheme = (new URLSearchParams(window.location.search).get('theme') || '').trim().toLowerCase(); } catch {}
+  try { paramTheme = normalizeThemeId((new URLSearchParams(window.location.search).get('theme') || '').trim().toLowerCase()); } catch {}
   let saved = '';
-  try { saved = localStorage.getItem('kaidy-site-theme-manual') || ''; } catch {}
+  try { saved = normalizeThemeId(localStorage.getItem('kaidy-site-theme-manual') || ''); } catch {}
   const match = THEMES.find((t) => t.id === paramTheme) || THEMES.find((t) => t.id === saved);
   if (match) {
     applyTheme(match, false);

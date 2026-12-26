@@ -75,8 +75,8 @@ type Styles struct {
 }
 
 var builtinPresets = map[string]Palette{
-	"kaizen": {
-		Preset:          "kaizen",
+	"kaidy": {
+		Preset:          "kaidy",
 		Foreground:      "#f8f8f2",
 		Muted:           "#8b8fa8",
 		BorderActive:    "#9b6dff",
@@ -512,6 +512,9 @@ func DetectDefaultPreset() string {
 // NormalizePreset canonicalizes a preset name, falling back to DefaultDarkPreset ("nord").
 func NormalizePreset(name string) string {
 	key := strings.ToLower(strings.TrimSpace(name))
+	if key == "kaizen" {
+		key = "kaidy"
+	}
 	if _, ok := builtinPresets[key]; ok {
 		return key
 	}
@@ -615,7 +618,7 @@ func EnsureDefaultFile(configDir string) error {
 		return fmt.Errorf("create theme directory: %w", err)
 	}
 	sample := `# Kaidy TUI theme overrides
-# Built-in presets: kaizen, catppuccin, tokyo-night, nord, dracula, gruvbox, rose-pine, kanagawa, monokai (dark)
+# Built-in presets: kaidy, catppuccin, tokyo-night, nord, dracula, gruvbox, rose-pine, kanagawa, monokai (dark)
 #                   latte, daylight, paper, sakura, mint, lavender, nord-light, solarized-light, peach (light)
 # Uncomment any field below to override the active preset.
 preset: nord

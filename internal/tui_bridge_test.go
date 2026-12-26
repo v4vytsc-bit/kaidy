@@ -288,7 +288,7 @@ func TestFetchDetailsAniListAndFallbackToMAL(t *testing.T) {
 		MetadataSource: "myanimelist",
 		StreamQuality:  "best",
 		ImageProtocol:  "ascii",
-		Theme:          "kaizen",
+		Theme:          "kaidy",
 		SubOrDub:       "sub",
 		SubStyle:       "ask",
 	}); err != nil {
@@ -464,7 +464,7 @@ func TestRelatedAnimeLanguageAndSynonymEnrichment(t *testing.T) {
 		AnimeNameLanguage: "romaji",
 		StreamQuality:     "best",
 		ImageProtocol:     "ascii",
-		Theme:             "kaizen",
+		Theme:             "kaidy",
 		SubOrDub:          "sub",
 		SubStyle:          "ask",
 	}); err != nil {
@@ -484,7 +484,7 @@ func TestRelatedAnimeLanguageAndSynonymEnrichment(t *testing.T) {
 		AnimeNameLanguage: "english",
 		StreamQuality:     "best",
 		ImageProtocol:     "ascii",
-		Theme:             "kaizen",
+		Theme:             "kaidy",
 		SubOrDub:          "sub",
 		SubStyle:          "ask",
 	}); err != nil {

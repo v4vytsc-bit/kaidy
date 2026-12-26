@@ -891,7 +891,7 @@
       state.privateMode = !!boot.privateMode;
       $("#ver-pill").textContent = `v${boot.version || "1.1.22"}`;
       $("#private-pill").hidden = !state.privateMode;
-      applyTheme(state.settings.Theme || "kaizen");
+      applyTheme(state.settings.Theme || "kaidy");
 
       state.spotlight = home.spotlight || [];
       state.trending = home.trending || [];
