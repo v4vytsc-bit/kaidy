@@ -3074,11 +3074,6 @@
       );
     };
     form.appendChild(lowEndRow);
-
-    const secNote = document.createElement("div");
-    secNote.className = "security-note";
-    secNote.textContent = "🔒 Settings persist in Kaidy's private app storage. AniList/MAL OAuth tokens and permanent custom sources are encrypted at rest with AES-256-GCM.";
-    form.appendChild(secNote);
   }
 
   function wirePullToRefresh() {
