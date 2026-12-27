@@ -104,8 +104,7 @@ func (s *Server) registerRoutes() error {
 			http.NotFound(w, r)
 			return
 		}
-		w.Header().Set("Cache-Control", "no-store")
-		fileSrv.ServeHTTP(w, r)
+		s.serveOTAOverlay(w, r, fileSrv)
 	})
 
 	s.mux.HandleFunc("/api/bootstrap", s.handleBootstrap)
@@ -132,6 +131,9 @@ func (s *Server) registerRoutes() error {
 	s.mux.HandleFunc("/api/sources", s.handleSources)
 	s.mux.HandleFunc("/api/sources/probe", s.guardPOST(s.handleSourcesProbe))
 	s.mux.HandleFunc("/api/sources/reset-stats", s.guardPOST(s.handleSourcesResetStats))
+	s.mux.HandleFunc("/api/ota/status", s.handleOTAStatus)
+	s.mux.HandleFunc("/api/ota/apply", s.guardPOST(s.handleOTAApply))
+	s.mux.HandleFunc("/api/ota/reset", s.guardPOST(s.handleOTAReset))
 	s.mux.HandleFunc("/api/shutdown", s.guardPOST(s.handleShutdown))
 
 	s.mux.HandleFunc("/api/proxy/media", s.proxy.ServeMedia)

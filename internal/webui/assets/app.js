@@ -9,12 +9,16 @@
     settings: {},
     tracker: null,
     trackerBusy: false,
+    trackerShowAlCallback: false,
     trackerShowMalCreds: false,
     trackerShowMalCallback: false,
+    trackerPollTimer: null,
     pendingSyncConfirm: null,
     themes: [],
     sources: { OrderMode: "auto", Sources: [] },
     sourcesBusy: false,
+    ota: null,
+    otaBusy: false,
     showAddSource: false,
     sourceFormType: "web",
     sourceProbeBusy: false,
@@ -217,6 +221,7 @@
     cards.forEach((card, idx) => {
       const rect = card.getBoundingClientRect();
       if (rect.top < vh + 60 && idx < 8) {
+        // Above-the-fold cards cascade in immediately via CSS cardIn.
         card.classList.remove("reveal-pending", "reveal-shown");
       } else {
         card.classList.add("reveal-pending");
@@ -324,6 +329,7 @@
   }
 
   function navigateBack() {
+    // 1. Exit DOM fullscreen if active.
     const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
     if (fsEl) {
       try {
@@ -332,6 +338,7 @@
       } catch {}
       return "handled";
     }
+    // 2. Pop the exact last page from navigation history stack.
     if (state.navStack.length > 0) {
       const prev = state.navStack.pop();
       if (prev.view === "watch" && prev.watchAnime) {
@@ -351,6 +358,7 @@
       switchView(prev.view || "home", { fromBack: true, scrollY: prev.scrollY });
       return "handled";
     }
+    // 3. Fallbacks if history stack is empty (e.g. cleared search or non-home tab).
     if (state.view === "watch") {
       switchView(state.prevView || "home", { fromBack: true, restoreScroll: true });
       return "handled";
@@ -368,6 +376,7 @@
       switchView("home", { fromBack: true, restoreScroll: true });
       return "handled";
     }
+    // 4. Root Home screen: double-back within 2s to exit app.
     const now = Date.now();
     if (now - state.lastBackAt < 2000) {
       return "exit";
@@ -418,7 +427,6 @@
     const normIdx = ((idx % len) + len) % len;
     state.spotlightIdx = normIdx;
 
-    // Smoothly morph dots in-place (zero DOM teardown!) and sync fill bar to exact animationend.
     wrap.querySelectorAll(".spot-dot").forEach((dot) => {
       const i = Number(dot.dataset.spot);
       const isAct = i === normIdx;
@@ -428,7 +436,7 @@
       if (fill) {
         if (isAct && restartFill) {
           fill.classList.remove("running");
-          void fill.offsetWidth; // restart progress bar from 0% seamlessly
+          void fill.offsetWidth;
           fill.classList.add("running");
         } else if (!isAct) {
           fill.classList.remove("running");
@@ -462,7 +470,6 @@
 
     const len = state.spotlight.length;
     const key = state.spotlight.map((x) => `${x.AnilistID || 0}:${animeTitle(x)}`).join("|");
-    // If Spotlight items haven't changed and track is already mounted, update active state in-place!
     if (state.spotlightKey === key && $("#spot-track")) {
       updateSpotlightActiveUI(state.spotlightIdx, true);
       return;
@@ -473,7 +480,6 @@
     state.spotlightIdx = idx;
     state.spotlightAnimating = false;
 
-    // Persistent track: [cloneLast, slide0, ..., slideN-1, cloneFirst] for butter-smooth infinite glide!
     const slidesHtml = len > 1
       ? [
           buildSpotlightSlideHTML(state.spotlight[len - 1], len - 1, true),
@@ -563,10 +569,10 @@
     let targetTrackPos = normTarget + 1;
     let wrapped = false;
     if (curIdx === len - 1 && normTarget === 0 && dirHint >= 0) {
-      targetTrackPos = len + 1; // slide smoothly into cloneFirst
+      targetTrackPos = len + 1;
       wrapped = true;
     } else if (curIdx === 0 && normTarget === len - 1 && dirHint <= 0) {
-      targetTrackPos = 0; // slide smoothly into cloneLast
+      targetTrackPos = 0;
       wrapped = true;
     }
 
@@ -586,7 +592,6 @@
       }
     });
 
-    // Morph the dots IMMEDIATELY alongside the slide motion so they move in lockstep!
     const wrap = $("#spotlight-wrap");
     if (wrap) {
       wrap.querySelectorAll(".spot-dot").forEach((dot) => {
@@ -614,7 +619,6 @@
         sl.style.opacity = "";
       });
       if (wrapped) {
-        // Silently teleport from clone to real slide (same pixels, 0ms flash!)
         const realPos = normTarget + 1;
         track.style.transform = `translate3d(${-realPos * 100}%, 0, 0)`;
       }
@@ -634,8 +638,6 @@
   function resetSpotlightTimer() {
     clearInterval(state.spotlightTimer);
     state.spotlightTimer = null;
-    // Driven seamlessly by .spot-dot-fill CSS animationend (0 drift, exact frame sync).
-    // Restart fill bar on active dot if Spotlight is mounted.
     const wrap = $("#spotlight-wrap");
     if (wrap && $("#spot-track")) {
       updateSpotlightActiveUI(state.spotlightIdx, true);
@@ -1663,6 +1665,11 @@
       else if (res.result && res.result.status) state.tracker = res.result.status;
       state.pendingSyncConfirm = null;
       showToast(res.notice || (res.result && res.result.message) || fallbackMsg || "Tracker updated");
+      if (state.tracker && (state.tracker.pendingAniListAuth || state.tracker.pendingMalAuth)) {
+        startTrackerAuthPoll();
+      } else {
+        stopTrackerAuthPoll();
+      }
       await refreshAfterTrackerChange();
     } catch (err) {
       try {
@@ -1675,6 +1682,61 @@
       renderTrackerPanel();
     }
   }
+
+  function stopTrackerAuthPoll() {
+    if (state.trackerPollTimer) {
+      clearInterval(state.trackerPollTimer);
+      state.trackerPollTimer = null;
+    }
+  }
+
+  async function refreshTrackerStatusLive() {
+    try {
+      const prevAL = !!(state.tracker && state.tracker.aniListConnected);
+      const prevMAL = !!(state.tracker && state.tracker.myAnimeListConnected);
+      const prevPending = !!(state.tracker && (state.tracker.pendingAniListAuth || state.tracker.pendingMalAuth));
+      const prevErr = (state.tracker && state.tracker.lastAuthError) || "";
+      const st = await api("/api/tracker");
+      if (!st || !st.tracker) return;
+      state.tracker = st.tracker;
+      const t = state.tracker;
+      const stillPending = !!(t.pendingAniListAuth || t.pendingMalAuth);
+      if ((!prevAL && t.aniListConnected) || (!prevMAL && t.myAnimeListConnected) || (prevPending && !stillPending && (t.aniListConnected || t.myAnimeListConnected))) {
+        if (!stillPending) {
+          stopTrackerAuthPoll();
+          showToast(!prevAL && t.aniListConnected ? "AniList connected & library synced!" : "MyAnimeList connected & library synced!");
+          await refreshAfterTrackerChange();
+        }
+      } else if (t.lastAuthError && t.lastAuthError !== prevErr) {
+        stopTrackerAuthPoll();
+        showToast(t.lastAuthError);
+      } else if (!stillPending) {
+        stopTrackerAuthPoll();
+      }
+      renderTrackerPanel();
+    } catch {}
+  }
+
+  function startTrackerAuthPoll() {
+    stopTrackerAuthPoll();
+    state.trackerPollTimer = setInterval(() => {
+      refreshTrackerStatusLive();
+    }, 2000);
+  }
+
+  window.__kaidyRefreshTracker = () => {
+    refreshTrackerStatusLive();
+  };
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && state.tracker && (state.tracker.pendingAniListAuth || state.tracker.pendingMalAuth)) {
+      refreshTrackerStatusLive();
+    }
+  });
+  window.addEventListener("focus", () => {
+    if (state.tracker && (state.tracker.pendingAniListAuth || state.tracker.pendingMalAuth)) {
+      refreshTrackerStatusLive();
+    }
+  });
 
   function renderTrackerPanel() {
     const panel = $("#tracker-panel");
@@ -1719,9 +1781,12 @@
       { key: "anilist+myanimelist", label: "AniList + MAL" },
     ];
 
+    const showAlCallback = state.trackerShowAlCallback || t.pendingAniListAuth;
     const showCreds = state.trackerShowMalCreds || !t.hasMalClientId;
     const showCallback = state.trackerShowMalCallback || t.pendingMalAuth;
     const syncDisabled = busy || !t.canCrossSync ? "disabled" : "";
+    const pendingALUrl = t.pendingAniListAuth && t.pendingAuthUrl ? t.pendingAuthUrl : "";
+    const pendingMALUrl = t.pendingMalAuth && !t.pendingAniListAuth && t.pendingAuthUrl ? t.pendingAuthUrl : "";
 
     let confirmHtml = "";
     if (state.pendingSyncConfirm) {
@@ -1758,18 +1823,30 @@
         </div>
       </div>
 
+      ${t.lastAuthError ? `<div class="probe-box err" style="margin-bottom:0.85rem"><strong>Sign-in error:</strong> ${esc(t.lastAuthError)}</div>` : ""}
+
       <div class="tracker-accounts">
         <div class="tracker-acct-card">
           <div class="tracker-acct-head">
             <strong>AniList</strong>
-            <span class="status-badge ${t.aniListConnected ? "ok" : "muted"}">${t.aniListConnected ? "Connected" : "Not connected"}</span>
+            <span class="status-badge ${t.aniListConnected ? "ok" : (t.pendingAniListAuth ? "warn" : "muted")}">${t.aniListConnected ? "Connected" : (t.pendingAniListAuth ? "Login pending" : "Not connected")}</span>
           </div>
-          <p class="tracker-hint">Uses your browser OAuth flow on localhost:8000 and saves an encrypted local token.</p>
+          <p class="tracker-hint">Opens AniList in your browser and redirects back to Kaidy automatically.</p>
           <div class="tracker-acct-actions">
             ${t.aniListConnected
               ? `<button class="tb-btn" id="trk-al-reconn" type="button" ${dis}>Reconnect</button>
                  <button class="tb-btn danger-outline" id="trk-al-disc" type="button" ${dis}>Disconnect</button>`
               : `<button class="tb-btn accent" id="trk-al-conn" type="button" ${dis}>Connect AniList</button>`}
+            ${pendingALUrl ? `<a class="tb-btn" href="${esc(pendingALUrl)}" target="_blank" rel="noopener">Open Login Page ↗</a>` : ""}
+            <button class="tb-btn" id="trk-al-cb-toggle" type="button" ${dis}>${showAlCallback ? "Hide Callback" : "Paste Callback"}</button>
+          </div>
+
+          <div class="tracker-creds" id="trk-al-cb-box" ${showAlCallback ? "" : "hidden"}>
+            <p class="tracker-hint">If your browser did not return automatically after approving AniList, paste the full <code>localhost:8000</code> callback URL or code here.</p>
+            <input class="tracker-input" id="trk-al-callback" type="text" placeholder="http://localhost:8000/oauth/callback?code=..." autocomplete="off" />
+            <div class="tracker-acct-actions">
+              <button class="tb-btn accent" id="trk-al-submit-cb" type="button" ${dis}>Finish AniList Login</button>
+            </div>
           </div>
         </div>
 
@@ -1784,11 +1861,13 @@
               ? `<button class="tb-btn" id="trk-mal-reconn" type="button" ${dis}>Reconnect</button>
                  <button class="tb-btn danger-outline" id="trk-mal-disc" type="button" ${dis}>Disconnect</button>`
               : `<button class="tb-btn accent" id="trk-mal-conn" type="button" ${dis}>Connect MyAnimeList</button>`}
+            ${pendingMALUrl ? `<a class="tb-btn" href="${esc(pendingMALUrl)}" target="_blank" rel="noopener">Open Login Page ↗</a>` : ""}
             <button class="tb-btn" id="trk-mal-creds-toggle" type="button" ${dis}>${showCreds ? "Hide Credentials" : "API Credentials"}</button>
             <button class="tb-btn" id="trk-mal-cb-toggle" type="button" ${dis}>${showCallback ? "Hide Callback" : "Paste Callback"}</button>
           </div>
 
           <div class="tracker-creds" id="trk-mal-creds-box" ${showCreds ? "" : "hidden"}>
+            <p class="tracker-hint">Create a free MAL app at <a href="https://myanimelist.net/apiconfig" target="_blank" rel="noopener" style="color:var(--accent)">myanimelist.net/apiconfig</a> with App Redirect URL <code>http://localhost:8123/oauth/callback</code>, then paste your Client ID below.</p>
             <input class="tracker-input" id="trk-mal-id" type="text" placeholder="MyAnimeList Client ID" value="${esc(t.malClientId || "")}" autocomplete="off" />
             <input class="tracker-input" id="trk-mal-secret" type="password" placeholder="${t.hasMalClientSecret ? "Client Secret saved (leave blank to keep)" : "Client Secret (optional)"}" autocomplete="off" />
             <div class="tracker-acct-actions">
@@ -1854,6 +1933,23 @@
     };
     const alDisc = $("#trk-al-disc");
     if (alDisc) alDisc.onclick = () => trackerRequest("/api/tracker/disconnect", { provider: "anilist" }, "AniList disconnected");
+    const alCbToggle = $("#trk-al-cb-toggle");
+    if (alCbToggle) alCbToggle.onclick = () => {
+      state.trackerShowAlCallback = !showAlCallback;
+      renderTrackerPanel();
+    };
+    const alSubmitCb = $("#trk-al-submit-cb");
+    if (alSubmitCb) alSubmitCb.onclick = () => {
+      const cbVal = ($("#trk-al-callback")?.value || "").trim();
+      if (!cbVal) {
+        showToast("Paste the AniList callback URL or code first");
+        return;
+      }
+      trackerRequest("/api/tracker/connect", {
+        provider: "anilist",
+        callbackInput: cbVal,
+      }, "AniList connected");
+    };
 
     const malConn = $("#trk-mal-conn");
     if (malConn) malConn.onclick = () => {
@@ -2196,9 +2292,112 @@
     });
   }
 
+  function renderUpdatesPanel() {
+    const panel = $("#updates-panel");
+    if (!panel) return;
+    const o = state.ota || { appVersion: "", active: false, checked: false, updateAvailable: false };
+    const dis = state.otaBusy ? "disabled" : "";
+    const statusBadge = o.active
+      ? `<span class="status-badge ok">Hot Update · ${esc(o.currentShort || "active")}</span>`
+      : `<span class="status-badge muted">Built-in UI${o.appVersion ? ` · v${esc(o.appVersion)}` : ""}</span>`;
+
+    let detailLine = "Instantly pull the latest UI, animations, player controls, and theme fixes directly in-app without downloading or reinstalling an APK.";
+    if (o.checked && o.latestShort) {
+      detailLine = o.updateAvailable
+        ? `Update ready: <strong>${esc(o.latestShort)}</strong> — ${esc(o.latestMessage || "Latest UI improvements")}`
+        : `You are on the latest UI build (<strong>${esc(o.latestShort)}</strong>${o.latestMessage ? ` — ${esc(o.latestMessage)}` : ""}).`;
+    } else if (o.active && o.currentMessage) {
+      detailLine = `Active hot update: <strong>${esc(o.currentShort)}</strong> — ${esc(o.currentMessage)}`;
+    }
+
+    panel.innerHTML = `
+      <div class="tracker-head">
+        <div>
+          <h2>Instant App Updates (No APK Needed)</h2>
+          <p class="muted small">${detailLine}</p>
+        </div>
+        <div class="tracker-head-actions">
+          ${statusBadge}
+        </div>
+      </div>
+      <div class="tracker-acct-actions" style="margin-top:0.75rem">
+        <button class="tb-btn" id="ota-check-btn" type="button" ${dis}>${state.otaBusy ? "Working…" : "↻ Check for Updates"}</button>
+        <button class="tb-btn accent" id="ota-apply-btn" type="button" ${dis}>⚡ ${o.updateAvailable ? "Install Hot Update" : "Update UI Now (No APK)"}</button>
+        ${o.active ? `<button class="tb-btn danger-outline" id="ota-reset-btn" type="button" ${dis}>↺ Reset to Built-in</button>` : ""}
+      </div>
+      ${state.isAndroid ? `<p class="muted small" style="margin-top:0.65rem">For core engine/provider updates, APKs from Releases (v1.3.0+) now use a permanent signing key and install right over your existing app without uninstalling.</p>` : ""}
+    `;
+
+    const checkBtn = $("#ota-check-btn");
+    if (checkBtn) {
+      checkBtn.onclick = async () => {
+        state.otaBusy = true;
+        renderUpdatesPanel();
+        try {
+          const res = await api("/api/ota/status?check=1");
+          if (res && res.ota) state.ota = res.ota;
+          showToast(state.ota && state.ota.updateAvailable
+            ? `Hot update available (${state.ota.latestShort})`
+            : "Already on latest UI build");
+        } catch (err) {
+          showToast(`Update check failed: ${err.message}`);
+        } finally {
+          state.otaBusy = false;
+          renderUpdatesPanel();
+        }
+      };
+    }
+
+    const applyBtn = $("#ota-apply-btn");
+    if (applyBtn) {
+      applyBtn.onclick = async () => {
+        state.otaBusy = true;
+        renderUpdatesPanel();
+        showToast("Downloading hot UI update…");
+        try {
+          const res = await api("/api/ota/apply", { method: "POST" });
+          if (res && res.ota) state.ota = res.ota;
+          showToast((res && res.notice) || "Hot update applied — reloading…");
+          setTimeout(() => { window.location.reload(); }, 650);
+        } catch (err) {
+          showToast(`Hot update failed: ${err.message}`);
+          state.otaBusy = false;
+          renderUpdatesPanel();
+        }
+      };
+    }
+
+    const resetBtn = $("#ota-reset-btn");
+    if (resetBtn) {
+      resetBtn.onclick = async () => {
+        state.otaBusy = true;
+        renderUpdatesPanel();
+        try {
+          const res = await api("/api/ota/reset", { method: "POST" });
+          if (res && res.ota) state.ota = res.ota;
+          showToast((res && res.notice) || "Reverted to built-in UI — reloading…");
+          setTimeout(() => { window.location.reload(); }, 650);
+        } catch (err) {
+          showToast(`Reset failed: ${err.message}`);
+          state.otaBusy = false;
+          renderUpdatesPanel();
+        }
+      };
+    }
+  }
+
   function renderSettings() {
     renderTrackerPanel();
     renderSourcesPanel();
+    renderUpdatesPanel();
+    if (!state.ota) {
+      api("/api/ota/status").then((res) => {
+        if (res && res.ota) {
+          state.ota = res.ota;
+          renderUpdatesPanel();
+        }
+      }).catch(() => {});
+    }
     const tGrid = $("#settings-theme-grid");
     tGrid.innerHTML = "";
     state.themes.forEach((t) => {
@@ -2298,6 +2497,7 @@
     };
     form.appendChild(sortRow);
 
+    // Low-End Device Mode (reverts to lightweight instant animations for older devices)
     const lowEndRow = document.createElement("div");
     lowEndRow.className = "pref-row";
     lowEndRow.innerHTML = `<label>Low-End Device Mode (Lighter Animations)</label><input type="checkbox" ${state.lowEndMode ? "checked" : ""} />`;
@@ -2455,6 +2655,7 @@
       };
     }
 
+    // Interactive 1:1 finger-tracking Spotlight carousel (touch + mouse drag) with live slide preview & progress rail
     const spotWrap = $("#spotlight-wrap");
     if (spotWrap) {
       let dragStartX = 0, dragStartY = 0, dragLastX = 0, dragStartTime = 0;
@@ -2519,7 +2720,6 @@
               }
             });
           }
-          // Live continuous dot morphing while dragging!
           const nextIdx = ((curIdx + (clampedDx < 0 ? 1 : -1)) % len + len) % len;
           spotWrap.querySelectorAll(".spot-dot").forEach((dot) => {
             const i = Number(dot.dataset.spot);
@@ -2597,6 +2797,7 @@
       });
     }
 
+    // Delegated tactile touch ripple across cards & interactive buttons
     document.addEventListener("pointerdown", (e) => {
       if (state.lowEndMode) return;
       const target = e.target.closest(".anime-card, .cta-btn, .tb-btn, .ep-tile, .dock-btn, .pill, .chip-btn, .spot-arrow");
