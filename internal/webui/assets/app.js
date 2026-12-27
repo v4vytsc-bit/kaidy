@@ -973,7 +973,7 @@
       renderEpisodePanel();
 
       await streamPromise;
-      if (resolvedEp !== targetEp || !state.watch.streams.length) {
+      if (resolvedEp !== targetEp) {
         await loadEpisodeStream(resolvedEp);
       }
     } catch (err) {
@@ -1102,6 +1102,13 @@
     const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
     state.watch.abortCtrl = ctrl;
     const seq = ++state.watch.sessionSeq;
+    let resolveTimeoutHit = false;
+    const resolveWatchdog = setTimeout(() => {
+      resolveTimeoutHit = true;
+      if (ctrl) {
+        try { ctrl.abort(); } catch {}
+      }
+    }, 38000);
 
     state.watch.episode = epNo;
     state.watch.markedCurrent = false;
@@ -1148,6 +1155,7 @@
           throw provErr;
         }
       }
+      clearTimeout(resolveWatchdog);
       if (seq !== state.watch.sessionSeq || state.view !== "watch") return;
       const skipRes = await skipPromise;
       if (seq !== state.watch.sessionSeq || state.view !== "watch") return;
@@ -1189,11 +1197,13 @@
         probeWorkingServers(epNo, state.watch.audio, state.watch.activeProvider, animeModeKey);
       }
     } catch (err) {
+      clearTimeout(resolveWatchdog);
       if (seq !== state.watch.sessionSeq || state.view !== "watch") return;
+      const errMsg = resolveTimeoutHit ? "Timed out resolving stream (38s)" : (err && err.message ? err.message : "Stream failed");
       showPlayerOverlay(
         state.isAndroid
-          ? `Stream failed: ${err.message} — try another audio mode or Retry.`
-          : `Stream failed: ${err.message} — try another audio mode or Open in MPV.`,
+          ? `Stream failed: ${errMsg} — try another audio mode or Retry.`
+          : `Stream failed: ${errMsg} — try another audio mode or Open in MPV.`,
         true
       );
     }
