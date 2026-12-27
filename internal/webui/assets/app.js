@@ -2,6 +2,9 @@
   const state = {
     view: "home",
     prevView: "home",
+    viewScroll: { home: 0, library: 0, downloads: 0, settings: 0 },
+    lastBackAt: 0,
+    lastLibraryFetchAt: 0,
     settings: {},
     tracker: null,
     trackerBusy: false,
@@ -178,21 +181,70 @@
     document.body.classList.toggle("dock-is-hidden", !!hidden);
   }
 
-  function switchView(next) {
-    if (state.view !== next && next === "watch") state.prevView = state.view;
-    if (state.view === "watch" && next !== "watch") {
-      stopPlayer();
+  function switchView(next, opts = {}) {
+    const prev = state.view;
+    if (prev !== next) {
+      if (prev && prev !== "watch") {
+        state.viewScroll[prev] = window.scrollY || 0;
+      }
+      if (next === "watch") state.prevView = prev;
+      if (prev === "watch") {
+        stopPlayer();
+      }
     }
     state.view = next;
     document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${next}`));
     document.querySelectorAll(".nav-pill, .dock-btn").forEach((b) => b.classList.toggle("active", b.dataset.view === next));
     setMobileDockHidden(next === "watch");
-    if (next === "library") loadLibrary();
+    if (next === "library") {
+      renderLibraryPills();
+      renderLibraryGrid();
+      if (!state.lastLibraryFetchAt || (Date.now() - state.lastLibraryFetchAt) > 20000) {
+        loadLibrary();
+      }
+    }
     if (next === "downloads") startDownloadPolling();
     else stopDownloadPolling();
     if (next === "settings") renderSettings();
-    window.scrollTo({ top: 0, behavior: "smooth" });
+
+    const targetY = opts.restoreScroll ? (state.viewScroll[next] || 0) : 0;
+    window.scrollTo(0, targetY);
   }
+
+  window.__kaidyHandleBack = () => {
+    const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+    if (fsEl) {
+      try {
+        if (document.exitFullscreen) document.exitFullscreen();
+        else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+      } catch {}
+      return "handled";
+    }
+    if (state.view === "watch") {
+      switchView(state.prevView || "home", { restoreScroll: true });
+      return "handled";
+    }
+    if (state.view === "home" && state.searchItems !== null) {
+      state.searchItems = null;
+      state.searchQuery = "";
+      const inp = $("#search-input");
+      if (inp) inp.value = "";
+      renderHome();
+      window.scrollTo(0, 0);
+      return "handled";
+    }
+    if (state.view !== "home") {
+      switchView("home", { restoreScroll: true });
+      return "handled";
+    }
+    const now = Date.now();
+    if (now - state.lastBackAt < 2000) {
+      return "exit";
+    }
+    state.lastBackAt = now;
+    showToast("Press back again to exit");
+    return "handled";
+  };
 
   function renderSpotlight() {
     const wrap = $("#spotlight-wrap");
@@ -1133,6 +1185,7 @@
   async function loadLibrary() {
     try {
       state.library = await api("/api/library");
+      state.lastLibraryFetchAt = Date.now();
       renderLibraryPills();
       renderLibraryGrid();
     } catch (err) {
@@ -1956,7 +2009,7 @@
       showToast("Kaidy Web server stopped. You can close this window.");
     };
 
-    $("#watch-back-btn").onclick = () => switchView(state.prevView || "home");
+    $("#watch-back-btn").onclick = () => switchView(state.prevView || "home", { restoreScroll: true });
     $("#ep-range-select").onchange = (e) => { state.watch.rangeIdx = Number(e.target.value); renderEpisodePanel(); };
     $("#ep-filter-input").oninput = () => renderEpisodePanel();
     $("#lib-filter-input").oninput = () => renderLibraryGrid();
