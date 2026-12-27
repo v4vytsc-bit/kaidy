@@ -169,7 +169,8 @@ code { font-family: var(--font-mono); font-size: 0.85em; background: var(--surfa
 /* Main Container */
 .shell { width: min(1420px, 96%); margin: 1.25rem auto 3rem; }
 .view { display: none; }
-.view.active { display: block; animation: viewIn 0.24s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.view.active { display: block; animation: viewIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.view.active.view-back { animation: viewBack 0.24s cubic-bezier(0.22, 1, 0.36, 1) both; }
 .shelf-actions { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
 .sort-select {
   background: var(--surface-2); color: var(--text); border: 1px solid var(--border-soft);
@@ -588,38 +589,71 @@ video::cue {
 
 /* Lightweight GPU-accelerated animations & micro-interactions */
 @keyframes viewIn {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: translateY(0); }
+  from { opacity: 0; transform: translate3d(0, 14px, 0) scale(0.99); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes viewBack {
+  from { opacity: 0; transform: translate3d(-16px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 @keyframes cardIn {
-  from { opacity: 0; transform: translateY(10px) scale(0.98); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
+  from { opacity: 0; transform: translate3d(0, 14px, 0) scale(0.965); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
 }
 @keyframes spotIn {
-  from { opacity: 0; transform: translateX(10px); }
-  to { opacity: 1; transform: translateX(0); }
+  from { opacity: 0; transform: translate3d(14px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes spotPosterIn {
+  from { opacity: 0; transform: scale(0.93) translate3d(0, 6px, 0); }
+  to { opacity: 1; transform: scale(1) translate3d(0, 0, 0); }
 }
 @keyframes spotBgIn {
-  from { opacity: 0; }
-  to { opacity: 0.28; }
+  from { opacity: 0; transform: scale(1.14); }
+  to { opacity: 0.28; transform: scale(1.1); }
+}
+@keyframes fadeRise {
+  from { opacity: 0; transform: translate3d(0, 12px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes pillPop {
+  0% { transform: scale(0.92); }
+  65% { transform: scale(1.045); }
+  100% { transform: scale(1); }
+}
+@keyframes epPulse {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 42%, transparent); }
+  50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 0%, transparent); }
 }
 @keyframes toastIn {
-  from { opacity: 0; transform: translateY(12px) scale(0.96); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
+  0% { opacity: 0; transform: translate3d(0, 16px, 0) scale(0.94); }
+  70% { opacity: 1; transform: translate3d(0, -2px, 0) scale(1.01); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
 }
 @keyframes seekPop {
-  from { opacity: 0; transform: translateY(-50%) scale(0.82); }
+  from { opacity: 0; transform: translateY(-50%) scale(0.8); }
   to { opacity: 1; transform: translateY(-50%) scale(1); }
 }
 @keyframes cueIn {
   from { opacity: 0; transform: translateY(3px); }
   to { opacity: 1; transform: translateY(0); }
 }
-.spot-content { animation: spotIn 0.3s cubic-bezier(0.22, 1, 0.36, 1) both; }
-.spot-bg { animation: spotBgIn 0.38s ease both; }
-.seek-badge { animation: seekPop 0.16s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.spot-content { animation: spotIn 0.34s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.spot-poster { animation: spotPosterIn 0.38s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.spot-bg { animation: spotBgIn 0.45s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.seek-badge { animation: seekPop 0.18s cubic-bezier(0.34, 1.56, 0.64, 1) both; }
+.nav-pill.active, .dock-btn.active, .pill.active { animation: pillPop 0.26s cubic-bezier(0.34, 1.56, 0.64, 1) both; }
+.ep-tile.active { animation: pillPop 0.24s cubic-bezier(0.34, 1.56, 0.64, 1) both, epPulse 2.4s ease-in-out 0.3s infinite; }
+.watch-theater .player-stage { animation: fadeRise 0.28s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.watch-theater .player-toolbar { animation: fadeRise 0.3s cubic-bezier(0.22, 1, 0.36, 1) 0.04s both; }
+.watch-theater .server-bar { animation: fadeRise 0.32s cubic-bezier(0.22, 1, 0.36, 1) 0.07s both; }
+.watch-theater .episode-panel { animation: fadeRise 0.34s cubic-bezier(0.22, 1, 0.36, 1) 0.1s both; }
+.watch-details-card { animation: fadeRise 0.36s cubic-bezier(0.22, 1, 0.36, 1) 0.12s both; }
+.settings-panel { animation: fadeRise 0.28s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.brand-btn { transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1); }
+.brand-btn:active { transform: scale(0.95); }
 .cta-btn, .tb-btn, .pill, .chip-btn, .dock-btn, .ep-tile, .spot-arrow, .nav-pill, .mini-pill, .swatch, .src-icon-btn {
-  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), background 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease, filter 0.16s ease;
+  transition: transform 0.16s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.18s ease, filter 0.16s ease;
 }
 .cta-btn:active, .tb-btn:active, .pill:active, .chip-btn:active, .dock-btn:active, .ep-tile:active, .spot-arrow:active, .mini-pill:active, .swatch:active, .src-icon-btn:active {
   transform: scale(0.95);

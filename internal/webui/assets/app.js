@@ -2,6 +2,7 @@
   const state = {
     view: "home",
     prevView: "home",
+    navStack: [],
     viewScroll: { home: 0, library: 0, downloads: 0, settings: 0 },
     lastBackAt: 0,
     lastLibraryFetchAt: 0,
@@ -181,9 +182,34 @@
     document.body.classList.toggle("dock-is-hidden", !!hidden);
   }
 
+  function pushNavHistory() {
+    const snap = {
+      view: state.view,
+      scrollY: window.scrollY || 0,
+      searchQuery: state.view === "home" ? state.searchQuery : "",
+      searchItems: state.view === "home" && state.searchItems !== null ? state.searchItems.slice() : null,
+      watchAnime: state.view === "watch" && state.watch.anime ? { ...state.watch.anime } : null,
+    };
+    const top = state.navStack[state.navStack.length - 1];
+    const sameWatch = snap.view === "watch" && top && top.view === "watch" &&
+      top.watchAnime && snap.watchAnime && animeTitle(top.watchAnime) === animeTitle(snap.watchAnime);
+    const sameHome = snap.view === "home" && top && top.view === "home" &&
+      (top.searchItems === null) === (snap.searchItems === null) && top.searchQuery === snap.searchQuery;
+    const sameOther = snap.view !== "watch" && snap.view !== "home" && top && top.view === snap.view;
+    if (sameWatch || sameHome || sameOther) {
+      top.scrollY = snap.scrollY;
+      return;
+    }
+    state.navStack.push(snap);
+    if (state.navStack.length > 25) state.navStack.shift();
+  }
+
   function switchView(next, opts = {}) {
     const prev = state.view;
     if (prev !== next) {
+      if (!opts.fromBack && !opts.skipHistory) {
+        pushNavHistory();
+      }
       if (prev && prev !== "watch") {
         state.viewScroll[prev] = window.scrollY || 0;
       }
@@ -193,7 +219,11 @@
       }
     }
     state.view = next;
-    document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${next}`));
+    document.querySelectorAll(".view").forEach((v) => {
+      const active = v.id === `view-${next}`;
+      v.classList.toggle("active", active);
+      v.classList.toggle("view-back", active && !!opts.fromBack);
+    });
     document.querySelectorAll(".nav-pill, .dock-btn").forEach((b) => b.classList.toggle("active", b.dataset.view === next));
     setMobileDockHidden(next === "watch");
     if (next === "library") {
@@ -207,11 +237,13 @@
     else stopDownloadPolling();
     if (next === "settings") renderSettings();
 
-    const targetY = opts.restoreScroll ? (state.viewScroll[next] || 0) : 0;
+    const targetY = typeof opts.scrollY === "number"
+      ? opts.scrollY
+      : (opts.restoreScroll ? (state.viewScroll[next] || 0) : 0);
     window.scrollTo(0, targetY);
   }
 
-  window.__kaidyHandleBack = () => {
+  function navigateBack() {
     const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
     if (fsEl) {
       try {
@@ -220,8 +252,27 @@
       } catch {}
       return "handled";
     }
+    if (state.navStack.length > 0) {
+      const prev = state.navStack.pop();
+      if (prev.view === "watch" && prev.watchAnime) {
+        openWatch(prev.watchAnime, { fromBack: true, scrollY: prev.scrollY });
+        return "handled";
+      }
+      if (prev.view === "home") {
+        state.searchItems = prev.searchItems;
+        state.searchQuery = prev.searchQuery || "";
+        const inp = $("#search-input");
+        if (inp) inp.value = state.searchQuery;
+        switchView("home", { fromBack: true, scrollY: prev.scrollY });
+        renderHome();
+        window.scrollTo(0, prev.scrollY || 0);
+        return "handled";
+      }
+      switchView(prev.view || "home", { fromBack: true, scrollY: prev.scrollY });
+      return "handled";
+    }
     if (state.view === "watch") {
-      switchView(state.prevView || "home", { restoreScroll: true });
+      switchView(state.prevView || "home", { fromBack: true, restoreScroll: true });
       return "handled";
     }
     if (state.view === "home" && state.searchItems !== null) {
@@ -234,7 +285,7 @@
       return "handled";
     }
     if (state.view !== "home") {
-      switchView("home", { restoreScroll: true });
+      switchView("home", { fromBack: true, restoreScroll: true });
       return "handled";
     }
     const now = Date.now();
@@ -244,7 +295,9 @@
     state.lastBackAt = now;
     showToast("Press back again to exit");
     return "handled";
-  };
+  }
+
+  window.__kaidyHandleBack = navigateBack;
 
   function renderSpotlight() {
     const wrap = $("#spotlight-wrap");
@@ -476,7 +529,11 @@
     }
   }
 
-  async function openWatch(animeItem) {
+  async function openWatch(animeItem, opts = {}) {
+    if (!opts.fromBack && state.view === "watch" && state.watch.anime && animeTitle(state.watch.anime) !== animeTitle(animeItem)) {
+      pushNavHistory();
+      stopPlayer();
+    }
     state.watch.anime = { ...animeItem };
     state.watch.subEps = [];
     state.watch.dubEps = [];
@@ -489,7 +546,7 @@
     state.watch.markedCurrent = false;
     state.watch.rangeIdx = 0;
     state.watch.audio = (state.settings.SubOrDub || "sub").toLowerCase() === "dub" ? "dub" : "sub";
-    switchView("watch");
+    switchView("watch", opts);
 
     const targetEp = Math.max(1, (animeItem.Progress || 0) + 1);
     state.watch.episode = targetEp;
@@ -1969,7 +2026,8 @@
       e.preventDefault();
       const q = $("#search-input").value.trim();
       if (!q) return;
-      switchView("home");
+      pushNavHistory();
+      switchView("home", { skipHistory: true });
       $("#main-grid-title").textContent = `Searching "${q}"...`;
       const modeParam = state.searchBackend === "providers" ? "providers" : "catalog";
       try {
@@ -2009,7 +2067,7 @@
       showToast("Kaidy Web server stopped. You can close this window.");
     };
 
-    $("#watch-back-btn").onclick = () => switchView(state.prevView || "home", { restoreScroll: true });
+    $("#watch-back-btn").onclick = () => navigateBack();
     $("#ep-range-select").onchange = (e) => { state.watch.rangeIdx = Number(e.target.value); renderEpisodePanel(); };
     $("#ep-filter-input").oninput = () => renderEpisodePanel();
     $("#lib-filter-input").oninput = () => renderLibraryGrid();
