@@ -2711,7 +2711,7 @@
     if (o.apkSupported) {
       const apkBadge = o.apkUpdateAvailable && o.apkLatestVersion
         ? `<span class="status-badge ok">v${esc(o.apkLatestVersion)} Available</span>`
-        : `<span class="status-badge muted">App v${esc(o.appVersion || "1.3.4")}${o.checked && o.apkLatestVersion ? " · Up to date" : ""}</span>`;
+        : `<span class="status-badge muted">${o.appVersion ? `App v${esc(o.appVersion)}` : "Installed App"}${o.checked && o.apkLatestVersion ? " · Up to date" : ""}</span>`;
       const sizeTxt = o.apkSizeBytes ? ` (${formatBytesShort(o.apkSizeBytes)})` : "";
       let apkDetail = "Installs full core engine, DNS, provider, and Android updates in-place (when Hot Update alone isn't enough) — keeps all logins and history.";
       if (o.apkUpdateAvailable && o.apkLatestVersion) {
