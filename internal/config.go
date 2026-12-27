@@ -97,6 +97,10 @@ type KaidyConfig struct {
 	UIScale                      string `config:"UIScale"`
 	StartTab                     string `config:"StartTab"`
 	DefaultMode                  string `config:"DefaultMode"`
+	LowEndMode                   bool   `config:"LowEndMode"`
+	SearchSort                   string `config:"SearchSort"`
+	SearchBackend                string `config:"SearchBackend"`
+	SkipSourceVerify             bool   `config:"SkipSourceVerify"`
 	WebUI                        bool   `config:"-"`
 }
 
@@ -178,6 +182,10 @@ func defaultConfigMap() map[string]string {
 		"UIScale":                    "normal",
 		"StartTab":                   "watch",
 		"DefaultMode":                "tui",
+		"LowEndMode":                 "false",
+		"SearchSort":                 "relevance",
+		"SearchBackend":              "auto",
+		"SkipSourceVerify":           "false",
 	}
 }
 

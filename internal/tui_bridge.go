@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -1276,7 +1277,11 @@ func (b *TUIBridge) FetchEpisodes(ctx context.Context, item tui.AnimeItem) ([]tu
 	}
 
 	if qid := strings.TrimSpace(item.ProviderID); qid != "" {
-		addCandidate(qid, strings.TrimSpace(item.ProviderName))
+		pname := strings.TrimSpace(item.ProviderName)
+		if _, _, ok := ParseProviderQualifiedID(qid); !ok && pname != "" {
+			qid = QualifyProviderID(pname, qid)
+		}
+		addCandidate(qid, pname)
 	}
 
 	// Check saved local history mapping first.
@@ -1846,6 +1851,10 @@ func (b *TUIBridge) LoadSettings() tui.SettingsState {
 		ShowNewEpisodes:            b.config.ShowNewEpisodes,
 		CheckUpdates:               b.config.CheckUpdates,
 		ProviderOrderMode:          NormalizeProviderOrderMode(b.config.ProviderOrderMode),
+		LowEndMode:                 b.config.LowEndMode,
+		SearchSort:                 defaultNonEmpty(b.config.SearchSort, "relevance"),
+		SearchBackend:              defaultNonEmpty(b.config.SearchBackend, "auto"),
+		SkipSourceVerify:           b.config.SkipSourceVerify,
 	}
 }
 
@@ -1896,10 +1905,19 @@ func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 	if strings.TrimSpace(s.DiscordClientId) != "" {
 		b.config.DiscordClientId = strings.TrimSpace(s.DiscordClientId)
 	}
+	hideMatureChanged := b.config.HideMatureContent != s.HideMatureContent
 	b.config.HideMatureContent = s.HideMatureContent
 	b.config.HideRestrictedCovers = s.HideRestrictedCovers
 	b.config.DisableDubSubtitles = s.DisableDubSubtitles
 	b.config.NoSaveCustomSourcesInPrivate = s.NoSaveCustomSourcesInPrivate
+	b.config.LowEndMode = s.LowEndMode
+	if strings.TrimSpace(s.SearchSort) != "" {
+		b.config.SearchSort = strings.ToLower(strings.TrimSpace(s.SearchSort))
+	}
+	if strings.TrimSpace(s.SearchBackend) != "" {
+		b.config.SearchBackend = strings.ToLower(strings.TrimSpace(s.SearchBackend))
+	}
+	b.config.SkipSourceVerify = s.SkipSourceVerify
 	b.config.UIScale = NormalizeUIScale(s.UIScale)
 	b.config.DownloadToWorkingDirectory = s.DownloadToWorkingDirectory
 	if strings.TrimSpace(s.DownloadDir) != "" {
@@ -1930,13 +1948,19 @@ func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 		b.detailsCache = make(map[string]tui.AnimeItem)
 		b.detailsMu.Unlock()
 	}
+	if hideMatureChanged {
+		b.recMu.Lock()
+		b.recItems = nil
+		b.recFetchedAt = time.Time{}
+		b.recMu.Unlock()
+	}
 
 	if IsPrivateSession() {
 		return fmt.Errorf("private session (-nh): settings applied in memory only (not saved to disk)")
 	}
 
-	// Sync Start Menu / App Launcher icon if its state changed.
-	if s.StartMenuIcon != desktop.IsInstalled("") {
+	// Sync Start Menu / App Launcher icon if its state changed (desktop OS only).
+	if runtime.GOOS != "android" && os.Getenv("KAIDY_ANDROID") != "1" && s.StartMenuIcon != desktop.IsInstalled("") {
 		if s.StartMenuIcon {
 			if _, iconErr := desktop.Install(desktop.InstallOptions{
 				CustomIconDir: os.ExpandEnv(b.config.StoragePath),
@@ -2014,6 +2038,10 @@ func (b *TUIBridge) SaveSettings(s tui.SettingsState) error {
 	cfgMap["CheckUpdates"] = strconv.FormatBool(b.config.CheckUpdates)
 	cfgMap["StartMenuIcon"] = strconv.FormatBool(s.StartMenuIcon)
 	cfgMap["ProviderOrderMode"] = NormalizeProviderOrderMode(b.config.ProviderOrderMode)
+	cfgMap["LowEndMode"] = strconv.FormatBool(b.config.LowEndMode)
+	cfgMap["SearchSort"] = defaultNonEmpty(b.config.SearchSort, "relevance")
+	cfgMap["SearchBackend"] = defaultNonEmpty(b.config.SearchBackend, "auto")
+	cfgMap["SkipSourceVerify"] = strconv.FormatBool(b.config.SkipSourceVerify)
 	return SaveConfigToFile(b.configPath, cfgMap)
 }
 
@@ -2086,6 +2114,7 @@ func (b *TUIBridge) LoadSources() tui.SourcesState {
 			Healthy: true,
 		}
 		if isCustom {
+			se.Temporary = c.Temporary
 			se.Type = c.Type
 			se.BaseURL = c.BaseURL
 			se.Command = c.Command
@@ -2117,6 +2146,9 @@ func (b *TUIBridge) SaveSources(s tui.SourcesState) error {
 	var customList []CustomSourceConfig
 	var enabledNames []string
 	var disabledNames []string
+	var persistedEnabledNames []string
+	var persistedDisabledNames []string
+	var persistedCustomCount int
 
 	for _, src := range s.Sources {
 		if src.Custom {
@@ -2130,12 +2162,22 @@ func (b *TUIBridge) SaveSources(s tui.SourcesState) error {
 				SearchParam: src.SearchParam,
 				TokenEnv:    src.TokenEnv,
 				Enabled:     src.Enabled,
+				Temporary:   src.Temporary,
 			})
+			if !src.Temporary {
+				persistedCustomCount++
+			}
 		}
 		if src.Enabled {
 			enabledNames = append(enabledNames, src.Name)
+			if !(src.Custom && src.Temporary) {
+				persistedEnabledNames = append(persistedEnabledNames, src.Name)
+			}
 		} else {
 			disabledNames = append(disabledNames, src.Name)
+			if !(src.Custom && src.Temporary) {
+				persistedDisabledNames = append(persistedDisabledNames, src.Name)
+			}
 		}
 	}
 
@@ -2158,6 +2200,15 @@ func (b *TUIBridge) SaveSources(s tui.SourcesState) error {
 	}
 	SetGlobalConfig(b.config)
 
+	b.recMu.Lock()
+	b.recItems = nil
+	b.recSource = ""
+	b.recFetchedAt = time.Time{}
+	b.recMu.Unlock()
+	b.detailsMu.Lock()
+	b.detailsCache = make(map[string]tui.AnimeItem)
+	b.detailsMu.Unlock()
+
 	if IsPrivateSession() {
 		if s.NoSaveCustomSourcesInPrivate {
 			RegisterCustomSourcesForDir(b.ThemeConfigDir(), customList)
@@ -2179,9 +2230,23 @@ func (b *TUIBridge) SaveSources(s tui.SourcesState) error {
 		}
 		cfgMap = defaultConfigMap()
 	}
+	persistedProvider := stackedProviderConfigValue
+	if len(persistedEnabledNames) > 0 {
+		if orderMode == "auto" && len(persistedDisabledNames) == 0 && persistedCustomCount == 0 && providerListsEqual(persistedEnabledNames, defaultEnabledProviderStack()) {
+			persistedProvider = stackedProviderConfigValue
+		} else {
+			persistedProvider = formatProviderConfigValue(persistedEnabledNames, false)
+		}
+	}
+	persistedDisabled := "[]"
+	if len(persistedDisabledNames) > 0 {
+		if dj, jErr := json.Marshal(persistedDisabledNames); jErr == nil {
+			persistedDisabled = string(dj)
+		}
+	}
 	cfgMap["ProviderOrderMode"] = b.config.ProviderOrderMode
-	cfgMap["Provider"] = b.config.Provider
-	cfgMap["DisabledProviders"] = b.config.DisabledProviders
+	cfgMap["Provider"] = persistedProvider
+	cfgMap["DisabledProviders"] = persistedDisabled
 	cfgMap["NoSaveCustomSourcesInPrivate"] = strconv.FormatBool(b.config.NoSaveCustomSourcesInPrivate)
 	return SaveConfigToFile(b.configPath, cfgMap)
 }
@@ -2225,6 +2290,14 @@ func (b *TUIBridge) AvailableUpdate() string {
 func (b *TUIBridge) UpdateNotices() <-chan string { return b.updateCh }
 func (b *TUIBridge) PrivateMode() bool            { return IsPrivateSession() }
 
+func (b *TUIBridge) ClearHomeCache() {
+	b.recMu.Lock()
+	b.recItems = nil
+	b.recSource = ""
+	b.recFetchedAt = time.Time{}
+	b.recMu.Unlock()
+}
+
 func (b *TUIBridge) Recommendations(ctx context.Context) (string, []tui.AnimeItem) {
 	b.recMu.RLock()
 	if len(b.recItems) > 0 && time.Since(b.recFetchedAt) < 10*time.Minute {
@@ -2238,7 +2311,7 @@ func (b *TUIBridge) Recommendations(ctx context.Context) (string, []tui.AnimeIte
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	rctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	rctx, cancel := context.WithTimeout(ctx, 18*time.Second)
 	defer cancel()
 
 	var src string

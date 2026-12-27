@@ -2,6 +2,7 @@ package internal
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -28,6 +29,7 @@ type CustomSourceConfig struct {
 	SearchParam string `json:"search_param,omitempty"`
 	TokenEnv    string `json:"token_env,omitempty"` // name of env var holding bearer token (never raw token)
 	Enabled     bool   `json:"enabled"`
+	Temporary   bool   `json:"temporary,omitempty"` // session-only custom source (never persisted to disk)
 }
 
 func normalizeCustomSourceType(raw string) string {
@@ -49,6 +51,20 @@ var (
 	activeCustomLoaded      bool
 )
 
+func fetchCustomWebHomepageCards(ctx context.Context, client *http.Client, baseURL string) []webAnimeLink {
+	finalURL, body, reason := fetchWebHTML(ctx, client, baseURL+"/")
+	if reason != "" || body == "" {
+		return nil
+	}
+	effectiveBase := baseURL
+	if finalURL != "" {
+		if u, err := url.Parse(finalURL); err == nil && u.Host != "" {
+			effectiveBase = u.Scheme + "://" + u.Host
+		}
+	}
+	return extractAnimeCandidates(effectiveBase, body)
+}
+
 // NormalizeCustomSourceName converts a user-entered name into a valid provider identifier.
 func NormalizeCustomSourceName(raw string) string {
 	s := strings.ToLower(strings.TrimSpace(raw))
@@ -68,19 +84,28 @@ func CustomSourcesFilePath(configDir string) string {
 	return filepath.Join(configDir, "custom_sources.json")
 }
 
-// LoadCustomSources reads custom_sources.json from configDir (returns empty slice when missing).
+// LoadCustomSources reads custom_sources.json from configDir (supports AES-256-GCM encrypted envelopes and legacy plaintext JSON).
 func LoadCustomSources(configDir string) ([]CustomSourceConfig, error) {
 	path := CustomSourcesFilePath(configDir)
-	data, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	data, wasEncrypted, err := decryptTokenBytes(path, raw)
+	if err != nil {
+		return nil, err
+	}
 	var out []CustomSourceConfig
 	if err := json.Unmarshal(data, &out); err != nil {
 		return nil, err
+	}
+	if !wasEncrypted && len(out) > 0 {
+		if enc, encErr := encryptTokenBytes(path, data); encErr == nil {
+			_ = writeFileAtomic(path, enc, 0o600)
+		}
 	}
 	for i := range out {
 		out[i].Name = NormalizeCustomSourceName(out[i].Name)
@@ -152,23 +177,30 @@ func ActiveCustomSources(configDir string) ([]CustomSourceConfig, error) {
 	return LoadCustomSources(configDir)
 }
 
-// SaveCustomSources writes custom sources to custom_sources.json and live-updates the provider registry.
+// SaveCustomSources writes permanent custom sources (encrypted with AES-256-GCM) to custom_sources.json
+// and live-updates the provider registry with both permanent and session-only temporary sources.
 func SaveCustomSources(configDir string, list []CustomSourceConfig) error {
 	clean := CleanCustomSources(list)
+	persisted := make([]CustomSourceConfig, 0, len(clean))
+	for _, src := range clean {
+		if !src.Temporary {
+			persisted = append(persisted, src)
+		}
+	}
 
 	path := CustomSourcesFilePath(configDir)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	raw, err := json.MarshalIndent(clean, "", "  ")
+	raw, err := json.MarshalIndent(persisted, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+	encrypted, err := encryptTokenBytes(path, raw)
+	if err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := writeFileAtomic(path, encrypted, 0o600); err != nil {
 		return err
 	}
 	RegisterCustomSourcesForDir(configDir, clean)

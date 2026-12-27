@@ -203,8 +203,32 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func isCustomOnlySources(sources []tui.SourceEntry) bool {
+	hasEnabledCustom := false
+	hasEnabledBuiltIn := false
+	for _, src := range sources {
+		if !src.Enabled {
+			continue
+		}
+		if src.Custom {
+			hasEnabledCustom = true
+		} else {
+			hasEnabledBuiltIn = true
+		}
+	}
+	return hasEnabledCustom && !hasEnabledBuiltIn
+}
+
 func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 14*time.Second)
+	if r.URL.Query().Get("refresh") == "1" {
+		if clearer, ok := s.backend.(interface{ ClearHomeCache() }); ok {
+			clearer.ClearHomeCache()
+		}
+		s.clearDetailsCache()
+	}
+
+	customOnly := isCustomOnlySources(s.backend.LoadSources().Sources)
+	ctx, cancel := context.WithTimeout(r.Context(), 22*time.Second)
 	defer cancel()
 
 	var (
@@ -230,15 +254,22 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 		spotlight = spotlight[:6]
 	}
 
-	continueWatching := lib.Watching
-	if cwProvider, ok := s.backend.(interface {
-		ContinueWatching(tui.LibrarySnapshot) []tui.AnimeItem
-	}); ok {
-		continueWatching = cwProvider.ContinueWatching(lib)
+	var continueWatching []tui.AnimeItem
+	if !customOnly {
+		continueWatching = lib.Watching
+		if cwProvider, ok := s.backend.(interface {
+			ContinueWatching(tui.LibrarySnapshot) []tui.AnimeItem
+		}); ok {
+			continueWatching = cwProvider.ContinueWatching(lib)
+		}
+	}
+	if continueWatching == nil {
+		continueWatching = []tui.AnimeItem{}
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"sourceLabel":      recSource,
+		"customOnlyMode":   customOnly,
 		"spotlight":        spotlight,
 		"trending":         trending,
 		"continueWatching": continueWatching,
@@ -260,7 +291,10 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	mode := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("mode")))
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	if mode != "providers" && isCustomOnlySources(s.backend.LoadSources().Sources) {
+		mode = "providers"
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 28*time.Second)
 	defer cancel()
 
 	var (
@@ -324,7 +358,7 @@ func (s *Server) handleAnimeDetails(w http.ResponseWriter, r *http.Request) {
 	}
 	s.cacheMu.RUnlock()
 
-	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 
 	var (
@@ -435,7 +469,7 @@ func (s *Server) handleResolveStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !fromHit {
-		ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), 35*time.Second)
 		defer cancel()
 		resolved, err = s.backend.ResolveEpisodePlayback(ctx, req.Anime, req.Episode, req.Mode, req.Quality)
 		if err != nil {
@@ -1038,7 +1072,21 @@ func Run(ctx context.Context, backend Backend, opts Options) error {
 	if addr == "" {
 		addr = "127.0.0.1:0"
 	}
-	ln, err := net.Listen("tcp", addr)
+	var ln net.Listener
+	if addr != "127.0.0.1:0" {
+		for attempt := 0; attempt < 5; attempt++ {
+			ln, err = net.Listen("tcp", addr)
+			if err == nil {
+				break
+			}
+			time.Sleep(150 * time.Millisecond)
+		}
+		if err != nil {
+			ln, err = net.Listen("tcp", "127.0.0.1:0")
+		}
+	} else {
+		ln, err = net.Listen("tcp", addr)
+	}
 	if err != nil {
 		return fmt.Errorf("start Web UI listener: %w", err)
 	}

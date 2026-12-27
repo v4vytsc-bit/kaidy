@@ -181,13 +181,9 @@ func SourceHomepageRecommendations(ctx context.Context, sources []tui.SourceEntr
 		if baseURL == "" || (!strings.HasPrefix(baseURL, "http://") && !strings.HasPrefix(baseURL, "https://")) {
 			continue
 		}
-		srcCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		_, body, reason := fetchWebHTML(srcCtx, client, baseURL+"/")
+		srcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		cards := fetchCustomWebHomepageCards(srcCtx, client, baseURL)
 		cancel()
-		if reason != "" || body == "" {
-			continue
-		}
-		cards := extractAnimeCandidates(baseURL, body)
 		if len(cards) == 0 {
 			continue
 		}
@@ -206,11 +202,15 @@ func SourceHomepageRecommendations(ctx context.Context, sources []tui.SourceEntr
 				continue
 			}
 			seenTitles[key] = len(out)
+			qid := QualifyProviderID(src.Name, c.URL)
 			out = append(out, tui.AnimeItem{
+				ID:           "prov:" + qid,
 				Title:        c.Title,
 				CoverURL:     c.Cover,
-				ProviderID:   c.URL,
+				ProviderID:   qid,
 				ProviderName: src.Name,
+				Format:       src.Name,
+				Status:       "PROVIDER",
 			})
 		}
 		if len(out) >= 40 {

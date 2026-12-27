@@ -17,12 +17,15 @@
     themes: [],
     sources: { OrderMode: "auto", Sources: [] },
     sourcesBusy: false,
+    customOnlyMode: false,
+    homeSourceLabel: "",
     ota: null,
     otaBusy: false,
     apkBusy: false,
     apkProgress: null,
     showAddSource: false,
     sourceFormType: "web",
+    sourceFormTemporary: false,
     sourceProbeBusy: false,
     sourceProbeRes: null,
     sourceSkipVerify: (() => {
@@ -786,18 +789,82 @@
     return indexed.map((x) => x.item);
   }
 
+  function isCustomOnlySources() {
+    const list = (state.sources && Array.isArray(state.sources.Sources)) ? state.sources.Sources : [];
+    let hasCustom = false;
+    let hasBuiltIn = false;
+    for (const s of list) {
+      if (!s || !s.Enabled) continue;
+      if (s.Custom) hasCustom = true;
+      else hasBuiltIn = true;
+    }
+    return hasCustom && !hasBuiltIn;
+  }
+
+  async function refreshHomeFeed(force = false) {
+    if (force) {
+      try { localStorage.removeItem("kaidy-web-home-v1"); } catch {}
+    }
+    const url = force ? "/api/home?refresh=1" : "/api/home";
+    const home = await api(url);
+    state.homeSourceLabel = home.sourceLabel || "";
+    state.customOnlyMode = typeof home.customOnlyMode === "boolean" ? home.customOnlyMode : isCustomOnlySources();
+    state.spotlight = home.spotlight || [];
+    state.trending = home.trending || [];
+    state.continueWatching = state.customOnlyMode ? [] : (home.continueWatching || []);
+    if (!state.privateMode && state.trending.length && !state.customOnlyMode) {
+      try {
+        localStorage.setItem("kaidy-web-home-v1", JSON.stringify({
+          spotlight: state.spotlight,
+          trending: state.trending,
+          continueWatching: state.continueWatching,
+        }));
+      } catch {}
+    }
+    renderHome();
+    resetSpotlightTimer();
+  }
+
+  async function refreshCurrentView(showFeedback = true) {
+    try {
+      if (state.view === "library") {
+        const lib = await api("/api/library");
+        state.library = lib || state.library;
+        renderLibraryPills();
+        renderLibraryGrid();
+      } else if (state.view === "settings") {
+        const [setRes, srcRes] = await Promise.all([api("/api/settings"), api("/api/sources")]);
+        if (setRes && setRes.settings) state.settings = setRes.settings;
+        if (srcRes && srcRes.sources) state.sources = srcRes.sources;
+        state.customOnlyMode = isCustomOnlySources();
+        renderSettings();
+      } else if (state.searchItems !== null && state.searchQuery) {
+        const modeParam = (state.customOnlyMode || state.searchBackend === "providers") ? "providers" : "catalog";
+        const res = await api(`/api/search?q=${encodeURIComponent(state.searchQuery)}&mode=${modeParam}`);
+        state.searchItems = res.items || [];
+        renderHome();
+      } else {
+        await refreshHomeFeed(true);
+      }
+      if (showFeedback) showToast("Refreshed");
+    } catch (err) {
+      if (showFeedback) showToast(`Refresh failed: ${err.message}`);
+    }
+  }
+
   function renderHome() {
     const searching = state.searchItems !== null;
     const spotWrap = $("#spotlight-wrap");
     const contSec = $("#continue-section");
     const contRow = $("#continue-row");
+    const customOnly = state.customOnlyMode || isCustomOnlySources();
     if (searching) {
       spotWrap.hidden = true;
       contSec.hidden = true;
     } else {
       spotWrap.hidden = false;
       renderSpotlight();
-      if (state.continueWatching.length) {
+      if (!customOnly && state.continueWatching.length) {
         contSec.hidden = false;
         contRow.innerHTML = "";
         state.continueWatching.forEach((a, idx) => {
@@ -811,7 +878,11 @@
     }
 
     const items = searching ? sortSearchItems(state.searchItems, state.searchQuery, state.searchSort) : state.trending;
-    $("#main-grid-title").textContent = searching ? `Search: "${state.searchQuery}" (${items.length})` : "Trending Now";
+    let defaultHeading = "Trending Now";
+    if (state.homeSourceLabel && state.homeSourceLabel.toLowerCase() !== "anilist" && state.homeSourceLabel.toLowerCase() !== "trending") {
+      defaultHeading = customOnly ? `Custom Source · ${state.homeSourceLabel}` : `Catalog · ${state.homeSourceLabel}`;
+    }
+    $("#main-grid-title").textContent = searching ? `Search: "${state.searchQuery}" (${items.length})` : defaultHeading;
     $("#clear-search-btn").hidden = !searching;
     const sortSel = $("#search-sort-select");
     if (sortSel) {
@@ -822,7 +893,7 @@
     const grid = $("#home-grid");
     grid.innerHTML = "";
     if (!items.length) {
-      grid.innerHTML = `<p class="muted">No anime found.</p>`;
+      grid.innerHTML = `<p class="muted">${searching ? "No matching videos found. Try another search or pull down to refresh." : "No items loaded yet. Pull down or tap Refresh."}</p>`;
     } else {
       items.forEach((a, idx) => {
         const card = makeAnimeCard(a);
@@ -2305,7 +2376,12 @@
         body: JSON.stringify(nextSources),
       });
       if (res.sources) state.sources = res.sources;
-      showToast(toastMsg || "Sources saved");
+      state.customOnlyMode = isCustomOnlySources();
+      if (state.customOnlyMode) state.continueWatching = [];
+      try { localStorage.removeItem("kaidy-web-home-v1"); } catch {}
+      showToast(toastMsg || "Sources saved — refreshing homepage…");
+      // Immediately refresh Home feed so newly added/enabled custom sources appear right away.
+      refreshHomeFeed(true).catch(() => {});
     } catch (err) {
       showToast(`Sources error: ${err.message}`);
     } finally {
@@ -2368,6 +2444,14 @@
           <input class="tracker-input" id="src-new-ref" type="text" placeholder="Referer header (optional)" autocomplete="off" />
           <input class="tracker-input" id="src-new-tok" type="text" placeholder="Auth token env var (optional)" autocomplete="off" />
         </div>
+        <div class="tracker-section" style="margin-top:0.2rem">
+          <span class="tracker-label">Keep this custom source?</span>
+          <div class="tracker-mode-row">
+            <button class="pill ${!state.sourceFormTemporary ? "active" : ""}" data-src-life="permanent" type="button" ${dis}>Permanent (Encrypted Save)</button>
+            <button class="pill ${state.sourceFormTemporary ? "active" : ""}" data-src-life="temporary" type="button" ${dis}>Temporary (This Session Only)</button>
+          </div>
+          <p class="muted small" style="margin-top:0.35rem">${state.sourceFormTemporary ? "Temporary sources stay in memory only and disappear automatically when you close Kaidy." : "Permanent sources are encrypted with AES-256-GCM and stay saved across restarts."}</p>
+        </div>
         <div class="tracker-acct-actions">
           <button class="tb-btn accent" id="src-save-new" type="button" ${dis}>+ Save Custom Source</button>
         </div>
@@ -2411,6 +2495,7 @@
                   <div class="source-title-line">
                     <strong>${esc(src.Name)}</strong>
                     ${src.Custom ? `<span class="meta-pill sub">Custom</span>` : ""}
+                    ${src.Custom && src.Temporary ? `<span class="meta-pill temp">Temporary</span>` : ""}
                     <span class="status-badge ${src.Healthy === false ? "warn" : "ok"}">${src.Healthy === false ? "Degraded" : "Ready"}</span>
                   </div>
                   ${statsBits.length ? `<div class="source-sub">${esc(statsBits.join(" · "))}</div>` : ""}
@@ -2461,8 +2546,16 @@
       skipVerifyCb.onchange = () => {
         state.sourceSkipVerify = skipVerifyCb.checked;
         try { localStorage.setItem("kaidy-web-skip-probe", state.sourceSkipVerify ? "1" : "0"); } catch {}
+        saveSettings({ SkipSourceVerify: state.sourceSkipVerify }, state.sourceSkipVerify ? "Strict check skipped (saved)" : "Strict check enabled (saved)");
       };
     }
+
+    panel.querySelectorAll("[data-src-life]").forEach((btn) => {
+      btn.onclick = () => {
+        state.sourceFormTemporary = btn.dataset.srcLife === "temporary";
+        renderSourcesPanel();
+      };
+    });
 
     const probeBtn = $("#src-probe-btn");
     if (probeBtn) {
@@ -2502,6 +2595,7 @@
           Name: name,
           Enabled: true,
           Custom: true,
+          Temporary: !!state.sourceFormTemporary,
           Type: type,
           BaseURL: baseUrl,
           Command: cmd,
@@ -2512,9 +2606,11 @@
           Healthy: true,
         };
         const updated = [entry, ...list.filter((x) => x.Name !== name)];
+        const lifeLabel = entry.Temporary ? " (temporary)" : " (saved)";
         state.showAddSource = false;
+        state.sourceFormTemporary = false;
         state.sourceProbeRes = null;
-        saveSourcesState({ ...st, Sources: updated }, `Added custom source "${name}"`);
+        saveSourcesState({ ...st, Sources: updated }, `Added custom source "${name}"${lifeLabel}`);
       };
     }
 
@@ -2938,16 +3034,16 @@
       if (val === "providers") {
         state.searchBackend = "providers";
         try { localStorage.setItem("kaidy-web-search-backend", "providers"); } catch {}
-        showToast(`Search Backend → ${lbl}`);
+        saveSettings({ SearchBackend: "providers" }, `Search Backend → ${lbl}`);
       } else {
         state.searchBackend = val;
         try { localStorage.removeItem("kaidy-web-search-backend"); } catch {}
-        saveSettings({ MetadataSource: val }, `Search Backend → ${lbl}`);
+        saveSettings({ MetadataSource: val, SearchBackend: val }, `Search Backend → ${lbl}`);
       }
     };
     form.appendChild(backendRow);
 
-    // Default Search Sort preference (persisted locally per device)
+    // Default Search Sort preference (persisted in kaidy.conf + localStorage)
     const sortRow = document.createElement("div");
     sortRow.className = "pref-row";
     const sortOpts = [
@@ -2961,26 +3057,122 @@
     sortRow.querySelector("select").onchange = (e) => {
       state.searchSort = e.target.value;
       try { localStorage.setItem("kaidy-web-search-sort", state.searchSort); } catch {}
-      showToast(`Default Search Sort → ${e.target.options[e.target.selectedIndex].text}`);
+      saveSettings({ SearchSort: state.searchSort }, `Default Search Sort → ${e.target.options[e.target.selectedIndex].text}`);
       if (state.searchItems !== null) renderHome();
     };
     form.appendChild(sortRow);
 
-    // Low-End Device Mode (reverts to lightweight instant animations for older devices)
+    // Low-End Device Mode (persisted in kaidy.conf + localStorage)
     const lowEndRow = document.createElement("div");
     lowEndRow.className = "pref-row";
     lowEndRow.innerHTML = `<label>Low-End Device Mode (Lighter Animations)</label><input type="checkbox" ${state.lowEndMode ? "checked" : ""} />`;
     lowEndRow.querySelector("input").onchange = (e) => {
       applyLowEndMode(e.target.checked);
-      showToast(e.target.checked ? "Low-End Device Mode: ON (lightweight animations)" : "Rich Smooth Animations: ON");
+      saveSettings(
+        { LowEndMode: e.target.checked },
+        e.target.checked ? "Low-End Device Mode: ON (saved)" : "Rich Smooth Animations: ON (saved)"
+      );
     };
     form.appendChild(lowEndRow);
+
+    const secNote = document.createElement("div");
+    secNote.className = "security-note";
+    secNote.textContent = "🔒 Settings persist in Kaidy's private app storage. AniList/MAL OAuth tokens and permanent custom sources are encrypted at rest with AES-256-GCM.";
+    form.appendChild(secNote);
+  }
+
+  function wirePullToRefresh() {
+    const ptr = $("#ptr-indicator");
+    const label = $("#ptr-label");
+    if (!ptr || !label) return;
+    let startY = 0;
+    let startX = 0;
+    let pulling = false;
+    let pullDist = 0;
+    let refreshing = false;
+    const threshold = 68;
+
+    const resetPtr = () => {
+      pulling = false;
+      pullDist = 0;
+      ptr.classList.remove("visible", "ready", "refreshing");
+      ptr.style.transform = "translate3d(-50%, -26px, 0) scale(0.92)";
+    };
+
+    window.addEventListener("touchstart", (e) => {
+      if (refreshing || e.touches.length !== 1) return;
+      if (state.view === "watch") return;
+      const modal = $("#entry-modal");
+      if (modal && !modal.hidden) return;
+      if ((window.scrollY || document.documentElement.scrollTop || 0) > 2) return;
+      startY = e.touches[0].clientY;
+      startX = e.touches[0].clientX;
+      pulling = true;
+      pullDist = 0;
+    }, { passive: true });
+
+    window.addEventListener("touchmove", (e) => {
+      if (!pulling || refreshing || e.touches.length !== 1) return;
+      const dy = e.touches[0].clientY - startY;
+      const dx = Math.abs(e.touches[0].clientX - startX);
+      if (dy <= 0 || dx > dy * 0.75) {
+        if (pullDist > 0) resetPtr();
+        return;
+      }
+      if ((window.scrollY || document.documentElement.scrollTop || 0) > 2) {
+        resetPtr();
+        return;
+      }
+      pullDist = Math.min(115, dy * 0.55);
+      if (pullDist > 12) {
+        ptr.classList.add("visible");
+        ptr.classList.toggle("ready", pullDist >= threshold);
+        label.textContent = pullDist >= threshold ? "Release to refresh" : "Pull to refresh";
+        ptr.style.transform = `translate3d(-50%, ${Math.round(-18 + pullDist * 0.65)}px, 0) scale(${pullDist >= threshold ? 1 : 0.95})`;
+      }
+    }, { passive: true });
+
+    window.addEventListener("touchend", async () => {
+      if (!pulling || refreshing) return;
+      const shouldRefresh = pullDist >= threshold;
+      pulling = false;
+      if (!shouldRefresh) {
+        resetPtr();
+        return;
+      }
+      refreshing = true;
+      ptr.classList.add("visible", "refreshing");
+      ptr.classList.remove("ready");
+      label.textContent = "Refreshing…";
+      ptr.style.transform = "translate3d(-50%, 14px, 0) scale(1)";
+      try {
+        await refreshCurrentView(true);
+      } finally {
+        refreshing = false;
+        setTimeout(resetPtr, 260);
+      }
+    }, { passive: true });
   }
 
   function wireEvents() {
+    wirePullToRefresh();
     $("#brand-home").onclick = () => { state.searchItems = null; switchView("home"); renderHome(); };
     document.querySelectorAll(".nav-pill, .dock-btn").forEach((b) => { b.onclick = () => switchView(b.dataset.view); });
     document.querySelectorAll("[data-jump]").forEach((b) => { b.onclick = () => switchView(b.dataset.jump); });
+
+    const homeRefreshBtn = $("#home-refresh-btn");
+    if (homeRefreshBtn) {
+      homeRefreshBtn.onclick = async () => {
+        homeRefreshBtn.disabled = true;
+        homeRefreshBtn.textContent = "↻ Refreshing…";
+        try {
+          await refreshCurrentView(true);
+        } finally {
+          homeRefreshBtn.disabled = false;
+          homeRefreshBtn.textContent = "↻ Refresh";
+        }
+      };
+    }
 
     $("#search-form").onsubmit = async (e) => {
       e.preventDefault();
@@ -2989,7 +3181,8 @@
       pushNavHistory();
       switchView("home", { skipHistory: true });
       $("#main-grid-title").textContent = `Searching "${q}"...`;
-      const modeParam = state.searchBackend === "providers" ? "providers" : "catalog";
+      const useProviders = state.customOnlyMode || isCustomOnlySources() || state.searchBackend === "providers";
+      const modeParam = useProviders ? "providers" : "catalog";
       try {
         const res = await api(`/api/search?q=${encodeURIComponent(q)}&mode=${modeParam}`);
         state.searchItems = res.items || [];
@@ -3560,6 +3753,24 @@
       state.privateMode = !!boot.privateMode;
       state.isAndroid = !!boot.isAndroid;
       document.documentElement.dataset.android = state.isAndroid ? "true" : "false";
+      if (typeof state.settings.LowEndMode === "boolean") {
+        applyLowEndMode(state.settings.LowEndMode);
+      }
+      if (state.settings.SearchSort) {
+        state.searchSort = state.settings.SearchSort;
+        try { localStorage.setItem("kaidy-web-search-sort", state.searchSort); } catch {}
+      }
+      if (state.settings.SearchBackend) {
+        state.searchBackend = state.settings.SearchBackend;
+        try {
+          if (state.searchBackend === "providers") localStorage.setItem("kaidy-web-search-backend", "providers");
+          else localStorage.removeItem("kaidy-web-search-backend");
+        } catch {}
+      }
+      if (typeof state.settings.SkipSourceVerify === "boolean") {
+        state.sourceSkipVerify = state.settings.SkipSourceVerify;
+        try { localStorage.setItem("kaidy-web-skip-probe", state.sourceSkipVerify ? "1" : "0"); } catch {}
+      }
       try {
         const curURL = new URL(window.location.href);
         if (curURL.searchParams.has("ota")) {
@@ -3572,13 +3783,15 @@
       $("#private-pill").hidden = !state.privateMode;
       applyTheme(state.settings.Theme || "kaidy");
 
+      state.homeSourceLabel = home.sourceLabel || "";
+      state.customOnlyMode = typeof home.customOnlyMode === "boolean" ? home.customOnlyMode : isCustomOnlySources();
       state.spotlight = home.spotlight || [];
       state.trending = home.trending || [];
-      state.continueWatching = home.continueWatching || [];
+      state.continueWatching = state.customOnlyMode ? [] : (home.continueWatching || []);
       renderHome();
       resetSpotlightTimer();
 
-      if (!state.privateMode && state.trending.length) {
+      if (!state.privateMode && state.trending.length && !state.customOnlyMode) {
         try {
           localStorage.setItem("kaidy-web-home-v1", JSON.stringify({
             spotlight: state.spotlight,

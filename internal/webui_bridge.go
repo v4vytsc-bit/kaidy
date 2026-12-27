@@ -154,7 +154,9 @@ func (b *webUIBridge) ResolveEpisodePlayback(ctx context.Context, item tui.Anime
 
 	// Borrow the English subtitle track best-effort when Dub omits captions OR when
 	// switching to a Sub server that didn't return an external soft caption track.
-	if !hasAnySub && (cfg.SubOrDub == "dub" || forcedProvider != "") {
+	// Skip for custom web sources so non-anime videos start immediately.
+	isCustomProv := CustomSourceNames()[NormalizeCustomSourceName(res.ProviderName)]
+	if !hasAnySub && !isCustomProv && (cfg.SubOrDub == "dub" || forcedProvider != "") {
 		subURL, subRef := fetchFallbackEnglishSubtitleForAnime(ctx, cfg, animeObj, title, episode)
 		if subURL != "" {
 			for i := range streams {

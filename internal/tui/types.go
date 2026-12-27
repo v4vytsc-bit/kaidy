@@ -260,6 +260,10 @@ type SettingsState struct {
 	ShowNewEpisodes            bool
 	CheckUpdates               bool
 	ProviderOrderMode          string
+	LowEndMode                 bool
+	SearchSort                 string
+	SearchBackend              string
+	SkipSourceVerify           bool
 }
 
 // SourceEntry describes one built-in or user-defined streaming source and its runtime telemetry.
@@ -267,6 +271,7 @@ type SourceEntry struct {
 	Name         string
 	Enabled      bool
 	Custom       bool
+	Temporary    bool
 	Type         string // "consumet", "web", or "command" (for custom sources)
 	BaseURL      string
 	Command      string

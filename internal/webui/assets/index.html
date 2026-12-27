@@ -59,6 +59,11 @@
     </div>
   </div>
 
+  <div class="ptr-indicator" id="ptr-indicator" aria-hidden="true">
+    <span class="ptr-spinner"></span>
+    <span id="ptr-label">Pull to refresh</span>
+  </div>
+
   <main class="shell">
     <!-- HOME VIEW (Anikoto Spotlight + Continue Watching + Trending Grid + Top Airing Sidebar) -->
     <section class="view active" id="view-home">
@@ -85,6 +90,7 @@
               <option value="year-asc">Sort: Oldest</option>
               <option value="episodes">Sort: Most Episodes</option>
             </select>
+            <button class="mini-pill" id="home-refresh-btn" type="button" title="Refresh feed">↻ Refresh</button>
             <button class="mini-pill" id="clear-search-btn" type="button" hidden>← Back to Trending</button>
           </div>
         </div>

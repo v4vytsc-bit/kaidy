@@ -252,6 +252,58 @@ code { font-family: var(--font-mono); font-size: 0.85em; background: var(--surfa
   font-size: 0.82rem;
   font-weight: 600;
 }
+.meta-pill.temp {
+  background: color-mix(in srgb, var(--warning) 18%, var(--surface-2));
+  color: var(--warning);
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent);
+}
+.security-note {
+  margin-top: 0.85rem;
+  padding: 0.55rem 0.78rem;
+  border-radius: 10px;
+  font-size: 0.78rem;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--surface-2) 70%, transparent);
+  border: 1px solid var(--border-soft);
+}
+.ptr-indicator {
+  position: fixed;
+  top: 56px;
+  left: 50%;
+  z-index: 45;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.48rem;
+  padding: 0.42rem 0.9rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 92%, var(--accent) 8%);
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--border-soft));
+  box-shadow: 0 10px 26px var(--shadow);
+  color: var(--text);
+  font-size: 0.78rem;
+  font-weight: 600;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate3d(-50%, -26px, 0) scale(0.92);
+  transition: opacity 0.18s var(--ease-silk), transform 0.22s var(--ease-silk);
+}
+.ptr-indicator.visible { opacity: 1; }
+.ptr-indicator.ready { border-color: var(--accent); color: var(--accent); }
+.ptr-spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  border-top-color: var(--accent);
+  display: inline-block;
+  flex: 0 0 14px;
+}
+.ptr-indicator.refreshing .ptr-spinner {
+  animation: ptrSpin 0.75s linear infinite;
+}
+@keyframes ptrSpin {
+  to { transform: rotate(360deg); }
+}
 
 /* Main Container */
 .shell { width: min(1420px, 96%); margin: 1.25rem auto 3rem; }

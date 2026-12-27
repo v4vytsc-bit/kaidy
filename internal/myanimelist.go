@@ -116,11 +116,21 @@ func savePendingMyAnimeListAuth(config *KaidyConfig, pending pendingMyAnimeListA
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(myAnimeListPendingAuthPath(config), data, 0o600)
+	targetPath := myAnimeListPendingAuthPath(config)
+	encrypted, err := encryptTokenBytes(targetPath, data)
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(targetPath, encrypted, 0o600)
 }
 
 func loadPendingMyAnimeListAuth(config *KaidyConfig) (*pendingMyAnimeListAuth, error) {
-	data, err := os.ReadFile(myAnimeListPendingAuthPath(config))
+	targetPath := myAnimeListPendingAuthPath(config)
+	raw, err := os.ReadFile(targetPath)
+	if err != nil {
+		return nil, err
+	}
+	data, _, err := decryptTokenBytes(targetPath, raw)
 	if err != nil {
 		return nil, err
 	}

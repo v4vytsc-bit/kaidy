@@ -105,7 +105,7 @@ const providerIDSeparator = "::"
 
 // providerSearchTimeout bounds a single provider search inside the stacked
 // search so one slow provider cannot stall the whole lookup.
-const providerSearchTimeout = 15 * time.Second
+const providerSearchTimeout = 25 * time.Second
 
 // providerResolveTimeout bounds one stacked episode-resolve pass so a hung
 // provider cannot stall playback forever; the old sequential walk had no
