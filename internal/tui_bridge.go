@@ -1494,7 +1494,7 @@ func (b *TUIBridge) UpdateProgress(ctx context.Context, item tui.AnimeItem, newP
 		}
 	}
 
-	if b.config != nil && item.AnilistID > 0 {
+	if b.config != nil && strings.TrimSpace(b.config.StoragePath) != "" && item.AnilistID > 0 {
 		historyFile := filepath.Join(os.ExpandEnv(b.config.StoragePath), "kaidy_history.txt")
 		provID := item.ProviderID
 		if provID == "" {
