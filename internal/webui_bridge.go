@@ -142,7 +142,7 @@ func (b *webUIBridge) ResolveEpisodePlayback(ctx context.Context, item tui.Anime
 			hasAnySub = true
 		}
 		streamUA, streamCookie := lookupCustomStreamHeaders(link)
-		isHLS := detectStreamIsHLS(ctx, link, ref)
+		isHLS := detectStreamIsHLS(ctx, link, ref, streamUA, streamCookie)
 		streams = append(streams, webui.StreamOption{
 			Label:            webStreamOptionLabel(link, res.ProviderName, i+1, isHLS),
 			URL:              link,
@@ -259,7 +259,7 @@ func fetchFallbackEnglishSubtitleForAnime(ctx context.Context, baseCfg KaidyConf
 	}
 }
 
-func detectStreamIsHLS(ctx context.Context, rawURL, ref string) bool {
+func detectStreamIsHLS(ctx context.Context, rawURL, ref, userAgent, cookie string) bool {
 	lower := strings.ToLower(strings.TrimSpace(rawURL))
 	if strings.Contains(lower, ".m3u8") || strings.Contains(lower, "m3u8") {
 		return true
@@ -267,17 +267,24 @@ func detectStreamIsHLS(ctx context.Context, rawURL, ref string) bool {
 	if strings.Contains(lower, ".mp4") || strings.Contains(lower, ".mkv") || strings.Contains(lower, ".webm") {
 		return false
 	}
-	// Extensionless signed CDN URLs (e.g. anipm, animex) may serve HLS playlists or MP4s.
+	// Extensionless signed CDN URLs (e.g. anipm, animex, custom sources) may serve HLS playlists or MP4s.
 	pctx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
 	defer cancel()
 	req, err := http.NewRequestWithContext(pctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return false
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+	ua := strings.TrimSpace(userAgent)
+	if ua == "" {
+		ua = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+	}
+	req.Header.Set("User-Agent", ua)
 	req.Header.Set("Range", "bytes=0-63")
 	if strings.TrimSpace(ref) != "" {
 		req.Header.Set("Referer", strings.TrimSpace(ref))
+	}
+	if strings.TrimSpace(cookie) != "" {
+		req.Header.Set("Cookie", strings.TrimSpace(cookie))
 	}
 	resp, err := sharedHTTPClient.Do(req)
 	if err != nil {

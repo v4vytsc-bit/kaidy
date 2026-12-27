@@ -256,54 +256,77 @@ func (p *streamProxy) ServeMedia(w http.ResponseWriter, r *http.Request) {
 	defer resp.Body.Close()
 
 	ct := resp.Header.Get("Content-Type")
-	if (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusPartialContent) && r.Method == http.MethodGet &&
-		(strings.Contains(strings.ToLower(entry.targetURL), ".m3u8") ||
-			strings.Contains(strings.ToLower(ct), "mpegurl") ||
-			strings.Contains(strings.ToLower(ct), "text/plain") ||
-			ct == "") {
-		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, maxManifestBytes+1))
-		if readErr != nil {
-			http.Error(w, "failed reading upstream playlist", http.StatusBadGateway)
+	ctLow := strings.ToLower(ct)
+	urlLow := strings.ToLower(entry.targetURL)
+	maybeHLS := strings.Contains(urlLow, ".m3u8") ||
+		strings.Contains(urlLow, "m3u8") ||
+		strings.Contains(urlLow, ".txt") ||
+		strings.Contains(ctLow, "mpegurl") ||
+		strings.Contains(ctLow, "text/plain") ||
+		ctLow == "" ||
+		(strings.Contains(ctLow, "octet-stream") && (resp.ContentLength < 0 || resp.ContentLength <= maxManifestBytes))
+	if (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusPartialContent) && r.Method == http.MethodGet && maybeHLS {
+		// Peek only 64 bytes first so large binary octet-stream MP4s stream directly without buffering 4MB.
+		var peekBuf [64]byte
+		peekN, peekErr := io.ReadFull(resp.Body, peekBuf[:])
+		if peekErr != nil && peekErr != io.EOF && peekErr != io.ErrUnexpectedEOF {
+			http.Error(w, "failed reading upstream stream", http.StatusBadGateway)
 			return
 		}
-		if isHLSContent(entry.targetURL, ct, raw) && len(raw) <= maxManifestBytes {
-			finalURL := entry.targetURL
-			if resp.Request != nil && resp.Request.URL != nil {
-				finalURL = resp.Request.URL.String()
+		peek := peekBuf[:peekN]
+		if isHLSContent(entry.targetURL, ct, peek) {
+			rest, readErr := io.ReadAll(io.LimitReader(resp.Body, maxManifestBytes+1-int64(len(peek))))
+			if readErr != nil {
+				http.Error(w, "failed reading upstream playlist", http.StatusBadGateway)
+				return
 			}
-			// If a Range header caused a truncated 206 manifest response, re-fetch the complete playlist.
-			if resp.StatusCode == http.StatusPartialContent {
-				fullReq, fErr := http.NewRequestWithContext(r.Context(), http.MethodGet, finalURL, nil)
-				if fErr == nil {
-					applyUpstreamHeaders(fullReq, entry)
-					if fullResp, doErr := p.client.Do(fullReq); doErr == nil {
-						if fullResp.StatusCode == http.StatusOK {
-							if fullRaw, rErr := io.ReadAll(io.LimitReader(fullResp.Body, maxManifestBytes+1)); rErr == nil && len(fullRaw) <= maxManifestBytes {
-								raw = fullRaw
+			raw := append(peek, rest...)
+			if len(raw) <= maxManifestBytes {
+				finalURL := entry.targetURL
+				if resp.Request != nil && resp.Request.URL != nil {
+					finalURL = resp.Request.URL.String()
+				}
+				// If a Range header caused a truncated 206 manifest response, re-fetch the complete playlist.
+				if resp.StatusCode == http.StatusPartialContent {
+					fullReq, fErr := http.NewRequestWithContext(r.Context(), http.MethodGet, finalURL, nil)
+					if fErr == nil {
+						applyUpstreamHeaders(fullReq, entry)
+						if fullResp, doErr := p.client.Do(fullReq); doErr == nil {
+							if fullResp.StatusCode == http.StatusOK {
+								if fullRaw, rErr := io.ReadAll(io.LimitReader(fullResp.Body, maxManifestBytes+1)); rErr == nil && len(fullRaw) <= maxManifestBytes {
+									raw = fullRaw
+								}
 							}
+							fullResp.Body.Close()
 						}
-						fullResp.Body.Close()
 					}
 				}
+				rewritten := p.rewriteHLSPlaylist(finalURL, string(raw), entry)
+				w.Header().Set("Content-Type", "application/vnd.apple.mpegurl; charset=utf-8")
+				w.Header().Set("Cache-Control", "no-store")
+				w.WriteHeader(http.StatusOK)
+				_, _ = io.WriteString(w, rewritten)
+				return
 			}
-			rewritten := p.rewriteHLSPlaylist(finalURL, string(raw), entry)
-			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl; charset=utf-8")
+			for _, hdr := range []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"} {
+				if val := resp.Header.Get(hdr); val != "" {
+					w.Header().Set(hdr, val)
+				}
+			}
 			w.Header().Set("Cache-Control", "no-store")
-			w.WriteHeader(http.StatusOK)
-			_, _ = io.WriteString(w, rewritten)
+			w.WriteHeader(resp.StatusCode)
+			_, _ = w.Write(raw)
+			_, _ = io.Copy(w, resp.Body)
 			return
 		}
-		if ct != "" {
-			w.Header().Set("Content-Type", ct)
+		for _, hdr := range []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"} {
+			if val := resp.Header.Get(hdr); val != "" {
+				w.Header().Set(hdr, val)
+			}
 		}
-		if ar := resp.Header.Get("Accept-Ranges"); ar != "" {
-			w.Header().Set("Accept-Ranges", ar)
-		}
-		if cr := resp.Header.Get("Content-Range"); cr != "" {
-			w.Header().Set("Content-Range", cr)
-		}
+		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(resp.StatusCode)
-		_, _ = w.Write(raw)
+		_, _ = w.Write(peek)
 		_, _ = io.Copy(w, resp.Body)
 		return
 	}
