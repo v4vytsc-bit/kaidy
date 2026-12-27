@@ -1,3 +1,11 @@
+@font-face {
+  font-family: "KaidyDisplay";
+  src: url("./fonts/bricolage-grotesque-800.woff2") format("woff2");
+  font-weight: 800;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
   --bg: #0f1018;
   --surface: #161724;
@@ -75,11 +83,24 @@ code { font-family: var(--font-mono); font-size: 0.85em; background: var(--surfa
 }
 .top-left, .top-right { display: flex; align-items: center; gap: 0.55rem; }
 .brand-btn {
-  display: inline-flex; align-items: center; gap: 0.48rem;
+  display: inline-flex; align-items: center; gap: 0.56rem;
   background: none; border: none; color: var(--text); cursor: pointer; padding: 0;
 }
-.brand-btn img { border-radius: 8px; }
-.brand-name { font-size: 1.15rem; font-weight: 800; letter-spacing: -0.02em; }
+.brand-btn img {
+  border-radius: 9px;
+  box-shadow: 0 2px 10px var(--accent-glow);
+}
+.brand-name {
+  font-family: "KaidyDisplay", var(--font-display);
+  font-size: 1.44rem;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1;
+  background: linear-gradient(135deg, var(--text) 32%, var(--accent) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
 .ver-pill {
   font-family: var(--font-mono); font-size: 0.7rem; font-weight: 700;
   padding: 0.15rem 0.5rem; border-radius: 999px;
