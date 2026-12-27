@@ -568,6 +568,14 @@ func (s *Server) handleProbeServers(w http.ResponseWriter, r *http.Request) {
 
 	srcState := s.backend.LoadSources()
 	activeLow := strings.ToLower(strings.TrimSpace(req.ActiveProvider))
+	if req.Anime.AnilistID <= 0 && req.Anime.MalID <= 0 && activeLow != "" {
+		for _, src := range srcState.Sources {
+			if src.Custom && strings.EqualFold(strings.TrimSpace(src.Name), activeLow) {
+				writeJSON(w, http.StatusOK, map[string]any{"providers": []string{strings.TrimSpace(req.ActiveProvider)}})
+				return
+			}
+		}
+	}
 	candidates := make([]string, 0, len(srcState.Sources))
 	for _, src := range srcState.Sources {
 		if !src.Enabled {
