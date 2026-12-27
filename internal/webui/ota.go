@@ -22,12 +22,18 @@ const (
 	otaMaxFileSize = 4 * 1024 * 1024
 )
 
-var otaAllowlistedFiles = []string{
-	"index.html",
-	"styles.css",
-	"app.js",
-	"fonts/bricolage-grotesque-800.woff2",
-}
+var (
+	// BuiltinBuildTime can be injected via -ldflags "-X github.com/v4vytsc-bit/kaidy/internal/webui.BuiltinBuildTime=..."
+	// so fresh builds only advertise updates pushed after this binary/APK was compiled.
+	BuiltinBuildTime = ""
+
+	otaAllowlistedFiles = []string{
+		"index.html",
+		"styles.css",
+		"app.js",
+		"fonts/bricolage-grotesque-800.woff2",
+	}
+)
 
 type otaMeta struct {
 	Commit    string `json:"commit"`
@@ -92,6 +98,23 @@ func loadOTAMeta(dir string) (*otaMeta, error) {
 		return nil, err
 	}
 	return &m, nil
+}
+
+func isOTAUpdateNewer(currentCommit, latestCommit, latestDate string) bool {
+	if strings.TrimSpace(latestCommit) == "" {
+		return false
+	}
+	if strings.TrimSpace(currentCommit) != "" {
+		return latestCommit != currentCommit
+	}
+	if bt := strings.TrimSpace(BuiltinBuildTime); bt != "" {
+		if buildT, err := time.Parse(time.RFC3339, bt); err == nil {
+			if latestT, err2 := time.Parse(time.RFC3339, strings.TrimSpace(latestDate)); err2 == nil {
+				return latestT.After(buildT.Add(2 * time.Minute))
+			}
+		}
+	}
+	return true
 }
 
 func shortSHA(sha string) string {
@@ -199,7 +222,7 @@ func (s *Server) handleOTAStatus(w http.ResponseWriter, r *http.Request) {
 		st.LatestShort = shortSHA(sha)
 		st.LatestMessage = msg
 		st.LatestDate = date
-		st.UpdateAvailable = sha != "" && sha != st.CurrentCommit
+		st.UpdateAvailable = isOTAUpdateNewer(st.CurrentCommit, sha, date)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ota": st})
 }

@@ -1648,6 +1648,17 @@
           }));
         } catch {}
       }
+
+      // Silently check for UI hot-updates after initial render so users are notified automatically.
+      setTimeout(() => {
+        api("/api/ota/status?check=1").then((res) => {
+          if (res && res.ota) {
+            state.ota = res.ota;
+            renderUpdateBanner();
+            if (state.view === "settings") renderUpdatesPanel();
+          }
+        }).catch(() => {});
+      }, 2200);
     } catch {}
   }
 
@@ -2292,6 +2303,55 @@
     });
   }
 
+  function renderUpdateBanner() {
+    const banner = $("#update-banner");
+    const msgEl = $("#update-banner-msg");
+    const o = state.ota;
+    const hasUpdate = !!(o && o.updateAvailable && o.latestCommit);
+
+    document.querySelectorAll('.nav-pill[data-view="settings"], .dock-btn[data-view="settings"]').forEach((el) => {
+      el.classList.toggle("has-update", hasUpdate);
+    });
+
+    if (!banner || !msgEl) return;
+    let dismissedSha = "";
+    try { dismissedSha = localStorage.getItem("kaidy-ota-dismissed") || ""; } catch {}
+    if (!hasUpdate || dismissedSha === o.latestCommit) {
+      banner.hidden = true;
+      return;
+    }
+    const shortMsg = o.latestMessage ? ` — ${o.latestMessage}` : "";
+    msgEl.textContent = `New Kaidy update available (${o.latestShort})${shortMsg}`;
+    banner.hidden = false;
+  }
+
+  async function applyHotUpdateNow() {
+    if (state.otaBusy) return;
+    state.otaBusy = true;
+    renderUpdatesPanel();
+    const bannerBtn = $("#update-banner-apply");
+    if (bannerBtn) {
+      bannerBtn.disabled = true;
+      bannerBtn.textContent = "Updating…";
+    }
+    showToast("Downloading hot update…");
+    try {
+      const res = await api("/api/ota/apply", { method: "POST" });
+      if (res && res.ota) state.ota = res.ota;
+      try { localStorage.removeItem("kaidy-ota-dismissed"); } catch {}
+      showToast((res && res.notice) || "Hot update applied — reloading…");
+      setTimeout(() => { window.location.reload(); }, 650);
+    } catch (err) {
+      showToast(`Hot update failed: ${err.message}`);
+      state.otaBusy = false;
+      if (bannerBtn) {
+        bannerBtn.disabled = false;
+        bannerBtn.textContent = "⚡ Update Now";
+      }
+      renderUpdatesPanel();
+    }
+  }
+
   function renderUpdatesPanel() {
     const panel = $("#updates-panel");
     if (!panel) return;
@@ -2336,6 +2396,7 @@
         try {
           const res = await api("/api/ota/status?check=1");
           if (res && res.ota) state.ota = res.ota;
+          renderUpdateBanner();
           showToast(state.ota && state.ota.updateAvailable
             ? `Hot update available (${state.ota.latestShort})`
             : "Already on latest UI build");
@@ -2350,21 +2411,7 @@
 
     const applyBtn = $("#ota-apply-btn");
     if (applyBtn) {
-      applyBtn.onclick = async () => {
-        state.otaBusy = true;
-        renderUpdatesPanel();
-        showToast("Downloading hot UI update…");
-        try {
-          const res = await api("/api/ota/apply", { method: "POST" });
-          if (res && res.ota) state.ota = res.ota;
-          showToast((res && res.notice) || "Hot update applied — reloading…");
-          setTimeout(() => { window.location.reload(); }, 650);
-        } catch (err) {
-          showToast(`Hot update failed: ${err.message}`);
-          state.otaBusy = false;
-          renderUpdatesPanel();
-        }
-      };
+      applyBtn.onclick = () => applyHotUpdateNow();
     }
 
     const resetBtn = $("#ota-reset-btn");
@@ -2817,6 +2864,19 @@
     }, { passive: true });
 
     window.addEventListener("resize", () => requestAnimationFrame(syncNavIndicators), { passive: true });
+
+    const bannerApply = $("#update-banner-apply");
+    if (bannerApply) bannerApply.onclick = () => applyHotUpdateNow();
+    const bannerDismiss = $("#update-banner-dismiss");
+    if (bannerDismiss) {
+      bannerDismiss.onclick = () => {
+        if (state.ota && state.ota.latestCommit) {
+          try { localStorage.setItem("kaidy-ota-dismissed", state.ota.latestCommit); } catch {}
+        }
+        const b = $("#update-banner");
+        if (b) b.hidden = true;
+      };
+    }
     $("#download-ep-btn").onclick = async () => {
       const a = state.watch.anime;
       if (!a) return;
@@ -3030,6 +3090,17 @@
           }));
         } catch {}
       }
+
+      // Silently check for UI hot-updates after initial render so users are notified automatically.
+      setTimeout(() => {
+        api("/api/ota/status?check=1").then((res) => {
+          if (res && res.ota) {
+            state.ota = res.ota;
+            renderUpdateBanner();
+            if (state.view === "settings") renderUpdatesPanel();
+          }
+        }).catch(() => {});
+      }, 2200);
     } catch (err) {
       showToast(`Bootstrap error: ${err.message}`);
     }

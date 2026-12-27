@@ -180,6 +180,44 @@ code { font-family: var(--font-mono); font-size: 0.85em; background: var(--surfa
 .chip-btn:hover { border-color: var(--accent); }
 .chip-btn.danger:hover { border-color: var(--error); color: var(--error); }
 
+/* In-app Update Available Banner & Settings Notification Dot */
+.update-banner {
+  width: min(1420px, 96%);
+  margin: 0.75rem auto 0;
+  animation: fadeRise 0.36s var(--ease-silk) both;
+}
+.update-banner[hidden] { display: none !important; }
+.update-banner-inner {
+  display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap;
+  padding: 0.65rem 0.95rem;
+  border-radius: 14px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 18%, var(--surface)), var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 52%, transparent);
+  box-shadow: 0 10px 28px var(--shadow);
+}
+.update-banner-text {
+  display: flex; align-items: center; gap: 0.55rem;
+  font-size: 0.86rem; font-weight: 600; color: var(--text);
+  min-width: 0; flex: 1;
+}
+.update-dot {
+  width: 9px; height: 9px; flex: 0 0 9px; border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 0 var(--accent-glow);
+  animation: epPulse 2s ease-in-out infinite;
+}
+.update-banner-actions { display: flex; align-items: center; gap: 0.45rem; }
+.nav-pill.has-update::after,
+.dock-btn.has-update::after {
+  content: "";
+  position: absolute;
+  top: 7px; right: 9px;
+  width: 7px; height: 7px;
+  border-radius: 50%;
+  background: var(--badge-new, var(--accent));
+  box-shadow: 0 0 8px var(--badge-new, var(--accent));
+}
+
 /* Main Container */
 .shell { width: min(1420px, 96%); margin: 1.25rem auto 3rem; }
 .view { display: none; }
