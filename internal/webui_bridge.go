@@ -141,11 +141,14 @@ func (b *webUIBridge) ResolveEpisodePlayback(ctx context.Context, item tui.Anime
 		if subURL != "" {
 			hasAnySub = true
 		}
+		streamUA, streamCookie := lookupCustomStreamHeaders(link)
 		isHLS := detectStreamIsHLS(ctx, link, ref)
 		streams = append(streams, webui.StreamOption{
 			Label:            webStreamOptionLabel(link, res.ProviderName, i+1, isHLS),
 			URL:              link,
 			Referrer:         ref,
+			UserAgent:        streamUA,
+			Cookie:           streamCookie,
 			SubtitleURL:      subURL,
 			SubtitleReferrer: ref,
 			IsHLS:            isHLS,

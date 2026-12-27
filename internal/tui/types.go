@@ -312,6 +312,7 @@ type SourcesState struct {
 	Sources                      []SourceEntry
 	NoSaveCustomSourcesInPrivate bool
 	PrivateMode                  bool
+	SessionOnly                  bool // when true, apply source toggles/order/customs in memory only for this session
 }
 
 // ActionKind identifies what host action the TUI exited to perform.

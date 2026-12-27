@@ -17,6 +17,7 @@
     themes: [],
     sources: { OrderMode: "auto", Sources: [] },
     sourcesBusy: false,
+    sourcesSessionOnly: false,
     customOnlyMode: false,
     homeSourceLabel: "",
     ota: null,
@@ -946,6 +947,7 @@
     // Fire details+episodes AND first-episode stream resolution IN PARALLEL for instant video startup!
     const detailsPromise = api(`/api/anime/details?${qs}`);
     const streamPromise = loadEpisodeStream(targetEp, { quiet: true });
+    const watchSeq = state.watch.sessionSeq;
 
     try {
       const data = await detailsPromise;
@@ -975,8 +977,8 @@
         await loadEpisodeStream(resolvedEp);
       }
     } catch (err) {
-      if (seq !== state.watch.sessionSeq || state.view !== "watch") return;
-      showPlayerOverlay(`Failed to load episodes: ${err.message}`);
+      if (watchSeq !== state.watch.sessionSeq || state.view !== "watch") return;
+      showPlayerOverlay(`Failed to load episodes: ${err.message}`, true);
     }
   }
 
@@ -1558,10 +1560,16 @@
       hls.on(window.Hls.Events.ERROR, (_, data) => {
         if (playSeq !== state.watch.sessionSeq || state.view !== "watch") return;
         if (data.fatal) {
+          if (idx + 1 < state.watch.streams.length) {
+            showPlayerOverlay(`Trying next stream (${idx + 2}/${state.watch.streams.length})...`);
+            playSelectedStream(idx + 1);
+            return;
+          }
+          const detail = data.response && data.response.code ? ` (HTTP ${data.response.code})` : (data.details ? ` (${data.details})` : "");
           showPlayerOverlay(
             state.isAndroid
-              ? "Stream error — switch Server below or tap Retry."
-              : "Stream error — switch Server below or click Open in MPV.",
+              ? `Stream error${detail} — switch Server below or tap Retry.`
+              : `Stream error${detail} — switch Server below or click Open in MPV.`,
             true
           );
         }
@@ -1581,6 +1589,11 @@
       };
       video.onerror = () => {
         if (playSeq !== state.watch.sessionSeq || state.view !== "watch") return;
+        if (idx + 1 < state.watch.streams.length) {
+          showPlayerOverlay(`Trying next stream (${idx + 2}/${state.watch.streams.length})...`);
+          playSelectedStream(idx + 1);
+          return;
+        }
         showPlayerOverlay(
           state.isAndroid
             ? "Could not decode this stream — switch Server below or tap Retry."
@@ -2369,17 +2382,19 @@
     if (state.sourcesBusy) return;
     state.sourcesBusy = true;
     renderSourcesPanel();
+    const payload = { ...nextSources, SessionOnly: !!state.sourcesSessionOnly };
     try {
       const res = await api("/api/sources", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(nextSources),
+        body: JSON.stringify(payload),
       });
       if (res.sources) state.sources = res.sources;
       state.customOnlyMode = isCustomOnlySources();
       if (state.customOnlyMode) state.continueWatching = [];
       try { localStorage.removeItem("kaidy-web-home-v1"); } catch {}
-      showToast(toastMsg || "Sources saved — refreshing homepage…");
+      const suffix = state.sourcesSessionOnly ? " (session only)" : "";
+      showToast((toastMsg || "Sources saved") + suffix);
       // Immediately refresh Home feed so newly added/enabled custom sources appear right away.
       refreshHomeFeed(true).catch(() => {});
     } catch (err) {
@@ -2476,6 +2491,7 @@
           <button class="pill ${orderMode === "auto" ? "active" : ""}" data-src-order="auto" type="button" ${dis}>Smart Auto</button>
           <button class="pill ${orderMode === "manual" ? "active" : ""}" data-src-order="manual" type="button" ${dis}>Manual Order</button>
         </div>
+        <label class="toggle-chip" style="margin-top:0.65rem;align-self:flex-start"><input type="checkbox" id="src-session-only" ${state.sourcesSessionOnly ? "checked" : ""} ${dis} /><span class="toggle-dot"></span>Don't save source changes (this session only)</label>
       </div>
 
       ${addFormHtml}
@@ -2530,6 +2546,18 @@
         } catch (err) {
           showToast(err.message);
         }
+      };
+    }
+
+    const sessionOnlyCb = $("#src-session-only");
+    if (sessionOnlyCb) {
+      sessionOnlyCb.onchange = () => {
+        state.sourcesSessionOnly = sessionOnlyCb.checked;
+        showToast(
+          state.sourcesSessionOnly
+            ? "Session-only mode ON — source changes won't be saved after closing"
+            : "Source changes will be saved normally"
+        );
       };
     }
 

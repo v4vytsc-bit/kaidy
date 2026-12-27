@@ -24,6 +24,7 @@ type proxyEntry struct {
 	targetURL string
 	referer   string
 	userAgent string
+	cookie    string
 }
 
 // streamProxy is a token-scoped local media/subtitle proxy that only forwards
@@ -50,16 +51,21 @@ func newStreamProxy(client *http.Client) *streamProxy {
 }
 
 func (p *streamProxy) Register(targetURL, referer, userAgent string) string {
+	return p.RegisterWithHeaders(targetURL, referer, userAgent, "")
+}
+
+func (p *streamProxy) RegisterWithHeaders(targetURL, referer, userAgent, cookie string) string {
 	targetURL = strings.TrimSpace(targetURL)
 	if targetURL == "" {
 		return ""
 	}
 	referer = strings.TrimSpace(referer)
 	userAgent = strings.TrimSpace(userAgent)
+	cookie = strings.TrimSpace(cookie)
 	if userAgent == "" {
 		userAgent = defaultProxyUA
 	}
-	cacheKey := targetURL + "\x00" + referer + "\x00" + userAgent
+	cacheKey := targetURL + "\x00" + referer + "\x00" + userAgent + "\x00" + cookie
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -75,7 +81,7 @@ func (p *streamProxy) Register(targetURL, referer, userAgent string) string {
 		evict := p.order[0]
 		p.order = p.order[1:]
 		if old, ok := p.entries[evict]; ok {
-			delete(p.byKey, old.targetURL+"\x00"+old.referer+"\x00"+old.userAgent)
+			delete(p.byKey, old.targetURL+"\x00"+old.referer+"\x00"+old.userAgent+"\x00"+old.cookie)
 			delete(p.entries, evict)
 		}
 	}
@@ -83,6 +89,7 @@ func (p *streamProxy) Register(targetURL, referer, userAgent string) string {
 		targetURL: targetURL,
 		referer:   referer,
 		userAgent: userAgent,
+		cookie:    cookie,
 	}
 	p.byKey[cacheKey] = tok
 	p.order = append(p.order, tok)
@@ -99,6 +106,9 @@ func (p *streamProxy) lookup(tok string) (proxyEntry, bool) {
 func applyUpstreamHeaders(req *http.Request, e proxyEntry) {
 	if e.userAgent != "" {
 		req.Header.Set("User-Agent", e.userAgent)
+	}
+	if e.cookie != "" {
+		req.Header.Set("Cookie", e.cookie)
 	}
 	if e.referer != "" {
 		req.Header.Set("Referer", e.referer)
@@ -136,7 +146,7 @@ func (p *streamProxy) rewriteHLSPlaylist(baseURLStr string, body string, e proxy
 			return rawRef
 		}
 		abs := baseURL.ResolveReference(refURL).String()
-		tok := p.Register(abs, e.referer, e.userAgent)
+		tok := p.RegisterWithHeaders(abs, e.referer, e.userAgent, e.cookie)
 		return "/api/proxy/media?tok=" + url.QueryEscape(tok)
 	}
 
@@ -184,12 +194,7 @@ func (p *streamProxy) doMediaRequest(r *http.Request, entry proxyEntry) (*http.R
 	}{
 		{sendReferer: true, sendOrigin: true},
 		{sendReferer: true, sendOrigin: false},
-	}
-	if looksLikeSubtitleMediaURL(entry.targetURL) {
-		attempts = append(attempts, struct {
-			sendReferer bool
-			sendOrigin  bool
-		}{sendReferer: false, sendOrigin: false})
+		{sendReferer: false, sendOrigin: false},
 	}
 
 	var lastResp *http.Response
@@ -203,6 +208,9 @@ func (p *streamProxy) doMediaRequest(r *http.Request, entry proxyEntry) (*http.R
 		}
 		if entry.userAgent != "" {
 			upReq.Header.Set("User-Agent", entry.userAgent)
+		}
+		if entry.cookie != "" {
+			upReq.Header.Set("Cookie", entry.cookie)
 		}
 		if att.sendReferer && entry.referer != "" {
 			upReq.Header.Set("Referer", entry.referer)

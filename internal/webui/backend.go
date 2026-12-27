@@ -12,6 +12,8 @@ type StreamOption struct {
 	Label            string `json:"label"`
 	URL              string `json:"url"`
 	Referrer         string `json:"referrer,omitempty"`
+	UserAgent        string `json:"-"`
+	Cookie           string `json:"-"`
 	SubtitleURL      string `json:"subtitleUrl,omitempty"`
 	SubtitleReferrer string `json:"subtitleReferrer,omitempty"`
 	IsHLS            bool   `json:"isHls"`

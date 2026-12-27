@@ -2209,6 +2209,11 @@ func (b *TUIBridge) SaveSources(s tui.SourcesState) error {
 	b.detailsCache = make(map[string]tui.AnimeItem)
 	b.detailsMu.Unlock()
 
+	if s.SessionOnly {
+		RegisterCustomSourcesForDir(b.ThemeConfigDir(), customList)
+		return nil
+	}
+
 	if IsPrivateSession() {
 		if s.NoSaveCustomSourcesInPrivate {
 			RegisterCustomSourcesForDir(b.ThemeConfigDir(), customList)

@@ -51,6 +51,8 @@ var (
 	activeCustomLoaded      bool
 )
 
+func lookupCustomStreamHeaders(_ string) (string, string) { return "", "" }
+
 func fetchCustomWebHomepageCards(ctx context.Context, client *http.Client, baseURL string) []webAnimeLink {
 	finalURL, body, reason := fetchWebHTML(ctx, client, baseURL+"/")
 	if reason != "" || body == "" {

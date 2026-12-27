@@ -486,7 +486,11 @@ func (s *Server) handleResolveStream(w http.ResponseWriter, r *http.Request) {
 	}
 	proxied := make([]proxiedStream, 0, len(resolved.Streams))
 	for _, st := range resolved.Streams {
-		mediaTok := s.proxy.Register(st.URL, st.Referrer, defaultProxyUA)
+		ua := st.UserAgent
+		if ua == "" {
+			ua = defaultProxyUA
+		}
+		mediaTok := s.proxy.RegisterWithHeaders(st.URL, st.Referrer, ua, st.Cookie)
 		subProxy := ""
 		if strings.TrimSpace(st.SubtitleURL) != "" {
 			subRef := st.SubtitleReferrer
