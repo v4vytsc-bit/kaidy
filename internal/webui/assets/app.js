@@ -2741,6 +2741,7 @@
         ? `Downloading${p && p.percent > 0 ? ` ${p.percent}%` : ""}…`
         : `⬇ Install App Update v${esc(o.apkLatestVersion)}`;
       const showApkBtn = !!(state.apkBusy || (o.apkUpdateAvailable && o.apkLatestVersion));
+      const apkErrHTML = o.apkError ? `<p class="err-text" style="margin-top:0.5rem">App update check error: ${esc(o.apkError)}</p>` : "";
 
       apkSectionHTML = `
         <div class="updates-divider"></div>
@@ -2753,15 +2754,17 @@
             ${apkBadge}
           </div>
         </div>
+        ${apkErrHTML}
         ${progressHTML}
-        ${showApkBtn ? `
         <div class="tracker-acct-actions" style="margin-top:0.7rem">
-          <button class="tb-btn accent" id="apk-install-btn" type="button" ${dis}>${apkBtnLabel}</button>
-        </div>` : ""}
+          <button class="tb-btn" id="apk-check-btn" type="button" ${dis}>${busy ? "Checking…" : "↻ Check for App Update"}</button>
+          ${showApkBtn ? `<button class="tb-btn accent" id="apk-install-btn" type="button" ${dis}>${apkBtnLabel}</button>` : ""}
+        </div>
       `;
     }
 
     const showHotUpdateBtn = !!o.updateAvailable;
+    const otaErrHTML = o.otaError ? `<p class="err-text" style="margin-top:0.5rem">UI update check error: ${esc(o.otaError)}</p>` : "";
 
     panel.innerHTML = `
       <div class="tracker-head">
@@ -2773,8 +2776,9 @@
           ${statusBadge}
         </div>
       </div>
+      ${otaErrHTML}
       <div class="tracker-acct-actions" style="margin-top:0.75rem">
-        <button class="tb-btn" id="ota-check-btn" type="button" ${dis}>${busy ? "Working…" : "↻ Check for Updates"}</button>
+        <button class="tb-btn" id="ota-check-btn" type="button" ${dis}>${busy ? "Checking…" : "↻ Check for UI Update"}</button>
         ${showHotUpdateBtn ? `<button class="tb-btn ${o.apkUpdateAvailable ? "" : "accent"}" id="ota-apply-btn" type="button" ${dis}>⚡ ${state.otaBusy ? "Updating UI…" : "Install UI Hot Update"}</button>` : ""}
         ${o.active ? `<button class="tb-btn danger-outline" id="ota-reset-btn" type="button" ${dis}>↺ Reset to Built-in</button>` : ""}
       </div>
@@ -2782,29 +2786,44 @@
       ${state.isAndroid && !o.apkSupported ? `<p class="muted small" style="margin-top:0.65rem">For core engine/provider updates, APKs from Releases (v1.3.0+) use a permanent signing key and install right over your existing app without uninstalling.</p>` : ""}
     `;
 
+    const runUpdateCheck = async (focusMode) => {
+      state.otaBusy = true;
+      renderUpdatesPanel();
+      try {
+        const res = await api("/api/ota/status?check=1");
+        if (res && res.ota) state.ota = res.ota;
+        renderUpdateBanner();
+        if (focusMode === "apk") {
+          if (state.ota && state.ota.apkError) {
+            showToast(`App check failed: ${state.ota.apkError}`);
+          } else if (state.ota && state.ota.apkUpdateAvailable) {
+            showToast(`App APK update v${state.ota.apkLatestVersion} available`);
+          } else {
+            showToast(`App v${(state.ota && state.ota.appVersion) || ""} is up to date`);
+          }
+        } else if (state.ota && state.ota.apkSupported && state.ota.apkUpdateAvailable) {
+          showToast(`App APK update v${state.ota.apkLatestVersion} available`);
+        } else if (state.ota && state.ota.updateAvailable) {
+          showToast(`UI hot update available (${state.ota.latestShort})`);
+        } else {
+          showToast("Already on latest app & UI build");
+        }
+      } catch (err) {
+        showToast(`Update check failed: ${err.message}`);
+      } finally {
+        state.otaBusy = false;
+        renderUpdatesPanel();
+      }
+    };
+
     const checkBtn = $("#ota-check-btn");
     if (checkBtn) {
-      checkBtn.onclick = async () => {
-        state.otaBusy = true;
-        renderUpdatesPanel();
-        try {
-          const res = await api("/api/ota/status?check=1");
-          if (res && res.ota) state.ota = res.ota;
-          renderUpdateBanner();
-          if (state.ota && state.ota.apkSupported && state.ota.apkUpdateAvailable) {
-            showToast(`App APK update v${state.ota.apkLatestVersion} available`);
-          } else if (state.ota && state.ota.updateAvailable) {
-            showToast(`UI hot update available (${state.ota.latestShort})`);
-          } else {
-            showToast("Already on latest app & UI build");
-          }
-        } catch (err) {
-          showToast(`Update check failed: ${err.message}`);
-        } finally {
-          state.otaBusy = false;
-          renderUpdatesPanel();
-        }
-      };
+      checkBtn.onclick = () => runUpdateCheck("ui");
+    }
+
+    const apkCheckBtn = $("#apk-check-btn");
+    if (apkCheckBtn) {
+      apkCheckBtn.onclick = () => runUpdateCheck("apk");
     }
 
     const applyBtn = $("#ota-apply-btn");

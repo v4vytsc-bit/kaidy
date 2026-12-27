@@ -342,6 +342,14 @@ func (s *Server) handleOTAApply(w http.ResponseWriter, r *http.Request) {
 				writeJSONError(w, http.StatusBadGateway, "downloaded index.html failed validation")
 				return
 			}
+			// Stamp cache-busting commit tag onto styles.css and app.js so WebViews
+			// always load the newly hot-updated assets on the very first reload.
+			tag := shortSHA(sha)
+			if tag != "" {
+				txt = strings.ReplaceAll(txt, `href="./styles.css"`, `href="./styles.css?ota=`+tag+`"`)
+				txt = strings.ReplaceAll(txt, `src="./app.js"`, `src="./app.js?ota=`+tag+`"`)
+				data = []byte(txt)
+			}
 		case "styles.css":
 			if len(data) < 4000 {
 				writeJSONError(w, http.StatusBadGateway, "downloaded styles.css failed validation")
