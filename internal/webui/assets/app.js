@@ -2739,9 +2739,8 @@
       }
       const apkBtnLabel = state.apkBusy
         ? `Downloading${p && p.percent > 0 ? ` ${p.percent}%` : ""}…`
-        : (o.apkUpdateAvailable && o.apkLatestVersion
-          ? `⬇ Install App Update v${esc(o.apkLatestVersion)}`
-          : "⬇ Download & Install Latest APK");
+        : `⬇ Install App Update v${esc(o.apkLatestVersion)}`;
+      const showApkBtn = !!(state.apkBusy || (o.apkUpdateAvailable && o.apkLatestVersion));
 
       apkSectionHTML = `
         <div class="updates-divider"></div>
@@ -2755,11 +2754,14 @@
           </div>
         </div>
         ${progressHTML}
+        ${showApkBtn ? `
         <div class="tracker-acct-actions" style="margin-top:0.7rem">
-          <button class="tb-btn ${o.apkUpdateAvailable ? "accent" : ""}" id="apk-install-btn" type="button" ${dis}>${apkBtnLabel}</button>
-        </div>
+          <button class="tb-btn accent" id="apk-install-btn" type="button" ${dis}>${apkBtnLabel}</button>
+        </div>` : ""}
       `;
     }
+
+    const showHotUpdateBtn = !!o.updateAvailable;
 
     panel.innerHTML = `
       <div class="tracker-head">
@@ -2773,7 +2775,7 @@
       </div>
       <div class="tracker-acct-actions" style="margin-top:0.75rem">
         <button class="tb-btn" id="ota-check-btn" type="button" ${dis}>${busy ? "Working…" : "↻ Check for Updates"}</button>
-        <button class="tb-btn ${o.apkUpdateAvailable ? "" : "accent"}" id="ota-apply-btn" type="button" ${dis}>⚡ ${o.updateAvailable ? "Install UI Hot Update" : "Update UI Now (No APK)"}</button>
+        ${showHotUpdateBtn ? `<button class="tb-btn ${o.apkUpdateAvailable ? "" : "accent"}" id="ota-apply-btn" type="button" ${dis}>⚡ ${state.otaBusy ? "Updating UI…" : "Install UI Hot Update"}</button>` : ""}
         ${o.active ? `<button class="tb-btn danger-outline" id="ota-reset-btn" type="button" ${dis}>↺ Reset to Built-in</button>` : ""}
       </div>
       ${apkSectionHTML}
