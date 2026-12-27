@@ -39,6 +39,7 @@
     spotlight: [],
     spotlightIdx: 0,
     spotlightTimer: null,
+    spotlightKey: "",
     trending: [],
     continueWatching: [],
     searchItems: null,
@@ -378,7 +379,7 @@
 
   window.__kaidyHandleBack = navigateBack;
 
-  function buildSpotlightSlideHTML(a, idx, slot) {
+  function buildSpotlightSlideHTML(a, idx, isClone) {
     const title = animeTitle(a);
     const cover = a.CoverURL || "./kaidy.png";
     const meta = [];
@@ -390,7 +391,7 @@
       a.Genres.slice(0, 3).forEach((g) => meta.push(`<span class="meta-pill">${esc(g)}</span>`));
     }
     return `
-      <div class="spot-slide" data-slot="${slot}" data-spot-idx="${idx}">
+      <div class="spot-slide" data-spot-idx="${idx}" ${isClone ? 'data-clone="1"' : ""}>
         <div class="spot-bg" style="background-image:url('${esc(cover)}')"></div>
         <div class="spot-scrim"></div>
         <div class="spot-content">
@@ -410,35 +411,87 @@
     `;
   }
 
+  function updateSpotlightActiveUI(idx, restartFill = true) {
+    const wrap = $("#spotlight-wrap");
+    if (!wrap || !state.spotlight.length) return;
+    const len = state.spotlight.length;
+    const normIdx = ((idx % len) + len) % len;
+    state.spotlightIdx = normIdx;
+
+    // Smoothly morph dots in-place (zero DOM teardown!) and sync fill bar to exact animationend.
+    wrap.querySelectorAll(".spot-dot").forEach((dot) => {
+      const i = Number(dot.dataset.spot);
+      const isAct = i === normIdx;
+      dot.classList.toggle("active", isAct);
+      dot.style.width = "";
+      const fill = dot.querySelector(".spot-dot-fill");
+      if (fill) {
+        if (isAct && restartFill) {
+          fill.classList.remove("running");
+          void fill.offsetWidth; // restart progress bar from 0% seamlessly
+          fill.classList.add("running");
+        } else if (!isAct) {
+          fill.classList.remove("running");
+        }
+      }
+    });
+
+    const track = $("#spot-track");
+    if (track) {
+      const slides = track.querySelectorAll(".spot-slide");
+      const activeTrackPos = len > 1 ? normIdx + 1 : 0;
+      slides.forEach((sl, sIdx) => {
+        sl.classList.toggle("is-active", sIdx === activeTrackPos);
+        sl.style.transform = "";
+        sl.style.opacity = "";
+      });
+    }
+
+    const mobWatch = $("#spot-watch-btn-mobile");
+    if (mobWatch) mobWatch.onclick = () => { if (state.spotlight[normIdx]) openWatch(state.spotlight[normIdx]); };
+  }
+
   function renderSpotlight() {
     const wrap = $("#spotlight-wrap");
     if (!wrap) return;
     if (!state.spotlight.length) {
+      state.spotlightKey = "";
       wrap.innerHTML = `<div class="spotlight-skeleton">No trending spotlight titles available right now. Use Search above!</div>`;
       return;
     }
+
     const len = state.spotlight.length;
+    const key = state.spotlight.map((x) => `${x.AnilistID || 0}:${animeTitle(x)}`).join("|");
+    // If Spotlight items haven't changed and track is already mounted, update active state in-place!
+    if (state.spotlightKey === key && $("#spot-track")) {
+      updateSpotlightActiveUI(state.spotlightIdx, true);
+      return;
+    }
+
+    state.spotlightKey = key;
     const idx = ((state.spotlightIdx % len) + len) % len;
-    const prevIdx = (idx - 1 + len) % len;
-    const nextIdx = (idx + 1) % len;
     state.spotlightIdx = idx;
     state.spotlightAnimating = false;
 
-    const a = state.spotlight[idx];
+    // Persistent track: [cloneLast, slide0, ..., slideN-1, cloneFirst] for butter-smooth infinite glide!
+    const slidesHtml = len > 1
+      ? [
+          buildSpotlightSlideHTML(state.spotlight[len - 1], len - 1, true),
+          ...state.spotlight.map((item, i) => buildSpotlightSlideHTML(item, i, false)),
+          buildSpotlightSlideHTML(state.spotlight[0], 0, true),
+        ].join("")
+      : buildSpotlightSlideHTML(state.spotlight[0], 0, false);
+
     const dots = state.spotlight.map((_, i) => `
       <button class="spot-dot ${i === idx ? "active" : ""}" data-spot="${i}" type="button" aria-label="Slide ${i + 1}">
-        ${i === idx ? `<i class="spot-dot-fill"></i>` : ""}
+        <i class="spot-dot-fill"></i>
       </button>
     `).join("");
 
-    wrap.classList.remove("dragging");
+    wrap.classList.remove("dragging", "paused");
     wrap.innerHTML = `
       <div class="spot-viewport">
-        <div class="spot-track" id="spot-track">
-          ${buildSpotlightSlideHTML(state.spotlight[prevIdx], prevIdx, "prev")}
-          ${buildSpotlightSlideHTML(a, idx, "curr")}
-          ${buildSpotlightSlideHTML(state.spotlight[nextIdx], nextIdx, "next")}
-        </div>
+        <div class="spot-track" id="spot-track">${slidesHtml}</div>
       </div>
       <div class="spot-nav">
         <div class="spot-dots">${dots}</div>
@@ -450,6 +503,12 @@
       </div>
       <div class="spot-drag-rail"><div class="spot-drag-fill" id="spot-drag-fill"></div></div>
     `;
+
+    const track = $("#spot-track");
+    if (track) {
+      const trackPos = len > 1 ? idx + 1 : 0;
+      track.style.transform = `translate3d(${-trackPos * 100}%, 0, 0)`;
+    }
 
     wrap.querySelectorAll("[data-spot-watch]").forEach((btn) => {
       btn.onclick = () => {
@@ -464,85 +523,122 @@
         if (item) launchExternal(item, Math.max(1, (item.Progress || 0) + 1), state.watch.audio);
       };
     });
-    const mobWatch = $("#spot-watch-btn-mobile");
-    if (mobWatch) mobWatch.onclick = () => openWatch(a);
-    $("#spot-prev").onclick = () => animateSpotlightStep(-1);
-    $("#spot-next").onclick = () => animateSpotlightStep(1);
+    $("#spot-prev").onclick = () => goToSpotlight(state.spotlightIdx - 1, -1);
+    $("#spot-next").onclick = () => goToSpotlight(state.spotlightIdx + 1, 1);
     wrap.querySelectorAll(".spot-dot").forEach((d) => {
       d.onclick = () => {
         const target = Number(d.dataset.spot);
-        if (target === idx) return;
-        const dir = target > idx ? 1 : -1;
-        state.spotlightIdx = (target - dir + len) % len;
-        animateSpotlightStep(dir, target);
+        if (target === state.spotlightIdx) return;
+        goToSpotlight(target, target > state.spotlightIdx ? 1 : -1);
       };
+      const fill = d.querySelector(".spot-dot-fill");
+      if (fill) {
+        fill.addEventListener("animationend", () => {
+          const wrapEl = $("#spotlight-wrap");
+          if (
+            state.view === "home" &&
+            state.searchItems === null &&
+            !state.spotlightAnimating &&
+            state.spotlight.length > 1 &&
+            d.classList.contains("active") &&
+            wrapEl && !wrapEl.classList.contains("dragging")
+          ) {
+            goToSpotlight(state.spotlightIdx + 1, 1);
+          }
+        });
+      }
     });
+
+    updateSpotlightActiveUI(idx, true);
   }
 
-  function animateSpotlightStep(dir, explicitTargetIdx) {
+  function goToSpotlight(targetRaw, dirHint = 0) {
     const len = state.spotlight.length;
     if (len < 2 || state.spotlightAnimating) return;
-    const wrap = $("#spotlight-wrap");
     const track = $("#spot-track");
-    if (!wrap || !track) {
-      state.spotlightIdx = explicitTargetIdx !== undefined ? explicitTargetIdx : (state.spotlightIdx + dir + len) % len;
-      renderSpotlight();
-      resetSpotlightTimer();
-      return;
-    }
+    if (!track) return;
 
-    if (explicitTargetIdx !== undefined) {
-      const slotName = dir > 0 ? "next" : "prev";
-      const slotEl = track.querySelector(`.spot-slide[data-slot="${slotName}"]`);
-      if (slotEl) {
-        const tmp = document.createElement("div");
-        tmp.innerHTML = buildSpotlightSlideHTML(state.spotlight[explicitTargetIdx], explicitTargetIdx, slotName);
-        if (tmp.firstElementChild) slotEl.replaceWith(tmp.firstElementChild);
-      }
+    const curIdx = state.spotlightIdx;
+    const normTarget = ((targetRaw % len) + len) % len;
+    let targetTrackPos = normTarget + 1;
+    let wrapped = false;
+    if (curIdx === len - 1 && normTarget === 0 && dirHint >= 0) {
+      targetTrackPos = len + 1; // slide smoothly into cloneFirst
+      wrapped = true;
+    } else if (curIdx === 0 && normTarget === len - 1 && dirHint <= 0) {
+      targetTrackPos = 0; // slide smoothly into cloneLast
+      wrapped = true;
     }
 
     state.spotlightAnimating = true;
-    const targetPct = dir > 0 ? -200 : 0;
-    const currSlide = track.querySelector('.spot-slide[data-slot="curr"]');
-    const inSlide = track.querySelector(`.spot-slide[data-slot="${dir > 0 ? "next" : "prev"}"]`);
-    if (currSlide && !state.lowEndMode) {
-      currSlide.classList.add("slide-anim");
-      currSlide.style.transform = "scale(0.94)";
-      currSlide.style.opacity = "0.55";
+    const slides = track.querySelectorAll(".spot-slide");
+    const curPos = curIdx + 1;
+    slides.forEach((sl, sIdx) => {
+      sl.classList.add("slide-anim");
+      if (sIdx === targetTrackPos) {
+        sl.classList.add("is-active");
+        sl.style.transform = "scale(1)";
+        sl.style.opacity = "1";
+      } else if (sIdx === curPos) {
+        sl.classList.remove("is-active");
+        sl.style.transform = "scale(0.95)";
+        sl.style.opacity = "0.55";
+      }
+    });
+
+    // Morph the dots IMMEDIATELY alongside the slide motion so they move in lockstep!
+    const wrap = $("#spotlight-wrap");
+    if (wrap) {
+      wrap.querySelectorAll(".spot-dot").forEach((dot) => {
+        const i = Number(dot.dataset.spot);
+        const isAct = i === normTarget;
+        dot.classList.toggle("active", isAct);
+        dot.style.width = "";
+        const fill = dot.querySelector(".spot-dot-fill");
+        if (fill) fill.classList.remove("running");
+      });
     }
-    if (inSlide && !state.lowEndMode) {
-      inSlide.classList.add("slide-anim");
-      inSlide.style.transform = "scale(1)";
-      inSlide.style.opacity = "1";
-    }
+
     track.classList.remove("snapping");
     track.classList.add("animating");
-    track.style.transform = `translate3d(${targetPct}%, 0, 0)`;
+    track.style.transform = `translate3d(${-targetTrackPos * 100}%, 0, 0)`;
 
     let finished = false;
-    const done = () => {
+    const finish = () => {
       if (finished) return;
       finished = true;
-      state.spotlightIdx = explicitTargetIdx !== undefined
-        ? ((explicitTargetIdx % len) + len) % len
-        : ((state.spotlightIdx + dir) % len + len) % len;
+      track.classList.remove("animating", "snapping");
+      slides.forEach((sl) => {
+        sl.classList.remove("slide-anim");
+        sl.style.transform = "";
+        sl.style.opacity = "";
+      });
+      if (wrapped) {
+        // Silently teleport from clone to real slide (same pixels, 0ms flash!)
+        const realPos = normTarget + 1;
+        track.style.transform = `translate3d(${-realPos * 100}%, 0, 0)`;
+      }
       state.spotlightAnimating = false;
-      renderSpotlight();
-      resetSpotlightTimer();
+      updateSpotlightActiveUI(normTarget, true);
     };
-    track.addEventListener("transitionend", done, { once: true });
-    setTimeout(done, state.lowEndMode ? 220 : 450);
+    track.addEventListener("transitionend", (ev) => {
+      if (ev.target === track) finish();
+    }, { once: true });
+    setTimeout(finish, state.lowEndMode ? 240 : 620);
+  }
+
+  function animateSpotlightStep(dir) {
+    goToSpotlight(state.spotlightIdx + dir, dir);
   }
 
   function resetSpotlightTimer() {
     clearInterval(state.spotlightTimer);
-    if (state.spotlight.length > 1) {
-      state.spotlightTimer = setInterval(() => {
-        const wrap = $("#spotlight-wrap");
-        if (state.view === "home" && !state.spotlightAnimating && (!wrap || !wrap.classList.contains("dragging"))) {
-          animateSpotlightStep(1);
-        }
-      }, 4500);
+    state.spotlightTimer = null;
+    // Driven seamlessly by .spot-dot-fill CSS animationend (0 drift, exact frame sync).
+    // Restart fill bar on active dot if Spotlight is mounted.
+    const wrap = $("#spotlight-wrap");
+    if (wrap && $("#spot-track")) {
+      updateSpotlightActiveUI(state.spotlightIdx, true);
     }
   }
 
@@ -576,6 +672,12 @@
         ${showProgress || a.Progress > 0 ? `<div class="prog-track"><div class="prog-fill" style="width:${pct}%"></div></div>` : ``}
       </div>
     `;
+    const imgEl = card.querySelector(".card-poster");
+    if (imgEl && !imgEl.complete && !state.lowEndMode) {
+      imgEl.classList.add("img-loading");
+      imgEl.addEventListener("load", () => imgEl.classList.remove("img-loading"), { once: true });
+      imgEl.addEventListener("error", () => imgEl.classList.remove("img-loading"), { once: true });
+    }
     card.onclick = (e) => {
       if (e.target.closest(".card-plus-btn")) return;
       openWatch(a);
@@ -2392,30 +2494,43 @@
         if (preventDefaultFn) preventDefaultFn();
         dragLastX = x;
         const width = spotWrap.clientWidth || 360;
-        const clampedDx = Math.max(-width * 0.95, Math.min(width * 0.95, dx));
+        const clampedDx = Math.max(-width * 0.96, Math.min(width * 0.96, dx));
         const progress = Math.min(1, Math.abs(clampedDx) / width);
         const track = $("#spot-track");
+        const len = state.spotlight.length;
+        const curIdx = state.spotlightIdx;
+        const basePos = len > 1 ? curIdx + 1 : 0;
         if (track) {
-          track.style.transform = `translate3d(calc(-100% + ${clampedDx}px), 0, 0)`;
+          track.style.transform = `translate3d(calc(${-basePos * 100}% + ${clampedDx}px), 0, 0)`;
+          const slides = track.querySelectorAll(".spot-slide");
+          const nextPos = clampedDx < 0 ? basePos + 1 : basePos - 1;
           if (!state.lowEndMode) {
-            const currSlide = track.querySelector('.spot-slide[data-slot="curr"]');
-            const inSlide = track.querySelector(`.spot-slide[data-slot="${clampedDx < 0 ? "next" : "prev"}"]`);
-            const otherSlide = track.querySelector(`.spot-slide[data-slot="${clampedDx < 0 ? "prev" : "next"}"]`);
-            if (currSlide) {
-              currSlide.classList.remove("slide-anim");
-              currSlide.style.transform = `scale(${(1 - progress * 0.055).toFixed(4)})`;
-              currSlide.style.opacity = `${(1 - progress * 0.35).toFixed(3)}`;
-            }
-            if (inSlide) {
-              inSlide.classList.remove("slide-anim");
-              inSlide.style.transform = `scale(${(0.93 + progress * 0.07).toFixed(4)})`;
-              inSlide.style.opacity = `${(0.55 + progress * 0.45).toFixed(3)}`;
-            }
-            if (otherSlide) {
-              otherSlide.style.transform = "";
-              otherSlide.style.opacity = "";
-            }
+            slides.forEach((sl, sIdx) => {
+              sl.classList.remove("slide-anim");
+              if (sIdx === basePos) {
+                sl.style.transform = `scale(${(1 - progress * 0.045).toFixed(4)})`;
+                sl.style.opacity = `${(1 - progress * 0.35).toFixed(3)}`;
+              } else if (sIdx === nextPos) {
+                sl.style.transform = `scale(${(0.955 + progress * 0.045).toFixed(4)})`;
+                sl.style.opacity = `${(0.6 + progress * 0.4).toFixed(3)}`;
+              } else {
+                sl.style.transform = "";
+                sl.style.opacity = "";
+              }
+            });
           }
+          // Live continuous dot morphing while dragging!
+          const nextIdx = ((curIdx + (clampedDx < 0 ? 1 : -1)) % len + len) % len;
+          spotWrap.querySelectorAll(".spot-dot").forEach((dot) => {
+            const i = Number(dot.dataset.spot);
+            if (i === curIdx) {
+              dot.style.width = `${(40 - progress * 31).toFixed(1)}px`;
+            } else if (i === nextIdx) {
+              dot.style.width = `${(9 + progress * 31).toFixed(1)}px`;
+            } else {
+              dot.style.width = "";
+            }
+          });
         }
         const fill = $("#spot-drag-fill");
         if (fill) {
@@ -2435,24 +2550,25 @@
         if (fill) fill.style.width = "0%";
 
         if (!dragLockedHoriz) {
-          resetSpotlightTimer();
           return;
         }
-        if (Math.abs(dx) > width * 0.2 || (Math.abs(dx) > 32 && velocity > 0.34)) {
+        if (Math.abs(dx) > width * 0.18 || (Math.abs(dx) > 28 && velocity > 0.3)) {
           animateSpotlightStep(dx < 0 ? 1 : -1);
         } else {
           const track = $("#spot-track");
+          const len = state.spotlight.length;
+          const basePos = len > 1 ? state.spotlightIdx + 1 : 0;
           if (track) {
             track.classList.remove("animating");
             track.classList.add("snapping");
-            track.style.transform = "translate3d(-100%, 0, 0)";
-            track.querySelectorAll(".spot-slide").forEach((sl) => {
+            track.style.transform = `translate3d(${-basePos * 100}%, 0, 0)`;
+            track.querySelectorAll(".spot-slide").forEach((sl, sIdx) => {
               sl.classList.add("slide-anim");
-              sl.style.transform = "scale(1)";
-              sl.style.opacity = "1";
+              sl.style.transform = sIdx === basePos ? "scale(1)" : "scale(0.955)";
+              sl.style.opacity = sIdx === basePos ? "1" : "0.6";
             });
           }
-          resetSpotlightTimer();
+          spotWrap.querySelectorAll(".spot-dot").forEach((dot) => { dot.style.width = ""; });
         }
       };
 
