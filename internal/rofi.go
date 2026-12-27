@@ -106,7 +106,7 @@ func rofiThemeColorOverride(p theme.Palette) string {
 
 func GetTokenFromRofi() (string, error) {
 	// The URL to open - using authorization code flow for consistency
-	url := "https://anilist.co/api/v2/oauth/authorize?client_id=20686&response_type=code&redirect_uri=http://localhost:8000/oauth/callback"
+	url := "https://anilist.co/api/v2/oauth/authorize?client_id=" + anilistClientID + "&response_type=code&redirect_uri=http://localhost:8000/oauth/callback"
 
 	// Use rofi to display a prompt with the URL
 	message := "Press enter to open the anilist token page in your browser"

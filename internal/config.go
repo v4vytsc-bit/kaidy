@@ -24,8 +24,8 @@ import (
 
 const (
 	anilistOAuthURL     = "https://anilist.co/api/v2/oauth"
-	anilistClientID     = "20686"
-	anilistClientSecret = "APfx41cOgSQVMvi88v7PbN7g6kzed2ZQRcxmACod"
+	anilistClientID     = "61783"
+	anilistClientSecret = "b5egBhESLDW33kMn59at5XWHRWx8Uw46LgXrCdVn"
 	anilistRedirectURI  = "http://localhost:8000/oauth/callback"
 	anilistServerPort   = 8000
 )
@@ -159,7 +159,7 @@ func defaultConfigMap() map[string]string {
 		"TrackingRemote":             "anilist",
 		"PrivateTrackingRemote":      "",
 		"TrackingConfigured":         "false",
-		"MyAnimeListClientID":        "f76d4c827152327b60654285d221222c",
+		"MyAnimeListClientID":        defaultMyAnimeListClientID,
 		"MyAnimeListClientSecret":    "",
 		"MyAnimeListImported":        "false",
 		"MyAnimeListImportDismissed": "false",
@@ -740,7 +740,7 @@ func ChangeToken(config *KaidyConfig, user *User) {
 		fmt.Println("Falling back to manual token entry...")
 
 		// Simple CLI fallback
-		oauthURL := "https://anilist.co/api/v2/oauth/authorize?client_id=20686&response_type=token&redirect_uri=http://localhost:8000/oauth/callback"
+		oauthURL := "https://anilist.co/api/v2/oauth/authorize?client_id=" + anilistClientID + "&response_type=token&redirect_uri=http://localhost:8000/oauth/callback"
 		fmt.Println("Please visit:", oauthURL)
 		tokenInput, tokErr := promptText(GetGlobalConfig(), "Paste your AniList access token from:\n"+oauthURL, false)
 		if tokErr != nil {

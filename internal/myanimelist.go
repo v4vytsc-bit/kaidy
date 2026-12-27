@@ -21,6 +21,8 @@ import (
 type OAuthToken = AnilistToken
 
 const (
+	defaultMyAnimeListClientID   = "190af28476fee806e4a39a4b1fa0ccc1"
+	legacyCurdMALClientID        = "f76d4c827152327b60654285d221222c"
 	myAnimeListAuthorizeURL      = "https://myanimelist.net/v1/oauth2/authorize"
 	myAnimeListTokenURL          = "https://myanimelist.net/v1/oauth2/token"
 	myAnimeListAPIBaseURL        = "https://api.myanimelist.net/v2"
@@ -228,11 +230,14 @@ func myAnimeListClientCredentials(config *KaidyConfig) (string, string) {
 	}
 
 	clientID := strings.TrimSpace(config.MyAnimeListClientID)
-	if clientID == "" {
+	if clientID == "" || clientID == legacyCurdMALClientID {
 		clientID = strings.TrimSpace(os.Getenv("KAIDY_MAL_CLIENT_ID"))
 	}
 	if clientID == "" {
 		clientID = strings.TrimSpace(os.Getenv("MYANIMELIST_CLIENT_ID"))
+	}
+	if clientID == "" {
+		clientID = defaultMyAnimeListClientID
 	}
 
 	clientSecret := strings.TrimSpace(config.MyAnimeListClientSecret)
