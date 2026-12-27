@@ -300,10 +300,10 @@ jobs:
             **Kaidy** is a fast, lightweight, ad-free multi-pane terminal dashboard for watching anime, downloading episodes (MP4 & HLS), and syncing progress with **AniList** and **MyAnimeList** — with zero telemetry, zero ads, and full keyboard + mouse control.
 
             ### Highlights
-            - **Three UI Frontends:** Multi-pane **Dashboard TUI** (default), **Rofi** (`-rofi`) icon grid, and **Classic** (`-classic`) fuzzy list.
+            - **Four UI Frontends:** Multi-pane **Dashboard TUI** (default), **Web Streaming UI** (`-web`), **Rofi** (`-rofi`) icon grid, and **Classic** (`-classic`) fuzzy list.
             - **Smart & Custom Sources:** Automatic latency/health ranking (`Auto` or `Manual`), per-anime source remapping, and user-defined custom sources (`P` in Settings).
             - **Inline HD Cover Art & Privacy:** Kitty, Sixel, Überzug++, or Quadrant TrueColor covers, privacy-first **Watch** startup tab, **Hide Mature Content** & **Hide R-17+/18+ Covers** (`v` to reveal), and private no-history sessions (`kaidy -nh`).
-            - **Trackers, Skips & Discord RPC:** AniList, MyAnimeList, Dual-Sync, local history, AniSkip OP/ED skip, Jikan filler/recap skip, and customizable Discord Rich Presence (`D` in Settings).
+            - **Trackers, Subtitles, Skips & Discord RPC:** Kaidy's own AniList & MyAnimeList OAuth clients, Dual-Sync, local history, Sub/Dub captions with `.ass`→WebVTT support, AniSkip OP/ED skip, Jikan filler/recap skip, and customizable Discord Rich Presence (`D` in Settings).
 
             ---
 
