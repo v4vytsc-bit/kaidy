@@ -507,6 +507,27 @@ code { font-family: var(--font-mono); font-size: 0.85em; background: var(--surfa
 }
 .spot-arrow:hover { border-color: var(--accent); color: var(--accent); }
 
+.search-state-card {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 0.75rem;
+  padding: 2.2rem 1.25rem;
+  border-radius: 16px;
+  background: var(--surface);
+  border: 1px solid var(--border-soft);
+  color: var(--muted);
+}
+.search-state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.55rem;
+}
+
 /* Shelves & Grids */
 .shelf-block { margin-bottom: 1.8rem; }
 .shelf-head { display: flex; align-items: center; justify-content: space-between; gap: 0.8rem; margin-bottom: 0.95rem; }
@@ -1119,8 +1140,8 @@ video::cue {
   .tracker-accounts { grid-template-columns: 1fr; }
   .poster-grid, .poster-grid.wide { grid-template-columns: repeat(auto-fill, minmax(clamp(138px, 42vw, 174px), 1fr)); gap: 0.7rem; }
   .spotlight { min-height: 0; border-radius: 18px; margin-bottom: 1.25rem; }
-  .spot-slide { min-height: 188px; }
-  .spot-content { grid-template-columns: 100px minmax(0, 1fr); gap: 0.85rem; padding: 0.95rem 0.95rem 0.85rem; align-items: center; }
+  .spot-slide { min-height: 256px; align-items: flex-start; }
+  .spot-content { grid-template-columns: 100px minmax(0, 1fr); gap: 0.85rem; padding: 0.95rem 0.95rem 5.6rem; align-items: center; }
   .spot-poster { width: 100px; border-radius: 11px; }
   .spot-rank { font-size: 0.7rem; margin-bottom: 0.25rem; }
   .spot-title { font-size: 1.12rem; margin-bottom: 0.35rem; -webkit-line-clamp: 2; }
@@ -1128,17 +1149,29 @@ video::cue {
   .spot-syn { -webkit-line-clamp: 2; font-size: 0.8rem; line-height: 1.38; margin-bottom: 0; }
   .desktop-spot-actions { display: none; }
   .spot-nav {
-    position: relative; right: auto; bottom: auto; left: auto; z-index: 2;
-    padding: 0.65rem 0.9rem 0.85rem;
-    background: color-mix(in srgb, var(--surface) 86%, transparent);
-    border-top: 1px solid var(--border-soft);
-    flex-direction: column; align-items: center; gap: 0.6rem;
+    position: absolute; right: 0; bottom: 0; left: 0; z-index: 3;
+    padding: 0.65rem 0.9rem 0.8rem;
+    background: linear-gradient(
+      180deg,
+      transparent 0%,
+      color-mix(in srgb, var(--surface) 24%, transparent) 38%,
+      color-mix(in srgb, var(--surface) 44%, transparent) 100%
+    );
+    backdrop-filter: blur(8px) saturate(1.18);
+    -webkit-backdrop-filter: blur(8px) saturate(1.18);
+    border-top: none;
+    flex-direction: column; align-items: center; gap: 0.55rem;
   }
   .spot-arrows-row {
     order: 1; width: 100%;
     display: flex; align-items: center; justify-content: space-between; gap: 0.75rem;
   }
-  .spot-arrow { width: 38px; height: 38px; flex: 0 0 38px; font-size: 1.15rem; }
+  .spot-arrow {
+    width: 38px; height: 38px; flex: 0 0 38px; font-size: 1.15rem;
+    background: color-mix(in srgb, var(--surface-2) 56%, transparent);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+  }
   .mobile-spot-watch {
     display: inline-flex; flex: 1; justify-content: center;
     max-width: 220px; padding: 0.62rem 1.1rem; font-size: 0.9rem;

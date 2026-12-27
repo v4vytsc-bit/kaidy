@@ -34,7 +34,7 @@
       </div>
 
       <form class="search-form" id="search-form">
-        <input id="search-input" type="search" placeholder="Search anime..." autocomplete="off" />
+        <input id="search-input" type="search" enterkeyhint="search" placeholder="Search anime..." autocomplete="off" />
         <button class="search-go" type="submit" aria-label="Search">Search</button>
       </form>
 
@@ -83,18 +83,36 @@
         <div class="shelf-head wrap">
           <h2 id="main-grid-title">Trending Now</h2>
           <div class="shelf-actions">
-            <select id="search-sort-select" class="sort-select" aria-label="Sort search results" hidden>
+            <button class="mini-pill" id="home-refresh-btn" type="button" title="Refresh feed">↻ Refresh</button>
+          </div>
+        </div>
+        <div class="poster-grid" id="home-grid"></div>
+      </div>
+    </section>
+
+    <!-- SEARCH VIEW (Dedicated Search Results Page) -->
+    <section class="view" id="view-search">
+      <div class="watch-crumbs search-crumbs">
+        <button class="chip-btn" id="search-back-btn" type="button">← Back</button>
+        <span class="crumb-title" id="search-crumb-title">Search</span>
+        <span class="source-pill" id="search-count-pill" hidden>0 results</span>
+      </div>
+
+      <div class="home-main">
+        <div class="shelf-head wrap">
+          <h2 id="search-page-title">Search Results</h2>
+          <div class="shelf-actions">
+            <select id="search-sort-select" class="sort-select" aria-label="Sort search results">
               <option value="relevance">Sort: Best Match</option>
               <option value="rating">Sort: Top Rated</option>
               <option value="year-desc">Sort: Newest</option>
               <option value="year-asc">Sort: Oldest</option>
               <option value="episodes">Sort: Most Episodes</option>
             </select>
-            <button class="mini-pill" id="home-refresh-btn" type="button" title="Refresh feed">↻ Refresh</button>
-            <button class="mini-pill" id="clear-search-btn" type="button" hidden>← Back to Trending</button>
+            <button class="mini-pill" id="search-refresh-btn" type="button" title="Refresh search">↻ Refresh</button>
           </div>
         </div>
-        <div class="poster-grid" id="home-grid"></div>
+        <div class="poster-grid" id="search-grid"></div>
       </div>
     </section>
 

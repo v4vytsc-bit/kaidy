@@ -3,7 +3,7 @@
     view: "home",
     prevView: "home",
     navStack: [],
-    viewScroll: { home: 0, library: 0, downloads: 0, settings: 0 },
+    viewScroll: { home: 0, search: 0, library: 0, downloads: 0, settings: 0 },
     lastBackAt: 0,
     lastLibraryFetchAt: 0,
     settings: {},
@@ -54,6 +54,10 @@
     continueWatching: [],
     searchItems: null,
     searchQuery: "",
+    searchLoading: false,
+    searchError: "",
+    searchSeq: 0,
+    searchAbortCtrl: null,
     library: { Watching: [], Planning: [], Completed: [], Paused: [], Dropped: [], Rewatching: [] },
     libCat: "Watching",
     watch: {
@@ -283,17 +287,17 @@
     const snap = {
       view: state.view,
       scrollY: window.scrollY || 0,
-      searchQuery: state.view === "home" ? state.searchQuery : "",
-      searchItems: state.view === "home" && state.searchItems !== null ? state.searchItems.slice() : null,
+      searchQuery: state.view === "search" ? state.searchQuery : "",
+      searchItems: state.view === "search" && Array.isArray(state.searchItems) ? state.searchItems.slice() : null,
       watchAnime: state.view === "watch" && state.watch.anime ? { ...state.watch.anime } : null,
     };
     const top = state.navStack[state.navStack.length - 1];
     const sameWatch = snap.view === "watch" && top && top.view === "watch" &&
       top.watchAnime && snap.watchAnime && animeTitle(top.watchAnime) === animeTitle(snap.watchAnime);
-    const sameHome = snap.view === "home" && top && top.view === "home" &&
-      (top.searchItems === null) === (snap.searchItems === null) && top.searchQuery === snap.searchQuery;
-    const sameOther = snap.view !== "watch" && snap.view !== "home" && top && top.view === snap.view;
-    if (sameWatch || sameHome || sameOther) {
+    const sameSearch = snap.view === "search" && top && top.view === "search" &&
+      top.searchQuery === snap.searchQuery;
+    const sameOther = snap.view !== "watch" && snap.view !== "search" && top && top.view === snap.view;
+    if (sameWatch || sameSearch || sameOther) {
       top.scrollY = snap.scrollY;
       return;
     }
@@ -364,11 +368,19 @@
         openWatch(prev.watchAnime, { fromBack: true, scrollY: prev.scrollY });
         return "handled";
       }
-      if (prev.view === "home") {
-        state.searchItems = prev.searchItems;
+      if (prev.view === "search") {
+        state.searchItems = prev.searchItems || [];
         state.searchQuery = prev.searchQuery || "";
+        state.searchLoading = false;
+        state.searchError = "";
         const inp = $("#search-input");
         if (inp) inp.value = state.searchQuery;
+        switchView("search", { fromBack: true, scrollY: prev.scrollY });
+        renderSearchView();
+        window.scrollTo(0, prev.scrollY || 0);
+        return "handled";
+      }
+      if (prev.view === "home") {
         switchView("home", { fromBack: true, scrollY: prev.scrollY });
         renderHome();
         window.scrollTo(0, prev.scrollY || 0);
@@ -377,18 +389,16 @@
       switchView(prev.view || "home", { fromBack: true, scrollY: prev.scrollY });
       return "handled";
     }
-    // 3. Fallbacks if history stack is empty (e.g. cleared search or non-home tab).
+    // 3. Fallbacks if history stack is empty (e.g. search or non-home tab).
     if (state.view === "watch") {
       switchView(state.prevView || "home", { fromBack: true, restoreScroll: true });
       return "handled";
     }
-    if (state.view === "home" && state.searchItems !== null) {
-      state.searchItems = null;
-      state.searchQuery = "";
+    if (state.view === "search") {
       const inp = $("#search-input");
       if (inp) inp.value = "";
+      switchView("home", { fromBack: true, restoreScroll: true });
       renderHome();
-      window.scrollTo(0, 0);
       return "handled";
     }
     if (state.view !== "home") {
@@ -562,7 +572,6 @@
           const wrapEl = $("#spotlight-wrap");
           if (
             state.view === "home" &&
-            state.searchItems === null &&
             !state.spotlightAnimating &&
             state.spotlight.length > 1 &&
             d.classList.contains("active") &&
@@ -839,11 +848,8 @@
         if (srcRes && srcRes.sources) state.sources = srcRes.sources;
         state.customOnlyMode = isCustomOnlySources();
         renderSettings();
-      } else if (state.searchItems !== null && state.searchQuery) {
-        const modeParam = (state.customOnlyMode || state.searchBackend === "providers") ? "providers" : "catalog";
-        const res = await api(`/api/search?q=${encodeURIComponent(state.searchQuery)}&mode=${modeParam}`);
-        state.searchItems = res.items || [];
-        renderHome();
+      } else if (state.view === "search" && state.searchQuery) {
+        await runSearch(state.searchQuery, { skipHistory: true });
       } else {
         await refreshHomeFeed(true);
       }
@@ -853,48 +859,177 @@
     }
   }
 
+  function renderSearchView() {
+    const q = state.searchQuery || "";
+    const crumbTitle = $("#search-crumb-title");
+    const pageTitle = $("#search-page-title");
+    const countPill = $("#search-count-pill");
+    const sortSel = $("#search-sort-select");
+    const grid = $("#search-grid");
+    if (!grid) return;
+
+    if (crumbTitle) crumbTitle.textContent = q ? `Search: "${q}"` : "Search";
+    if (sortSel) {
+      sortSel.value = state.searchSort || "relevance";
+      sortSel.disabled = state.searchLoading;
+    }
+
+    if (state.searchLoading) {
+      if (pageTitle) pageTitle.textContent = `Searching "${q}"…`;
+      if (countPill) {
+        countPill.textContent = "Searching…";
+        countPill.hidden = false;
+      }
+      grid.innerHTML = Array.from({ length: 8 }, () => `<div class="skel-card"></div>`).join("");
+      return;
+    }
+
+    if (state.searchError) {
+      if (pageTitle) pageTitle.textContent = `Search: "${q}"`;
+      if (countPill) {
+        countPill.textContent = "Failed";
+        countPill.hidden = false;
+      }
+      grid.innerHTML = `
+        <div class="search-state-card">
+          <div>Search failed: ${esc(state.searchError)}</div>
+          <div class="search-state-actions">
+            <button class="cta-btn" id="search-retry-btn" type="button">↻ Retry Search</button>
+            <button class="chip-btn" id="search-empty-home-btn" type="button">← Back to Home</button>
+          </div>
+        </div>
+      `;
+      const retryBtn = $("#search-retry-btn");
+      if (retryBtn) retryBtn.onclick = () => runSearch(q, { skipHistory: true });
+      const homeBtn = $("#search-empty-home-btn");
+      if (homeBtn) homeBtn.onclick = () => navigateBack();
+      return;
+    }
+
+    const items = sortSearchItems(state.searchItems || [], q, state.searchSort);
+    if (pageTitle) pageTitle.textContent = q ? `Results for "${q}"` : "Search Results";
+    if (countPill) {
+      countPill.textContent = `${items.length} ${items.length === 1 ? "result" : "results"}`;
+      countPill.hidden = false;
+    }
+
+    grid.innerHTML = "";
+    if (!items.length) {
+      grid.innerHTML = `
+        <div class="search-state-card">
+          <div>No results found for "${esc(q)}". Try another title or refresh.</div>
+          <div class="search-state-actions">
+            <button class="chip-btn" id="search-retry-btn" type="button">↻ Try Again</button>
+            <button class="chip-btn" id="search-empty-home-btn" type="button">← Back to Home</button>
+          </div>
+        </div>
+      `;
+      const retryBtn = $("#search-retry-btn");
+      if (retryBtn) retryBtn.onclick = () => runSearch(q, { skipHistory: true });
+      const homeBtn = $("#search-empty-home-btn");
+      if (homeBtn) homeBtn.onclick = () => navigateBack();
+      return;
+    }
+
+    items.forEach((a, idx) => {
+      const card = makeAnimeCard(a);
+      card.style.setProperty("--i", String(idx));
+      grid.appendChild(card);
+    });
+    observeRevealCards(grid);
+  }
+
+  async function runSearch(rawQuery, opts = {}) {
+    const q = String(rawQuery || "").trim();
+    if (!q) return;
+
+    const inp = $("#search-input");
+    if (inp) {
+      inp.value = q;
+      inp.blur();
+    }
+
+    if (state.searchAbortCtrl) {
+      try { state.searchAbortCtrl.abort(); } catch {}
+    }
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    state.searchAbortCtrl = ctrl;
+    const seq = ++state.searchSeq;
+    let timedOut = false;
+    const searchWatchdog = setTimeout(() => {
+      timedOut = true;
+      if (ctrl) {
+        try { ctrl.abort(); } catch {}
+      }
+    }, 32000);
+
+    // If switching from another view or from a different search query, record history so Back works cleanly.
+    if (!opts.skipHistory) {
+      if (state.view !== "search" || (state.searchQuery && state.searchQuery !== q)) {
+        pushNavHistory();
+      }
+    }
+
+    state.searchQuery = q;
+    state.searchLoading = true;
+    state.searchError = "";
+    state.searchItems = [];
+
+    switchView("search", { skipHistory: true, scrollY: 0 });
+    renderSearchView();
+
+    const useProviders = state.customOnlyMode || isCustomOnlySources() || state.searchBackend === "providers";
+    const modeParam = useProviders ? "providers" : "catalog";
+    try {
+      const res = await api(
+        `/api/search?q=${encodeURIComponent(q)}&mode=${modeParam}`,
+        ctrl ? { signal: ctrl.signal } : {}
+      );
+      clearTimeout(searchWatchdog);
+      if (seq !== state.searchSeq) return;
+      state.searchItems = res.items || [];
+      state.searchLoading = false;
+      state.searchError = "";
+      renderSearchView();
+    } catch (err) {
+      clearTimeout(searchWatchdog);
+      if (seq !== state.searchSeq) return;
+      state.searchLoading = false;
+      state.searchError = timedOut ? "Search timed out (32s)" : (err && err.message ? err.message : "Could not load search results");
+      renderSearchView();
+    }
+  }
+
   function renderHome() {
-    const searching = state.searchItems !== null;
     const spotWrap = $("#spotlight-wrap");
     const contSec = $("#continue-section");
     const contRow = $("#continue-row");
     const customOnly = state.customOnlyMode || isCustomOnlySources();
-    if (searching) {
-      spotWrap.hidden = true;
-      contSec.hidden = true;
+    spotWrap.hidden = false;
+    renderSpotlight();
+    if (!customOnly && state.continueWatching.length) {
+      contSec.hidden = false;
+      contRow.innerHTML = "";
+      state.continueWatching.forEach((a, idx) => {
+        const card = makeAnimeCard(a, { showProgress: true });
+        card.style.setProperty("--i", String(idx));
+        contRow.appendChild(card);
+      });
     } else {
-      spotWrap.hidden = false;
-      renderSpotlight();
-      if (!customOnly && state.continueWatching.length) {
-        contSec.hidden = false;
-        contRow.innerHTML = "";
-        state.continueWatching.forEach((a, idx) => {
-          const card = makeAnimeCard(a, { showProgress: true });
-          card.style.setProperty("--i", String(idx));
-          contRow.appendChild(card);
-        });
-      } else {
-        contSec.hidden = true;
-      }
+      contSec.hidden = true;
     }
 
-    const items = searching ? sortSearchItems(state.searchItems, state.searchQuery, state.searchSort) : state.trending;
+    const items = state.trending;
     let defaultHeading = "Trending Now";
     if (state.homeSourceLabel && state.homeSourceLabel.toLowerCase() !== "anilist" && state.homeSourceLabel.toLowerCase() !== "trending") {
       defaultHeading = customOnly ? `Custom Source · ${state.homeSourceLabel}` : `Catalog · ${state.homeSourceLabel}`;
     }
-    $("#main-grid-title").textContent = searching ? `Search: "${state.searchQuery}" (${items.length})` : defaultHeading;
-    $("#clear-search-btn").hidden = !searching;
-    const sortSel = $("#search-sort-select");
-    if (sortSel) {
-      sortSel.hidden = !searching;
-      sortSel.value = state.searchSort || "relevance";
-    }
+    $("#main-grid-title").textContent = defaultHeading;
 
     const grid = $("#home-grid");
     grid.innerHTML = "";
     if (!items.length) {
-      grid.innerHTML = `<p class="muted">${searching ? "No matching videos found. Try another search or pull down to refresh." : "No items loaded yet. Pull down or tap Refresh."}</p>`;
+      grid.innerHTML = `<p class="muted">No items loaded yet. Pull down or tap Refresh.</p>`;
     } else {
       items.forEach((a, idx) => {
         const card = makeAnimeCard(a);
@@ -1981,7 +2116,7 @@
       state.trending = home.trending || [];
       state.continueWatching = home.continueWatching || [];
       state.library = lib || state.library;
-      if (state.view === "home" || !state.searchItems) renderHome();
+      if (state.view === "home") renderHome();
       if (state.view === "library") {
         renderLibraryPills();
         renderLibraryGrid();
@@ -3096,7 +3231,7 @@
       state.searchSort = e.target.value;
       try { localStorage.setItem("kaidy-web-search-sort", state.searchSort); } catch {}
       saveSettings({ SearchSort: state.searchSort }, `Default Search Sort → ${e.target.options[e.target.selectedIndex].text}`);
-      if (state.searchItems !== null) renderHome();
+      if (state.view === "search") renderSearchView();
     };
     form.appendChild(sortRow);
 
@@ -3189,7 +3324,12 @@
 
   function wireEvents() {
     wirePullToRefresh();
-    $("#brand-home").onclick = () => { state.searchItems = null; switchView("home"); renderHome(); };
+    $("#brand-home").onclick = () => {
+      const inp = $("#search-input");
+      if (inp) inp.value = "";
+      switchView("home");
+      renderHome();
+    };
     document.querySelectorAll(".nav-pill, .dock-btn").forEach((b) => { b.onclick = () => switchView(b.dataset.view); });
     document.querySelectorAll("[data-jump]").forEach((b) => { b.onclick = () => switchView(b.dataset.jump); });
 
@@ -3207,36 +3347,45 @@
       };
     }
 
-    $("#search-form").onsubmit = async (e) => {
+    $("#search-form").onsubmit = (e) => {
       e.preventDefault();
-      const q = $("#search-input").value.trim();
-      if (!q) return;
-      pushNavHistory();
-      switchView("home", { skipHistory: true });
-      $("#main-grid-title").textContent = `Searching "${q}"...`;
-      const useProviders = state.customOnlyMode || isCustomOnlySources() || state.searchBackend === "providers";
-      const modeParam = useProviders ? "providers" : "catalog";
-      try {
-        const res = await api(`/api/search?q=${encodeURIComponent(q)}&mode=${modeParam}`);
-        state.searchItems = res.items || [];
-        state.searchQuery = q;
-        renderHome();
-      } catch (err) {
-        showToast(`Search failed: ${err.message}`);
-      }
+      runSearch($("#search-input").value);
     };
 
-    $("#clear-search-btn").onclick = () => {
-      state.searchItems = null;
-      $("#search-input").value = "";
-      renderHome();
-    };
+    const searchInputEl = $("#search-input");
+    if (searchInputEl) {
+      searchInputEl.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.keyCode === 13) {
+          e.preventDefault();
+          runSearch(searchInputEl.value);
+        }
+      });
+    }
+
+    const searchBackBtn = $("#search-back-btn");
+    if (searchBackBtn) {
+      searchBackBtn.onclick = () => navigateBack();
+    }
+    const searchRefreshBtn = $("#search-refresh-btn");
+    if (searchRefreshBtn) {
+      searchRefreshBtn.onclick = async () => {
+        if (!state.searchQuery) return;
+        searchRefreshBtn.disabled = true;
+        searchRefreshBtn.textContent = "↻ Refreshing…";
+        try {
+          await runSearch(state.searchQuery, { skipHistory: true });
+        } finally {
+          searchRefreshBtn.disabled = false;
+          searchRefreshBtn.textContent = "↻ Refresh";
+        }
+      };
+    }
     const searchSortSel = $("#search-sort-select");
     if (searchSortSel) {
       searchSortSel.onchange = (e) => {
         state.searchSort = e.target.value;
         try { localStorage.setItem("kaidy-web-search-sort", state.searchSort); } catch {}
-        renderHome();
+        renderSearchView();
       };
     }
 
