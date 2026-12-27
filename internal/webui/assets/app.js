@@ -2213,7 +2213,7 @@
       state.isAndroid = !!boot.isAndroid;
       document.documentElement.dataset.android = state.isAndroid ? "true" : "false";
       const verEl = $("#ver-pill");
-      if (verEl) verEl.textContent = `v${boot.version || "1.1.25"}`;
+      if (verEl) verEl.textContent = `v${boot.version || "1.1.26"}`;
       $("#private-pill").hidden = !state.privateMode;
       applyTheme(state.settings.Theme || "kaidy");
 
