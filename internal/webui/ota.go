@@ -125,9 +125,46 @@ func shortSHA(sha string) string {
 	return sha
 }
 
+func isOTAMetaStaleForBuild(m *otaMeta) bool {
+	if m == nil {
+		return false
+	}
+	bt := strings.TrimSpace(BuiltinBuildTime)
+	if bt == "" {
+		return false
+	}
+	buildT, err := time.Parse(time.RFC3339, bt)
+	if err != nil {
+		return false
+	}
+	ref := strings.TrimSpace(m.Date)
+	if ref == "" {
+		ref = strings.TrimSpace(m.AppliedAt)
+	}
+	metaT, err := time.Parse(time.RFC3339, ref)
+	if err != nil {
+		return false
+	}
+	return buildT.After(metaT.Add(2 * time.Minute))
+}
+
+func pruneStaleOTAOverlay(dir string) {
+	if dir == "" {
+		return
+	}
+	m, err := loadOTAMeta(dir)
+	if err != nil {
+		return
+	}
+	if isOTAMetaStaleForBuild(m) {
+		_ = os.RemoveAll(dir)
+	}
+}
+
 func (s *Server) serveOTAOverlay(w http.ResponseWriter, r *http.Request, fallback http.Handler) {
 	dir := otaAssetsDir()
 	if dir != "" {
+		pruneStaleOTAOverlay(dir)
 		clean := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
 		if clean == "" {
 			clean = "index.html"
@@ -154,6 +191,7 @@ func (s *Server) buildOTAStatus() otaStatus {
 		AppVersion: s.backend.Version(),
 	}
 	dir := otaAssetsDir()
+	pruneStaleOTAOverlay(dir)
 	if m, err := loadOTAMeta(dir); err == nil && strings.TrimSpace(m.Commit) != "" {
 		if _, statErr := os.Stat(filepath.Join(dir, "index.html")); statErr == nil {
 			st.Active = true

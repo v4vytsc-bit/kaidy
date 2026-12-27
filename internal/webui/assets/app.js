@@ -19,6 +19,8 @@
     sourcesBusy: false,
     ota: null,
     otaBusy: false,
+    apkBusy: false,
+    apkProgress: null,
     showAddSource: false,
     sourceFormType: "web",
     sourceProbeBusy: false,
@@ -2554,25 +2556,57 @@
     });
   }
 
+  function otaBannerKey(o) {
+    if (!o) return "";
+    if (o.apkUpdateAvailable && o.apkLatestVersion) return `apk:${o.apkLatestVersion}`;
+    if (o.updateAvailable && o.latestCommit) return `ui:${o.latestCommit}`;
+    return "";
+  }
+
+  function formatBytesShort(bytes) {
+    const n = Number(bytes || 0);
+    if (!n || n <= 0) return "";
+    if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+    if (n >= 1024) return `${Math.round(n / 1024)} KB`;
+    return `${n} B`;
+  }
+
   function renderUpdateBanner() {
     const banner = $("#update-banner");
     const msgEl = $("#update-banner-msg");
+    const bannerBtn = $("#update-banner-apply");
     const o = state.ota;
-    const hasUpdate = !!(o && o.updateAvailable && o.latestCommit);
+    const hasAPK = !!(o && o.apkSupported && o.apkUpdateAvailable && o.apkLatestVersion);
+    const hasUI = !!(o && o.updateAvailable && o.latestCommit);
+    const hasUpdate = hasAPK || hasUI;
 
     document.querySelectorAll('.nav-pill[data-view="settings"], .dock-btn[data-view="settings"]').forEach((el) => {
       el.classList.toggle("has-update", hasUpdate);
     });
 
     if (!banner || !msgEl) return;
-    let dismissedSha = "";
-    try { dismissedSha = localStorage.getItem("kaidy-ota-dismissed") || ""; } catch {}
-    if (!hasUpdate || dismissedSha === o.latestCommit) {
+    const key = otaBannerKey(o);
+    let dismissedKey = "";
+    try { dismissedKey = localStorage.getItem("kaidy-ota-dismissed") || ""; } catch {}
+    if (!hasUpdate || (key && dismissedKey === key)) {
       banner.hidden = true;
       return;
     }
-    const shortMsg = o.latestMessage ? ` — ${o.latestMessage}` : "";
-    msgEl.textContent = `New Kaidy update available (${o.latestShort})${shortMsg}`;
+    if (hasAPK) {
+      const sizeStr = o.apkSizeBytes ? ` · ${formatBytesShort(o.apkSizeBytes)}` : "";
+      msgEl.textContent = `New App Update v${o.apkLatestVersion} available (Core engine + UI${sizeStr})`;
+      if (bannerBtn && !state.apkBusy) {
+        bannerBtn.disabled = false;
+        bannerBtn.textContent = `⬇ Install v${o.apkLatestVersion}`;
+      }
+    } else {
+      const shortMsg = o.latestMessage ? ` — ${o.latestMessage}` : "";
+      msgEl.textContent = `New UI Hot Update available (${o.latestShort})${shortMsg}`;
+      if (bannerBtn && !state.otaBusy) {
+        bannerBtn.disabled = false;
+        bannerBtn.textContent = "⚡ Update Now";
+      }
+    }
     banner.hidden = false;
   }
 
@@ -2583,7 +2617,7 @@
   }
 
   async function applyHotUpdateNow() {
-    if (state.otaBusy) return;
+    if (state.otaBusy || state.apkBusy) return;
     state.otaBusy = true;
     renderUpdatesPanel();
     const bannerBtn = $("#update-banner-apply");
@@ -2591,21 +2625,65 @@
       bannerBtn.disabled = true;
       bannerBtn.textContent = "Updating…";
     }
-    showToast("Downloading hot update…");
+    showToast("Downloading UI hot update…");
     try {
       const res = await api("/api/ota/apply", { method: "POST" });
       if (res && res.ota) state.ota = res.ota;
       try { localStorage.removeItem("kaidy-ota-dismissed"); } catch {}
-      showToast((res && res.notice) || "Hot update applied — reloading…");
+      showToast((res && res.notice) || "UI hot update applied — reloading…");
       const tag = (res && res.ota && res.ota.currentShort) || Date.now();
       setTimeout(() => { reloadFreshUI(tag); }, 650);
     } catch (err) {
       showToast(`Hot update failed: ${err.message}`);
       state.otaBusy = false;
-      if (bannerBtn) {
-        bannerBtn.disabled = false;
-        bannerBtn.textContent = "⚡ Update Now";
-      }
+      renderUpdateBanner();
+      renderUpdatesPanel();
+    }
+  }
+
+  async function installAPKUpdateNow() {
+    if (state.apkBusy || state.otaBusy) return;
+    state.apkBusy = true;
+    state.apkProgress = { downloading: true, percent: 0, phase: "Checking latest APK…" };
+    renderUpdatesPanel();
+    const bannerBtn = $("#update-banner-apply");
+    if (bannerBtn) {
+      bannerBtn.disabled = true;
+      bannerBtn.textContent = "Downloading…";
+    }
+    showToast("Downloading Kaidy APK update…");
+
+    const pollTimer = setInterval(async () => {
+      try {
+        const pr = await api("/api/ota/apk/progress");
+        if (pr && pr.progress) {
+          state.apkProgress = pr.progress;
+          if (bannerBtn && state.apkBusy) {
+            const pct = pr.progress.percent > 0 ? ` ${pr.progress.percent}%` : "";
+            bannerBtn.textContent = `Downloading${pct}…`;
+          }
+          renderUpdatesPanel();
+        }
+      } catch {}
+    }, 320);
+
+    try {
+      const res = await api("/api/ota/apk/install", { method: "POST" });
+      clearInterval(pollTimer);
+      state.apkProgress = {
+        downloading: false,
+        percent: 100,
+        phase: (res && res.notice) || "Opening Android installer…",
+      };
+      try { localStorage.removeItem("kaidy-ota-dismissed"); } catch {}
+      showToast((res && res.notice) || "Opening Android installer…");
+    } catch (err) {
+      clearInterval(pollTimer);
+      state.apkProgress = { downloading: false, percent: 0, phase: "", error: err.message };
+      showToast(`APK update failed: ${err.message}`);
+    } finally {
+      state.apkBusy = false;
+      renderUpdateBanner();
       renderUpdatesPanel();
     }
   }
@@ -2614,7 +2692,8 @@
     const panel = $("#updates-panel");
     if (!panel) return;
     const o = state.ota || { appVersion: "", active: false, checked: false, updateAvailable: false };
-    const dis = state.otaBusy ? "disabled" : "";
+    const busy = state.otaBusy || state.apkBusy;
+    const dis = busy ? "disabled" : "";
     const statusBadge = o.active
       ? `<span class="status-badge ok">Hot Update · ${esc(o.currentShort || "active")}</span>`
       : `<span class="status-badge muted">Built-in UI${o.appVersion ? ` · v${esc(o.appVersion)}` : ""}</span>`;
@@ -2622,16 +2701,70 @@
     let detailLine = "Instantly pull the latest UI, animations, player controls, and theme fixes directly in-app without downloading or reinstalling an APK.";
     if (o.checked && o.latestShort) {
       detailLine = o.updateAvailable
-        ? `Update ready: <strong>${esc(o.latestShort)}</strong> — ${esc(o.latestMessage || "Latest UI improvements")}`
+        ? `UI update ready: <strong>${esc(o.latestShort)}</strong> — ${esc(o.latestMessage || "Latest UI improvements")}`
         : `You are on the latest UI build (<strong>${esc(o.latestShort)}</strong>${o.latestMessage ? ` — ${esc(o.latestMessage)}` : ""}).`;
     } else if (o.active && o.currentMessage) {
       detailLine = `Active hot update: <strong>${esc(o.currentShort)}</strong> — ${esc(o.currentMessage)}`;
     }
 
+    let apkSectionHTML = "";
+    if (o.apkSupported) {
+      const apkBadge = o.apkUpdateAvailable && o.apkLatestVersion
+        ? `<span class="status-badge ok">v${esc(o.apkLatestVersion)} Available</span>`
+        : `<span class="status-badge muted">App v${esc(o.appVersion || "1.3.4")}${o.checked && o.apkLatestVersion ? " · Up to date" : ""}</span>`;
+      const sizeTxt = o.apkSizeBytes ? ` (${formatBytesShort(o.apkSizeBytes)})` : "";
+      let apkDetail = "Installs full core engine, DNS, provider, and Android updates in-place (when Hot Update alone isn't enough) — keeps all logins and history.";
+      if (o.apkUpdateAvailable && o.apkLatestVersion) {
+        apkDetail = `New core app update <strong>v${esc(o.apkLatestVersion)}</strong>${sizeTxt} is ready — downloads inside Kaidy and updates in-place without uninstalling.`;
+      } else if (o.checked && o.apkLatestVersion) {
+        apkDetail = `Your Android app (<strong>v${esc(o.appVersion || o.apkLatestVersion)}</strong>) is up to date with the latest release.`;
+      }
+      const p = state.apkProgress;
+      let progressHTML = "";
+      if (state.apkBusy || (p && (p.percent > 0 || p.error))) {
+        const pct = Math.max(0, Math.min(100, Number((p && p.percent) || 0)));
+        const dlInfo = p && p.totalBytes > 0
+          ? `${formatBytesShort(p.downloadedBytes)} / ${formatBytesShort(p.totalBytes)} (${pct}%)`
+          : (pct > 0 ? `${pct}%` : "");
+        const phaseTxt = (p && p.error) ? `Error: ${p.error}` : ((p && p.phase) || "Preparing download…");
+        progressHTML = `
+          <div class="apk-progress-wrap">
+            <div class="apk-progress-meta">
+              <span class="${p && p.error ? "err-text" : "muted small"}">${esc(phaseTxt)}</span>
+              <span class="muted small">${esc(dlInfo)}</span>
+            </div>
+            ${!(p && p.error) ? `<div class="apk-progress-track"><div class="apk-progress-fill" style="width:${pct}%"></div></div>` : ""}
+          </div>
+        `;
+      }
+      const apkBtnLabel = state.apkBusy
+        ? `Downloading${p && p.percent > 0 ? ` ${p.percent}%` : ""}…`
+        : (o.apkUpdateAvailable && o.apkLatestVersion
+          ? `⬇ Install App Update v${esc(o.apkLatestVersion)}`
+          : "⬇ Download & Install Latest APK");
+
+      apkSectionHTML = `
+        <div class="updates-divider"></div>
+        <div class="tracker-head">
+          <div>
+            <h3>Core App Update (In-App APK)</h3>
+            <p class="muted small">${apkDetail}</p>
+          </div>
+          <div class="tracker-head-actions">
+            ${apkBadge}
+          </div>
+        </div>
+        ${progressHTML}
+        <div class="tracker-acct-actions" style="margin-top:0.7rem">
+          <button class="tb-btn ${o.apkUpdateAvailable ? "accent" : ""}" id="apk-install-btn" type="button" ${dis}>${apkBtnLabel}</button>
+        </div>
+      `;
+    }
+
     panel.innerHTML = `
       <div class="tracker-head">
         <div>
-          <h2>Instant App Updates (No APK Needed)</h2>
+          <h2>App Updates (UI Hot Update${o.apkSupported ? " + APK" : ""})</h2>
           <p class="muted small">${detailLine}</p>
         </div>
         <div class="tracker-head-actions">
@@ -2639,11 +2772,12 @@
         </div>
       </div>
       <div class="tracker-acct-actions" style="margin-top:0.75rem">
-        <button class="tb-btn" id="ota-check-btn" type="button" ${dis}>${state.otaBusy ? "Working…" : "↻ Check for Updates"}</button>
-        <button class="tb-btn accent" id="ota-apply-btn" type="button" ${dis}>⚡ ${o.updateAvailable ? "Install Hot Update" : "Update UI Now (No APK)"}</button>
+        <button class="tb-btn" id="ota-check-btn" type="button" ${dis}>${busy ? "Working…" : "↻ Check for Updates"}</button>
+        <button class="tb-btn ${o.apkUpdateAvailable ? "" : "accent"}" id="ota-apply-btn" type="button" ${dis}>⚡ ${o.updateAvailable ? "Install UI Hot Update" : "Update UI Now (No APK)"}</button>
         ${o.active ? `<button class="tb-btn danger-outline" id="ota-reset-btn" type="button" ${dis}>↺ Reset to Built-in</button>` : ""}
       </div>
-      ${state.isAndroid ? `<p class="muted small" style="margin-top:0.65rem">For core engine/provider updates, APKs from Releases (v1.3.0+) now use a permanent signing key and install right over your existing app without uninstalling.</p>` : ""}
+      ${apkSectionHTML}
+      ${state.isAndroid && !o.apkSupported ? `<p class="muted small" style="margin-top:0.65rem">For core engine/provider updates, APKs from Releases (v1.3.0+) use a permanent signing key and install right over your existing app without uninstalling.</p>` : ""}
     `;
 
     const checkBtn = $("#ota-check-btn");
@@ -2655,9 +2789,13 @@
           const res = await api("/api/ota/status?check=1");
           if (res && res.ota) state.ota = res.ota;
           renderUpdateBanner();
-          showToast(state.ota && state.ota.updateAvailable
-            ? `Hot update available (${state.ota.latestShort})`
-            : "Already on latest UI build");
+          if (state.ota && state.ota.apkSupported && state.ota.apkUpdateAvailable) {
+            showToast(`App APK update v${state.ota.apkLatestVersion} available`);
+          } else if (state.ota && state.ota.updateAvailable) {
+            showToast(`UI hot update available (${state.ota.latestShort})`);
+          } else {
+            showToast("Already on latest app & UI build");
+          }
         } catch (err) {
           showToast(`Update check failed: ${err.message}`);
         } finally {
@@ -2670,6 +2808,11 @@
     const applyBtn = $("#ota-apply-btn");
     if (applyBtn) {
       applyBtn.onclick = () => applyHotUpdateNow();
+    }
+
+    const apkBtn = $("#apk-install-btn");
+    if (apkBtn) {
+      apkBtn.onclick = () => installAPKUpdateNow();
     }
 
     const resetBtn = $("#ota-reset-btn");
@@ -3124,12 +3267,21 @@
     window.addEventListener("resize", () => requestAnimationFrame(syncNavIndicators), { passive: true });
 
     const bannerApply = $("#update-banner-apply");
-    if (bannerApply) bannerApply.onclick = () => applyHotUpdateNow();
+    if (bannerApply) {
+      bannerApply.onclick = () => {
+        if (state.ota && state.ota.apkSupported && state.ota.apkUpdateAvailable) {
+          installAPKUpdateNow();
+        } else {
+          applyHotUpdateNow();
+        }
+      };
+    }
     const bannerDismiss = $("#update-banner-dismiss");
     if (bannerDismiss) {
       bannerDismiss.onclick = () => {
-        if (state.ota && state.ota.latestCommit) {
-          try { localStorage.setItem("kaidy-ota-dismissed", state.ota.latestCommit); } catch {}
+        const key = otaBannerKey(state.ota);
+        if (key) {
+          try { localStorage.setItem("kaidy-ota-dismissed", key); } catch {}
         }
         const b = $("#update-banner");
         if (b) b.hidden = true;
