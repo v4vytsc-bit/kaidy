@@ -171,6 +171,13 @@
     document.querySelectorAll(".swatch").forEach((s) => s.classList.toggle("selected", s.dataset.theme === t.name));
   }
 
+  function setMobileDockHidden(hidden) {
+    const dock = $(".mobile-dock");
+    if (!dock) return;
+    dock.classList.toggle("dock-hidden", !!hidden);
+    document.body.classList.toggle("dock-is-hidden", !!hidden);
+  }
+
   function switchView(next) {
     if (state.view !== next && next === "watch") state.prevView = state.view;
     if (state.view === "watch" && next !== "watch") {
@@ -179,6 +186,7 @@
     state.view = next;
     document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${next}`));
     document.querySelectorAll(".nav-pill, .dock-btn").forEach((b) => b.classList.toggle("active", b.dataset.view === next));
+    setMobileDockHidden(next === "watch");
     if (next === "library") loadLibrary();
     if (next === "downloads") startDownloadPolling();
     else stopDownloadPolling();
@@ -2200,6 +2208,41 @@
         if (idx >= 0 && idx < eps.length - 1) loadEpisodeStream(eps[idx + 1].Number);
       }
     };
+
+    // Auto-hide mobile bottom bar while watching or scrolling down when browsing;
+    // smoothly reveal it again on upward scroll or near top.
+    let lastScrollY = window.scrollY || 0;
+    let scrollTicking = false;
+    window.addEventListener("scroll", () => {
+      if (scrollTicking) return;
+      scrollTicking = true;
+      requestAnimationFrame(() => {
+        scrollTicking = false;
+        const y = window.scrollY || 0;
+        if (state.view === "watch") {
+          setMobileDockHidden(true);
+          lastScrollY = y;
+          return;
+        }
+        const delta = y - lastScrollY;
+        if (y <= 32) {
+          setMobileDockHidden(false);
+        } else if (delta >= 14 && y > 48) {
+          setMobileDockHidden(true);
+        } else if (delta <= -10) {
+          setMobileDockHidden(false);
+        }
+        lastScrollY = y;
+      });
+    }, { passive: true });
+
+    document.addEventListener("focusin", (e) => {
+      const tag = e.target && e.target.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA") setMobileDockHidden(true);
+    });
+    document.addEventListener("focusout", () => {
+      if (state.view !== "watch" && (window.scrollY || 0) <= 48) setMobileDockHidden(false);
+    });
   }
 
   function renderHomeSkeletons() {
