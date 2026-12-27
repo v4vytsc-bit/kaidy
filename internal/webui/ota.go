@@ -135,13 +135,17 @@ func (s *Server) serveOTAOverlay(w http.ResponseWriter, r *http.Request, fallbac
 		if isOTAAllowedPath(clean) {
 			diskPath := filepath.Join(dir, filepath.FromSlash(clean))
 			if info, err := os.Stat(diskPath); err == nil && !info.IsDir() && info.Size() > 0 {
-				w.Header().Set("Cache-Control", "no-store")
+				w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+				w.Header().Set("Pragma", "no-cache")
+				w.Header().Set("Expires", "0")
 				http.ServeFile(w, r, diskPath)
 				return
 			}
 		}
 	}
-	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+	w.Header().Set("Pragma", "no-cache")
+	w.Header().Set("Expires", "0")
 	fallback.ServeHTTP(w, r)
 }
 
@@ -170,6 +174,8 @@ func (s *Server) fetchLatestOTACommit(ctx context.Context) (sha, message, date s
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "Kaidy-OTA-Updater")
+	req.Header.Set("Cache-Control", "no-cache")
+	req.Header.Set("Pragma", "no-cache")
 
 	client := s.proxy.client
 	if client == nil {

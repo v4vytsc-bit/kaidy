@@ -2576,6 +2576,12 @@
     banner.hidden = false;
   }
 
+  function reloadFreshUI(tag) {
+    const u = new URL(window.location.href);
+    u.searchParams.set("ota", String(tag || Date.now()));
+    window.location.replace(u.toString());
+  }
+
   async function applyHotUpdateNow() {
     if (state.otaBusy) return;
     state.otaBusy = true;
@@ -2591,7 +2597,8 @@
       if (res && res.ota) state.ota = res.ota;
       try { localStorage.removeItem("kaidy-ota-dismissed"); } catch {}
       showToast((res && res.notice) || "Hot update applied — reloading…");
-      setTimeout(() => { window.location.reload(); }, 650);
+      const tag = (res && res.ota && res.ota.currentShort) || Date.now();
+      setTimeout(() => { reloadFreshUI(tag); }, 650);
     } catch (err) {
       showToast(`Hot update failed: ${err.message}`);
       state.otaBusy = false;
@@ -2674,7 +2681,7 @@
           const res = await api("/api/ota/reset", { method: "POST" });
           if (res && res.ota) state.ota = res.ota;
           showToast((res && res.notice) || "Reverted to built-in UI — reloading…");
-          setTimeout(() => { window.location.reload(); }, 650);
+          setTimeout(() => { reloadFreshUI("reset-" + Date.now()); }, 650);
         } catch (err) {
           showToast(`Reset failed: ${err.message}`);
           state.otaBusy = false;
@@ -3380,8 +3387,15 @@
       state.privateMode = !!boot.privateMode;
       state.isAndroid = !!boot.isAndroid;
       document.documentElement.dataset.android = state.isAndroid ? "true" : "false";
+      try {
+        const curURL = new URL(window.location.href);
+        if (curURL.searchParams.has("ota")) {
+          curURL.searchParams.delete("ota");
+          window.history.replaceState(null, "", curURL.pathname + curURL.search + curURL.hash);
+        }
+      } catch {}
       const verEl = $("#ver-pill");
-      if (verEl) verEl.textContent = `v${boot.version || "1.1.27"}`;
+      if (verEl) verEl.textContent = boot.version ? `v${boot.version}` : "";
       $("#private-pill").hidden = !state.privateMode;
       applyTheme(state.settings.Theme || "kaidy");
 
