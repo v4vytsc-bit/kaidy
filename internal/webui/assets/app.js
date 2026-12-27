@@ -22,6 +22,8 @@
     homeSourceLabel: "",
     ota: null,
     otaBusy: false,
+    otaLastCheckAt: 0,
+    otaCheckInFlight: false,
     apkBusy: false,
     apkProgress: null,
     showAddSource: false,
@@ -338,6 +340,7 @@
     if (next === "downloads") startDownloadPolling();
     else stopDownloadPolling();
     if (next === "settings") renderSettings();
+    if (next !== "watch") maybeShowUpdatePopup();
 
     const targetY = typeof opts.scrollY === "number"
       ? opts.scrollY
@@ -346,7 +349,12 @@
   }
 
   function navigateBack() {
-    // 0. Close Edit Library modal first if open.
+    // 0. Close Update Popup or Edit Library modal first if open.
+    const updModal = $("#update-popup-modal");
+    if (updModal && !updModal.hidden) {
+      dismissUpdatePopup();
+      return "handled";
+    }
     const modal = $("#entry-modal");
     if (modal && !modal.hidden) {
       closeEntryEditor();
@@ -2131,16 +2139,8 @@
         } catch {}
       }
 
-      // Silently check for UI hot-updates after initial render so users are notified automatically.
-      setTimeout(() => {
-        api("/api/ota/status?check=1").then((res) => {
-          if (res && res.ota) {
-            state.ota = res.ota;
-            renderUpdateBanner();
-            if (state.view === "settings") renderUpdatesPanel();
-          }
-        }).catch(() => {});
-      }, 2200);
+      // Trigger a follow-up check after bootstrap completes if initial check hasn't resolved yet.
+      setTimeout(() => silentCheckForUpdates(false), 2200);
     } catch {}
   }
 
@@ -2840,6 +2840,79 @@
     return `${n} B`;
   }
 
+  function dismissUpdatePopup() {
+    const modal = $("#update-popup-modal");
+    if (modal) modal.hidden = true;
+    const key = otaBannerKey(state.ota);
+    if (key) {
+      try { localStorage.setItem("kaidy-ota-popup-dismissed", key); } catch {}
+    }
+  }
+
+  function maybeShowUpdatePopup() {
+    const modal = $("#update-popup-modal");
+    if (!modal || state.view === "watch" || state.otaBusy || state.apkBusy) return;
+    const o = state.ota;
+    const hasAPK = !!(o && o.apkSupported && o.apkUpdateAvailable && o.apkLatestVersion);
+    const hasUI = !!(o && o.updateAvailable && o.latestCommit);
+    if (!hasAPK && !hasUI) {
+      modal.hidden = true;
+      return;
+    }
+    const key = otaBannerKey(o);
+    let dismissedBanner = "";
+    let dismissedPopup = "";
+    try {
+      dismissedBanner = localStorage.getItem("kaidy-ota-dismissed") || "";
+      dismissedPopup = localStorage.getItem("kaidy-ota-popup-dismissed") || "";
+    } catch {}
+    if (key && (dismissedBanner === key || dismissedPopup === key)) return;
+
+    const badgeEl = $("#update-popup-badge");
+    const titleEl = $("#update-popup-title");
+    const descEl = $("#update-popup-desc");
+    const applyBtn = $("#update-popup-apply");
+    if (hasAPK) {
+      const sizeStr = o.apkSizeBytes ? ` (${formatBytesShort(o.apkSizeBytes)})` : "";
+      if (badgeEl) badgeEl.textContent = "APP UPDATE";
+      if (titleEl) titleEl.textContent = `Kaidy v${o.apkLatestVersion} Available`;
+      if (descEl) descEl.textContent = `A new signed Android APK update${sizeStr} is ready to download and install in-place without uninstalling.`;
+      if (applyBtn) {
+        applyBtn.disabled = false;
+        applyBtn.textContent = `⬇ Install v${o.apkLatestVersion}`;
+      }
+    } else {
+      if (badgeEl) badgeEl.textContent = "INSTANT UI UPDATE";
+      if (titleEl) titleEl.textContent = `New UI Update (${o.latestShort || "latest"})`;
+      if (descEl) descEl.textContent = o.latestMessage
+        ? `${o.latestMessage} — applies in seconds without downloading an APK.`
+        : "A newer Kaidy UI build is ready and applies instantly without an APK.";
+      if (applyBtn) {
+        applyBtn.disabled = false;
+        applyBtn.textContent = "⚡ Update UI Now";
+      }
+    }
+    modal.hidden = false;
+  }
+
+  function silentCheckForUpdates(force = false) {
+    if (state.otaCheckInFlight || state.otaBusy || state.apkBusy) return;
+    const now = Date.now();
+    if (!force && state.otaLastCheckAt && (now - state.otaLastCheckAt) < 45000) return;
+    state.otaCheckInFlight = true;
+    state.otaLastCheckAt = now;
+    api("/api/ota/status?check=1").then((res) => {
+      if (res && res.ota) {
+        state.ota = res.ota;
+        renderUpdateBanner();
+        maybeShowUpdatePopup();
+        if (state.view === "settings") renderUpdatesPanel();
+      }
+    }).catch(() => {}).finally(() => {
+      state.otaCheckInFlight = false;
+    });
+  }
+
   function renderUpdateBanner() {
     const banner = $("#update-banner");
     const msgEl = $("#update-banner-msg");
@@ -2901,6 +2974,7 @@
       try { localStorage.removeItem("kaidy-ota-dismissed"); } catch {}
       showToast((res && res.notice) || "UI hot update applied — reloading…");
       const tag = (res && res.ota && res.ota.currentShort) || Date.now();
+      try { localStorage.removeItem("kaidy-ota-popup-dismissed"); } catch {}
       setTimeout(() => { reloadFreshUI(tag); }, 650);
     } catch (err) {
       showToast(`Hot update failed: ${err.message}`);
@@ -3677,12 +3751,45 @@
       bannerDismiss.onclick = () => {
         const key = otaBannerKey(state.ota);
         if (key) {
-          try { localStorage.setItem("kaidy-ota-dismissed", key); } catch {}
+          try {
+            localStorage.setItem("kaidy-ota-dismissed", key);
+            localStorage.setItem("kaidy-ota-popup-dismissed", key);
+          } catch {}
         }
         const b = $("#update-banner");
         if (b) b.hidden = true;
+        const m = $("#update-popup-modal");
+        if (m) m.hidden = true;
       };
     }
+
+    const updModal = $("#update-popup-modal");
+    if (updModal) {
+      updModal.onclick = (e) => { if (e.target === updModal) dismissUpdatePopup(); };
+      const closeBtn = $("#update-popup-close");
+      if (closeBtn) closeBtn.onclick = () => dismissUpdatePopup();
+      const laterBtn = $("#update-popup-later");
+      if (laterBtn) laterBtn.onclick = () => dismissUpdatePopup();
+      const applyBtn = $("#update-popup-apply");
+      if (applyBtn) {
+        applyBtn.onclick = () => {
+          updModal.hidden = true;
+          if (state.ota && state.ota.apkSupported && state.ota.apkUpdateAvailable) {
+            installAPKUpdateNow();
+          } else {
+            applyHotUpdateNow();
+          }
+        };
+      }
+    }
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") silentCheckForUpdates(false);
+    });
+    window.addEventListener("focus", () => silentCheckForUpdates(false));
+    setInterval(() => {
+      if (document.visibilityState === "visible") silentCheckForUpdates(false);
+    }, 10 * 60 * 1000);
     $("#download-ep-btn").onclick = async () => {
       const a = state.watch.anime;
       if (!a) return;
@@ -3926,6 +4033,9 @@
     } catch {}
     if (!paintedCached) renderHomeSkeletons();
 
+    // Check for UI/APK updates independently of /api/home so slow sources never delay update popups.
+    setTimeout(() => silentCheckForUpdates(true), 1200);
+
     try {
       const [boot, home] = await Promise.all([api("/api/bootstrap"), api("/api/home")]);
       state.settings = boot.settings || {};
@@ -3983,16 +4093,8 @@
         } catch {}
       }
 
-      // Silently check for UI hot-updates after initial render so users are notified automatically.
-      setTimeout(() => {
-        api("/api/ota/status?check=1").then((res) => {
-          if (res && res.ota) {
-            state.ota = res.ota;
-            renderUpdateBanner();
-            if (state.view === "settings") renderUpdatesPanel();
-          }
-        }).catch(() => {});
-      }, 2200);
+      // Trigger a follow-up check after bootstrap completes if initial check hasn't resolved yet.
+      setTimeout(() => silentCheckForUpdates(false), 2200);
     } catch (err) {
       showToast(`Bootstrap error: ${err.message}`);
     }

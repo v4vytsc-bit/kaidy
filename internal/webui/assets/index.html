@@ -338,6 +338,24 @@
     </div>
   </div>
 
+  <!-- UPDATE AVAILABLE POPUP MODAL -->
+  <div class="modal-backdrop" id="update-popup-modal" hidden>
+    <div class="modal-card update-popup-card" role="dialog" aria-modal="true" aria-labelledby="update-popup-title">
+      <div class="modal-head">
+        <div>
+          <span class="update-popup-badge" id="update-popup-badge">NEW UPDATE</span>
+          <h3 id="update-popup-title">Update Available</h3>
+        </div>
+        <button class="chip-btn" id="update-popup-close" type="button" aria-label="Close">✕</button>
+      </div>
+      <p class="update-popup-desc" id="update-popup-desc">A newer version of Kaidy is ready to install.</p>
+      <div class="modal-foot update-popup-foot">
+        <button class="tb-btn" id="update-popup-later" type="button">Later</button>
+        <button class="cta-btn" id="update-popup-apply" type="button">⚡ Update Now</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toast" hidden></div>
 
   <script src="./app.js"></script>
