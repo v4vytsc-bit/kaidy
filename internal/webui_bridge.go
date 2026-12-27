@@ -31,7 +31,11 @@ func RunWebUI(ctx context.Context, config *KaidyConfig, configPath string, user 
 
 	// Pre-warm AniList/MAL library & Trending feed asynchronously while the window opens
 	// so startup is instantaneous instead of blocking before the HTTP server binds.
+	SetGlobalUser(user)
 	go func() {
+		if UsesRemoteTracking(config) {
+			_ = LoadTokenForConfiguredTracking(config, user)
+		}
 		if err := InitializeUserAnimeList(config, user); err != nil {
 			Log("Warning initializing anime list for Web UI: " + err.Error())
 		}
@@ -611,6 +615,97 @@ func (b *webUIBridge) UpdateTrackerConfig(ctx context.Context, req webui.Tracker
 	return b.buildTrackerStatusLocked(), notice, nil
 }
 
+func (b *webUIBridge) ContinueWatching(lib tui.LibrarySnapshot) []tui.AnimeItem {
+	out := make([]tui.AnimeItem, 0, len(lib.Watching)+len(lib.Rewatching)+8)
+	seenID := make(map[int]struct{})
+	seenTitle := make(map[string]struct{})
+	skipID := make(map[int]struct{})
+
+	for _, item := range lib.Completed {
+		if item.AnilistID > 0 {
+			skipID[item.AnilistID] = struct{}{}
+		}
+	}
+	for _, item := range lib.Dropped {
+		if item.AnilistID > 0 {
+			skipID[item.AnilistID] = struct{}{}
+		}
+	}
+
+	addItem := func(item tui.AnimeItem) {
+		if item.AnilistID > 0 {
+			if _, ok := seenID[item.AnilistID]; ok {
+				return
+			}
+			seenID[item.AnilistID] = struct{}{}
+		}
+		norm := strings.ToLower(strings.TrimSpace(item.DisplayTitle()))
+		if norm != "" {
+			if _, ok := seenTitle[norm]; ok {
+				return
+			}
+			seenTitle[norm] = struct{}{}
+		}
+		out = append(out, item)
+	}
+
+	for _, item := range lib.Watching {
+		addItem(item)
+	}
+	for _, item := range lib.Rewatching {
+		addItem(item)
+	}
+
+	if b.config != nil && !IsPrivateSession() {
+		localList := BuildLocalAnimeList(b.config.StoragePath)
+		localSnap := b.snapshotFromAnimeList(localList)
+		for _, item := range localSnap.Watching {
+			if item.AnilistID > 0 {
+				if _, done := skipID[item.AnilistID]; done {
+					continue
+				}
+			}
+			addItem(item)
+		}
+	}
+
+	return out
+}
+
+func (b *webUIBridge) activateConnectedTrackerLocked(provider string) {
+	if b.config == nil {
+		return
+	}
+	cur := normalizeRemoteTracker(b.config.TrackingRemote)
+	next := cur
+	switch provider {
+	case "anilist":
+		switch cur {
+		case TrackingRemoteNone:
+			next = TrackingRemoteAniList
+		case TrackingRemoteMyAnimeList:
+			next = TrackingRemoteBoth
+		}
+	case "myanimelist":
+		switch cur {
+		case TrackingRemoteNone:
+			next = TrackingRemoteMyAnimeList
+		case TrackingRemoteAniList:
+			next = TrackingRemoteBoth
+		}
+	}
+	if next != cur || !b.config.TrackingConfigured {
+		b.config.TrackingLocal = true
+		b.config.TrackingRemote = next
+		b.config.TrackingConfigured = true
+		normalizeTrackingConfig(b.config)
+		if err := persistTrackingConfigAt(b.configPath, b.config); err != nil {
+			Log("Failed to persist activated tracker mode: " + err.Error())
+		}
+		SetGlobalConfig(b.config)
+	}
+}
+
 func (b *webUIBridge) ConnectTracker(ctx context.Context, req webui.TrackerConnectRequest) (webui.TrackerStatus, string, error) {
 	b.trackerMu.Lock()
 	defer b.trackerMu.Unlock()
@@ -631,6 +726,7 @@ func (b *webUIBridge) ConnectTracker(ctx context.Context, req webui.TrackerConne
 			b.user.Token = tok
 		}
 		b.userMu.Unlock()
+		b.activateConnectedTrackerLocked("anilist")
 		msg := "AniList connected."
 		if UsesAniListTracking(b.config) {
 			if err := b.refreshTrackerLibraryLocked(); err != nil {
@@ -660,6 +756,7 @@ func (b *webUIBridge) ConnectTracker(ctx context.Context, req webui.TrackerConne
 		if _, err := authenticateMyAnimeListWeb(ctx, b.config, myAnimeListTokenPath(b.config), req.Force, req.CallbackInput); err != nil {
 			return b.buildTrackerStatusLocked(), "", err
 		}
+		b.activateConnectedTrackerLocked("myanimelist")
 		msg := "MyAnimeList connected."
 		if UsesMyAnimeListTracking(b.config) {
 			if err := b.refreshTrackerLibraryLocked(); err != nil {

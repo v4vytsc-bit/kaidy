@@ -54,6 +54,10 @@ func ReauthenticateAniList(config *KaidyConfig, user *User, reason string) (stri
 		return "", fmt.Errorf("missing config for AniList reauthentication")
 	}
 
+	if config.WebUI || os.Getenv("KAIDY_ANDROID") == "1" {
+		return "", fmt.Errorf("AniList token invalid (%s) — reconnect AniList in Settings", reason)
+	}
+
 	tokenPath := anilistTokenPath(config)
 	if reason != "" {
 		KaidyOut(fmt.Sprintf("AniList sign-in required (%s). Opening browser...", reason))

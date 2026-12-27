@@ -1952,6 +1952,28 @@
     $("#ep-range-select").onchange = (e) => { state.watch.rangeIdx = Number(e.target.value); renderEpisodePanel(); };
     $("#ep-filter-input").oninput = () => renderEpisodePanel();
     $("#lib-filter-input").oninput = () => renderLibraryGrid();
+    const libSyncBtn = $("#lib-sync-btn");
+    if (libSyncBtn) {
+      libSyncBtn.onclick = async () => {
+        libSyncBtn.disabled = true;
+        libSyncBtn.textContent = "Syncing…";
+        try {
+          const res = await api("/api/tracker/sync", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "refresh" }),
+          });
+          if (res && res.result && res.result.status) state.tracker = res.result.status;
+          await refreshAfterTrackerChange();
+          showToast((res && res.notice) || "Library synced");
+        } catch (err) {
+          showToast(err.message || "Library sync failed");
+        } finally {
+          libSyncBtn.disabled = false;
+          libSyncBtn.textContent = "↻ Sync";
+        }
+      };
+    }
 
     $("#ep-prev-btn").onclick = () => {
       const eps = currentEpisodes();
@@ -2098,6 +2120,7 @@
         state.watch.markedCurrent = true;
         renderEpisodePanel();
         showToast(`Synced Ep ${state.watch.episode}`);
+        refreshAfterTrackerChange();
       } catch (err) {
         showToast(err.message);
       }
@@ -2150,7 +2173,9 @@
         skipBtn.hidden = true;
       }
 
-      if (!state.watch.markedCurrent && !state.privateMode && dur > 60 && (t / dur) >= 0.85 && state.watch.anime && state.watch.anime.AnilistID > 0) {
+      const markPct = Math.min(0.98, Math.max(0.5, (Number(state.settings.PercentageToMarkComplete) || 85) / 100));
+      const canTrack = state.watch.anime && (state.watch.anime.AnilistID > 0 || state.watch.anime.MalID > 0);
+      if (!state.watch.markedCurrent && !state.privateMode && dur > 60 && (t / dur) >= markPct && canTrack) {
         state.watch.markedCurrent = true;
         api("/api/progress", {
           method: "POST",
@@ -2160,7 +2185,10 @@
           state.watch.anime.Progress = Math.max(state.watch.anime.Progress || 0, state.watch.episode);
           renderEpisodePanel();
           showToast(`Auto-synced Ep ${state.watch.episode}`);
-        }).catch(() => {});
+          refreshAfterTrackerChange();
+        }).catch((err) => {
+          if (err && err.message) showToast(`Sync failed: ${err.message}`);
+        });
       }
     };
 

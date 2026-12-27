@@ -1456,7 +1456,18 @@ func (b *TUIBridge) UpdateProgress(ctx context.Context, item tui.AnimeItem, newP
 	if IsPrivateSession() {
 		return fmt.Errorf("private session (-nh): AniList/MAL updates are disabled")
 	}
-	if item.AnilistID <= 0 {
+	if item.AnilistID <= 0 && item.MalID > 0 {
+		if media, cover, err := lookupAniListMediaByMalID(item.MalID); err == nil && media.ID > 0 {
+			item.AnilistID = media.ID
+			if item.TotalEpisodes <= 0 && media.Episodes > 0 {
+				item.TotalEpisodes = media.Episodes
+			}
+			if item.CoverURL == "" {
+				item.CoverURL = cover
+			}
+		}
+	}
+	if item.AnilistID <= 0 && item.MalID <= 0 {
 		return fmt.Errorf("untracked anime cannot sync remote progress")
 	}
 	if newProgress < 0 {
@@ -1468,47 +1479,107 @@ func (b *TUIBridge) UpdateProgress(ctx context.Context, item tui.AnimeItem, newP
 
 	token := ""
 	if b.user != nil {
-		token = b.user.Token
+		b.userMu.RLock()
+		token = strings.TrimSpace(b.user.Token)
+		b.userMu.RUnlock()
+	}
+	if token == "" && b.config != nil && UsesAniListTracking(b.config) {
+		if stored, err := GetTokenFromFile(anilistTokenPath(b.config)); err == nil && strings.TrimSpace(stored) != "" {
+			token = strings.TrimSpace(stored)
+			if b.user != nil {
+				b.userMu.Lock()
+				b.user.Token = token
+				b.userMu.Unlock()
+			}
+		}
+	}
+
+	if b.config != nil && item.AnilistID > 0 {
+		historyFile := filepath.Join(os.ExpandEnv(b.config.StoragePath), "kaidy_history.txt")
+		provID := item.ProviderID
+		if provID == "" {
+			provID = fmt.Sprintf("al:%d", item.AnilistID)
+		}
+		_ = LocalUpdateAnime(historyFile, item.AnilistID, provID, newProgress, 0, 0, item.DisplayTitle(), item.ProviderName)
 	}
 
 	var onResult func(error)
 	if !IsPrivateSession() && UsesRemoteTracking(b.config) && b.user != nil && b.user.ListSync != nil {
 		cfgCopy := *b.config
+		b.userMu.RLock()
 		userCopy := User{
-			Token:    b.user.Token,
+			Token:    token,
 			Username: b.user.Username,
 			Id:       b.user.Id,
 			ListSync: b.user.ListSync,
 		}
+		b.userMu.RUnlock()
 		onResult = func(syncErr error) {
 			if syncErr == nil {
 				_ = RefreshUserAnimeList(&cfgCopy, &userCopy)
+			} else {
+				Log("Remote progress sync error: " + syncErr.Error())
 			}
 		}
 	}
-	QueueAnimeProgressExact(token, item.AnilistID, newProgress, onResult)
 
-	// Update in-memory list and ListSync cache immediately so UI reflects the change.
-	if b.user != nil {
+	if item.AnilistID > 0 {
+		QueueAnimeProgressExact(token, item.AnilistID, newProgress, onResult)
+	} else if item.MalID > 0 && UsesMyAnimeListTracking(b.config) {
+		if err := updateMyAnimeListProgress(b.config, item.MalID, newProgress); err != nil {
+			return err
+		}
+		if onResult != nil {
+			go onResult(nil)
+		}
+	}
+
+	if b.user != nil && item.AnilistID > 0 {
 		b.userMu.Lock()
 		list := b.user.AnimeList
 		if b.user.ListSync != nil {
 			list = b.user.ListSync.Current()
 		}
 		existing, err := FindAnimeByAnilistID(list, strconv.Itoa(item.AnilistID))
+		var updated Entry
 		if err == nil && existing != nil {
-			updated := *existing
+			updated = *existing
 			updated.Progress = newProgress
 			if item.TotalEpisodes > 0 && newProgress >= item.TotalEpisodes && strings.ToUpper(strings.TrimSpace(updated.Status)) != "COMPLETED" {
 				updated.Status = "COMPLETED"
 			} else if strings.ToUpper(strings.TrimSpace(updated.Status)) == "PLANNING" && newProgress > 0 {
 				updated.Status = "CURRENT"
 			}
-			UpsertEntryInAnimeList(&list, updated)
-			b.user.AnimeList = list
-			if b.user.ListSync != nil {
-				b.user.ListSync.Replace(list, false)
+		} else {
+			status := "CURRENT"
+			if item.TotalEpisodes > 0 && newProgress >= item.TotalEpisodes {
+				status = "COMPLETED"
 			}
+			titleEn := item.EnglishTitle
+			titleRo := item.RomajiTitle
+			if titleEn == "" && titleRo == "" {
+				titleEn = item.Title
+			}
+			updated = Entry{
+				Status:     status,
+				Progress:   newProgress,
+				CoverImage: item.CoverURL,
+				Media: Media{
+					ID:       item.AnilistID,
+					MalID:    item.MalID,
+					Episodes: item.TotalEpisodes,
+					Format:   item.Format,
+					Status:   item.Status,
+					IsAdult:  item.IsAdult,
+					Genres:   item.Genres,
+					Title:    AnimeTitle{English: titleEn, Romaji: titleRo},
+				},
+			}
+		}
+		UpsertEntryInAnimeList(&list, updated)
+		b.user.AnimeList = list
+		if b.user.ListSync != nil {
+			b.user.ListSync.Replace(list, false)
 		}
 		b.userMu.Unlock()
 		if b.libCh != nil {
@@ -1547,7 +1618,19 @@ func (b *TUIBridge) SaveTrackerEntry(ctx context.Context, upd tui.TrackerEntryUp
 	}
 	token := ""
 	if b.user != nil {
-		token = b.user.Token
+		b.userMu.RLock()
+		token = strings.TrimSpace(b.user.Token)
+		b.userMu.RUnlock()
+	}
+	if token == "" && b.config != nil && UsesAniListTracking(b.config) {
+		if stored, err := GetTokenFromFile(anilistTokenPath(b.config)); err == nil && strings.TrimSpace(stored) != "" {
+			token = strings.TrimSpace(stored)
+			if b.user != nil {
+				b.userMu.Lock()
+				b.user.Token = token
+				b.userMu.Unlock()
+			}
+		}
 	}
 
 	var existing *Entry

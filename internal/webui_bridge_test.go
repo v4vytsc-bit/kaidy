@@ -38,6 +38,7 @@ func TestWebUIBridgeTrackerLifecycle(t *testing.T) {
 		TrackingLocal:      true,
 		TrackingRemote:     TrackingRemoteAniList,
 		TrackingConfigured: true,
+		WebUI:              true,
 	}
 	SetGlobalConfig(cfg)
 	user := &User{ListSync: NewAnimeListSync(AnimeList{})}

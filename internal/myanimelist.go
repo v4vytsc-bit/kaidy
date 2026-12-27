@@ -575,6 +575,10 @@ func renewMyAnimeListAccessToken(config *KaidyConfig, tokenPath string, token *O
 		Log(fmt.Sprintf("Failed to refresh MyAnimeList token after %s: %v", reason, refreshErr))
 	}
 
+	if config != nil && (config.WebUI || os.Getenv("KAIDY_ANDROID") == "1") {
+		return "", fmt.Errorf("MyAnimeList session expired (%s) — reconnect MyAnimeList in Settings", reason)
+	}
+
 	KaidyOut("MyAnimeList sign-in required. Opening browser...")
 	Log(fmt.Sprintf("Starting MyAnimeList browser authentication after %s", reason))
 	clearStoredTokenFile(tokenPath)

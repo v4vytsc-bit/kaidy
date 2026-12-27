@@ -368,7 +368,11 @@ func main() {
 
 	// Get the token from the token file for the configured remote tracker.
 	if internal.UsesRemoteTracking(&userKaidyConfig) {
-		if err := internal.EnsureConfiguredTrackersReady(&userKaidyConfig, &user); err != nil {
+		if userKaidyConfig.WebUI {
+			if err := internal.LoadTokenForConfiguredTracking(&userKaidyConfig, &user); err != nil {
+				internal.Log("Non-blocking tracker token load for Web UI: " + err.Error())
+			}
+		} else if err := internal.EnsureConfiguredTrackersReady(&userKaidyConfig, &user); err != nil {
 			internal.Log("Error preparing trackers: " + err.Error())
 			internal.ExitKaidy(err)
 		}

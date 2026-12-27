@@ -228,11 +228,18 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 		spotlight = spotlight[:6]
 	}
 
+	continueWatching := lib.Watching
+	if cwProvider, ok := s.backend.(interface {
+		ContinueWatching(tui.LibrarySnapshot) []tui.AnimeItem
+	}); ok {
+		continueWatching = cwProvider.ContinueWatching(lib)
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		"sourceLabel":      recSource,
 		"spotlight":        spotlight,
 		"trending":         trending,
-		"continueWatching": lib.Watching,
+		"continueWatching": continueWatching,
 		"libraryCounts": map[string]int{
 			"watching":   len(lib.Watching),
 			"planning":   len(lib.Planning),

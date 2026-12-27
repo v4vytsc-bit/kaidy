@@ -160,7 +160,10 @@
     <section class="view" id="view-library">
       <div class="shelf-head wrap">
         <div class="pill-row" id="lib-cat-pills"></div>
-        <input class="inline-search" id="lib-filter-input" type="search" placeholder="Filter library..." />
+        <div class="shelf-actions">
+          <input class="inline-search" id="lib-filter-input" type="search" placeholder="Filter library..." />
+          <button class="chip-btn" id="lib-sync-btn" type="button" title="Refresh library from AniList / MyAnimeList">↻ Sync</button>
+        </div>
       </div>
       <div class="poster-grid wide" id="library-grid"></div>
     </section>
