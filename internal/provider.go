@@ -105,7 +105,8 @@ const providerIDSeparator = "::"
 
 // providerSearchTimeout bounds a single provider search inside the stacked
 // search so one slow provider cannot stall the whole lookup.
-const providerSearchTimeout = 25 * time.Second
+const providerSearchTimeout = 12 * time.Second
+const providerSearchGraceWindow = 2200 * time.Millisecond
 
 // providerResolveTimeout bounds one stacked episode-resolve pass so a hung
 // provider cannot stall playback forever; the old sequential walk had no
@@ -492,41 +493,80 @@ func searchProviderWithTimeout(provider Provider, query, mode string) ([]Selecti
 }
 
 func searchAnimeWithProviders(providerNames []string, query, mode string) ([]SelectionOption, []ProviderSearchError, error) {
-	// Fan out across providers concurrently; a slow provider no longer
-	// stalls the rest. Results are merged back in configured stack order so
-	// ranking and display stay deterministic.
+	// Fan out across providers concurrently with a short grace window once the
+	// first provider returns results so a slow/dead provider cannot stall the
+	// whole search for 12+ seconds. Results are merged back in configured stack
+	// order so ranking and display stay deterministic.
 	type providerResult struct {
 		index   int
 		options []SelectionOption
 		failure *ProviderSearchError
 	}
-	collected := make([]providerResult, len(providerNames))
-	var wg sync.WaitGroup
+	n := len(providerNames)
+	if n == 0 {
+		return []SelectionOption{}, nil, nil
+	}
+	ch := make(chan providerResult, n)
 	for i, providerName := range providerNames {
-		wg.Add(1)
 		go func(index int, name string) {
-			defer wg.Done()
 			provider, err := ProviderByName(name)
 			if err != nil {
-				collected[index] = providerResult{index: index, failure: &ProviderSearchError{Provider: name, Err: err.Error()}}
+				ch <- providerResult{index: index, failure: &ProviderSearchError{Provider: name, Err: err.Error()}}
 				return
 			}
 			options, err := searchProviderWithTimeout(provider, query, mode)
 			if err != nil {
 				Log(fmt.Sprintf("Provider %s search failed for %q: %v", name, query, err))
-				collected[index] = providerResult{index: index, failure: &ProviderSearchError{Provider: name, Err: err.Error()}}
+				ch <- providerResult{index: index, failure: &ProviderSearchError{Provider: name, Err: err.Error()}}
 				return
 			}
-			collected[index] = providerResult{index: index, options: options}
+			ch <- providerResult{index: index, options: options}
 		}(i, providerName)
 	}
-	wg.Wait()
+
+	collected := make([]providerResult, n)
+	received := make([]bool, n)
+	doneCount := 0
+	hasResults := false
+	var graceTimer *time.Timer
+	var graceCh <-chan time.Time
+	defer func() {
+		if graceTimer != nil {
+			graceTimer.Stop()
+		}
+	}()
+
+	hardTimer := time.NewTimer(providerSearchTimeout + 500*time.Millisecond)
+	defer hardTimer.Stop()
+
+	for doneCount < n {
+		select {
+		case res := <-ch:
+			collected[res.index] = res
+			received[res.index] = true
+			doneCount++
+			if !hasResults && len(res.options) > 0 {
+				hasResults = true
+				if doneCount < n {
+					graceTimer = time.NewTimer(providerSearchGraceWindow)
+					graceCh = graceTimer.C
+				}
+			}
+		case <-graceCh:
+			doneCount = n
+		case <-hardTimer.C:
+			doneCount = n
+		}
+	}
 
 	results := make([]SelectionOption, 0)
 	seen := make(map[string]struct{})
 	failures := make([]ProviderSearchError, 0)
-	for _, item := range collected {
-		providerName := providerNames[item.index]
+	for idx, item := range collected {
+		if !received[idx] {
+			continue
+		}
+		providerName := providerNames[idx]
 		if item.failure != nil {
 			failures = append(failures, *item.failure)
 			continue

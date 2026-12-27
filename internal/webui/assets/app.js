@@ -60,6 +60,7 @@
     searchError: "",
     searchSeq: 0,
     searchAbortCtrl: null,
+    searchCache: {},
     library: { Watching: [], Planning: [], Completed: [], Paused: [], Dropped: [], Rewatching: [] },
     libCat: "Watching",
     watch: {
@@ -857,7 +858,7 @@
         state.customOnlyMode = isCustomOnlySources();
         renderSettings();
       } else if (state.view === "search" && state.searchQuery) {
-        await runSearch(state.searchQuery, { skipHistory: true });
+        await runSearch(state.searchQuery, { skipHistory: true, force: true });
       } else {
         await refreshHomeFeed(true);
       }
@@ -865,6 +866,31 @@
     } catch (err) {
       if (showFeedback) showToast(`Refresh failed: ${err.message}`);
     }
+  }
+
+  function findInstantLocalMatches(query) {
+    const q = normalizeMatchText(query);
+    if (!q || q.length < 2) return [];
+    const customOnly = state.customOnlyMode || isCustomOnlySources();
+    const pool = [...(state.trending || []), ...(state.spotlight || [])];
+    if (!customOnly && state.library) {
+      Object.values(state.library).forEach((arr) => {
+        if (Array.isArray(arr)) pool.push(...arr);
+      });
+    }
+    const seen = new Set();
+    const hits = [];
+    for (const item of pool) {
+      if (!item) continue;
+      const key = `${item.AnilistID || 0}|${item.MalID || 0}|${item.ProviderID || ""}|${normalizeMatchText(animeTitle(item))}`;
+      if (seen.has(key)) continue;
+      if (scoreTitleMatch(item, q) >= 250) {
+        seen.add(key);
+        hits.push(item);
+        if (hits.length >= 12) break;
+      }
+    }
+    return sortSearchItems(hits, query, state.searchSort);
   }
 
   function renderSearchView() {
@@ -879,16 +905,28 @@
     if (crumbTitle) crumbTitle.textContent = q ? `Search: "${q}"` : "Search";
     if (sortSel) {
       sortSel.value = state.searchSort || "relevance";
-      sortSel.disabled = state.searchLoading;
+      sortSel.disabled = state.searchLoading && !(state.searchItems && state.searchItems.length);
     }
 
     if (state.searchLoading) {
+      const prelim = Array.isArray(state.searchItems) ? state.searchItems : [];
       if (pageTitle) pageTitle.textContent = `Searching "${q}"…`;
       if (countPill) {
-        countPill.textContent = "Searching…";
+        countPill.textContent = prelim.length ? `${prelim.length} instant · loading more…` : "Searching…";
         countPill.hidden = false;
       }
-      grid.innerHTML = Array.from({ length: 8 }, () => `<div class="skel-card"></div>`).join("");
+      grid.innerHTML = "";
+      prelim.forEach((a, idx) => {
+        const card = makeAnimeCard(a);
+        card.style.setProperty("--i", String(idx));
+        grid.appendChild(card);
+      });
+      const skelCount = prelim.length ? Math.max(2, 6 - prelim.length) : 8;
+      for (let i = 0; i < skelCount; i++) {
+        const sk = document.createElement("div");
+        sk.className = "skel-card";
+        grid.appendChild(sk);
+      }
       return;
     }
 
@@ -908,7 +946,7 @@
         </div>
       `;
       const retryBtn = $("#search-retry-btn");
-      if (retryBtn) retryBtn.onclick = () => runSearch(q, { skipHistory: true });
+      if (retryBtn) retryBtn.onclick = () => runSearch(q, { skipHistory: true, force: true });
       const homeBtn = $("#search-empty-home-btn");
       if (homeBtn) homeBtn.onclick = () => navigateBack();
       return;
@@ -933,7 +971,7 @@
         </div>
       `;
       const retryBtn = $("#search-retry-btn");
-      if (retryBtn) retryBtn.onclick = () => runSearch(q, { skipHistory: true });
+      if (retryBtn) retryBtn.onclick = () => runSearch(q, { skipHistory: true, force: true });
       const homeBtn = $("#search-empty-home-btn");
       if (homeBtn) homeBtn.onclick = () => navigateBack();
       return;
@@ -957,6 +995,31 @@
       inp.blur();
     }
 
+    // If switching from another view or from a different search query, record history so Back works cleanly.
+    if (!opts.skipHistory) {
+      if (state.view !== "search" || (state.searchQuery && state.searchQuery !== q)) {
+        pushNavHistory();
+      }
+    }
+
+    const useProviders = state.customOnlyMode || isCustomOnlySources() || state.searchBackend === "providers";
+    const modeParam = useProviders ? "providers" : "catalog";
+    const cacheKey = `${modeParam}|${q.toLowerCase()}`;
+    const cached = !opts.force && state.searchCache[cacheKey];
+    if (cached && (Date.now() - cached.at) < 180000) {
+      if (state.searchAbortCtrl) {
+        try { state.searchAbortCtrl.abort(); } catch {}
+      }
+      state.searchSeq++;
+      state.searchQuery = q;
+      state.searchLoading = false;
+      state.searchError = "";
+      state.searchItems = cached.items.slice();
+      switchView("search", { skipHistory: true, scrollY: 0 });
+      renderSearchView();
+      return;
+    }
+
     if (state.searchAbortCtrl) {
       try { state.searchAbortCtrl.abort(); } catch {}
     }
@@ -969,41 +1032,39 @@
       if (ctrl) {
         try { ctrl.abort(); } catch {}
       }
-    }, 32000);
-
-    // If switching from another view or from a different search query, record history so Back works cleanly.
-    if (!opts.skipHistory) {
-      if (state.view !== "search" || (state.searchQuery && state.searchQuery !== q)) {
-        pushNavHistory();
-      }
-    }
+    }, 26000);
 
     state.searchQuery = q;
     state.searchLoading = true;
     state.searchError = "";
-    state.searchItems = [];
+    state.searchItems = findInstantLocalMatches(q);
 
     switchView("search", { skipHistory: true, scrollY: 0 });
     renderSearchView();
 
-    const useProviders = state.customOnlyMode || isCustomOnlySources() || state.searchBackend === "providers";
-    const modeParam = useProviders ? "providers" : "catalog";
+    const refreshFlag = opts.force ? "&refresh=1" : "";
     try {
       const res = await api(
-        `/api/search?q=${encodeURIComponent(q)}&mode=${modeParam}`,
+        `/api/search?q=${encodeURIComponent(q)}&mode=${modeParam}${refreshFlag}`,
         ctrl ? { signal: ctrl.signal } : {}
       );
       clearTimeout(searchWatchdog);
       if (seq !== state.searchSeq) return;
-      state.searchItems = res.items || [];
+      const items = res.items || [];
+      state.searchItems = items;
       state.searchLoading = false;
       state.searchError = "";
+      if (items.length) {
+        const keys = Object.keys(state.searchCache);
+        if (keys.length >= 40) state.searchCache = {};
+        state.searchCache[cacheKey] = { items: items.slice(), at: Date.now() };
+      }
       renderSearchView();
     } catch (err) {
       clearTimeout(searchWatchdog);
       if (seq !== state.searchSeq) return;
       state.searchLoading = false;
-      state.searchError = timedOut ? "Search timed out (32s)" : (err && err.message ? err.message : "Could not load search results");
+      state.searchError = timedOut ? "Search timed out (26s)" : (err && err.message ? err.message : "Could not load search results");
       renderSearchView();
     }
   }
@@ -2111,6 +2172,7 @@
         body: JSON.stringify(state.settings),
       });
       if (res.settings) state.settings = res.settings;
+      state.searchCache = {};
       showToast(res.notice || toastLabel || "Settings saved");
     } catch (err) {
       showToast(err.message);
@@ -2535,6 +2597,7 @@
         body: JSON.stringify(payload),
       });
       if (res.sources) state.sources = res.sources;
+      state.searchCache = {};
       state.customOnlyMode = isCustomOnlySources();
       if (state.customOnlyMode) state.continueWatching = [];
       try { localStorage.removeItem("kaidy-web-home-v1"); } catch {}
@@ -3447,7 +3510,7 @@
         searchRefreshBtn.disabled = true;
         searchRefreshBtn.textContent = "↻ Refreshing…";
         try {
-          await runSearch(state.searchQuery, { skipHistory: true });
+          await runSearch(state.searchQuery, { skipHistory: true, force: true });
         } finally {
           searchRefreshBtn.disabled = false;
           searchRefreshBtn.textContent = "↻ Refresh";

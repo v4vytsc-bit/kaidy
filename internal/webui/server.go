@@ -51,6 +51,12 @@ type cachedServerProbe struct {
 	fetchedAt  time.Time
 }
 
+type cachedSearch struct {
+	items     []tui.AnimeItem
+	mode      string
+	fetchedAt time.Time
+}
+
 // Server serves Kaidy's embedded Anikoto-style streaming web app and local HLS/MP4 proxy on localhost.
 type Server struct {
 	backend    Backend
@@ -65,6 +71,7 @@ type Server struct {
 	detailsCache     map[string]cachedDetails
 	skipCache        map[string]cachedSkip
 	serverProbeCache map[string]cachedServerProbe
+	searchCache      map[string]cachedSearch
 }
 
 // NewServer creates a ready-to-serve Web UI server bound to backend.
@@ -80,6 +87,7 @@ func NewServer(backend Backend, client *http.Client) (*Server, error) {
 		detailsCache:     make(map[string]cachedDetails, 32),
 		skipCache:        make(map[string]cachedSkip, 64),
 		serverProbeCache: make(map[string]cachedServerProbe, 32),
+		searchCache:      make(map[string]cachedSearch, 32),
 	}
 	if err := s.registerRoutes(); err != nil {
 		return nil, err
@@ -294,7 +302,31 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	if mode != "providers" && isCustomOnlySources(s.backend.LoadSources().Sources) {
 		mode = "providers"
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 28*time.Second)
+	audio := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("audio")))
+	if audio != "dub" {
+		audio = "sub"
+	}
+	if mode != "providers" {
+		mode = "anilist"
+	}
+	forceRefresh := r.URL.Query().Get("refresh") == "1"
+	cacheKey := mode + "|" + audio + "|" + strings.ToLower(q)
+	if !forceRefresh {
+		s.cacheMu.RLock()
+		hit, ok := s.searchCache[cacheKey]
+		s.cacheMu.RUnlock()
+		if ok && time.Since(hit.fetchedAt) < 3*time.Minute {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"items":  hit.items,
+				"mode":   hit.mode,
+				"query":  q,
+				"cached": true,
+			})
+			return
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 22*time.Second)
 	defer cancel()
 
 	var (
@@ -302,13 +334,8 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		err   error
 	)
 	if mode == "providers" {
-		audio := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("audio")))
-		if audio != "dub" {
-			audio = "sub"
-		}
 		items, err = s.backend.SearchProviders(ctx, q, audio)
 	} else {
-		mode = "anilist"
 		items, err = s.backend.SearchTracked(ctx, q)
 	}
 	if err != nil {
@@ -317,6 +344,18 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	if items == nil {
 		items = []tui.AnimeItem{}
+	}
+	if len(items) > 0 {
+		s.cacheMu.Lock()
+		if len(s.searchCache) >= 64 {
+			s.searchCache = make(map[string]cachedSearch, 32)
+		}
+		s.searchCache[cacheKey] = cachedSearch{
+			items:     items,
+			mode:      mode,
+			fetchedAt: time.Now(),
+		}
+		s.cacheMu.Unlock()
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"items": items,
@@ -726,6 +765,7 @@ func (s *Server) handleUpdateProgress(w http.ResponseWriter, r *http.Request) {
 func (s *Server) clearDetailsCache() {
 	s.cacheMu.Lock()
 	s.detailsCache = make(map[string]cachedDetails, 32)
+	s.searchCache = make(map[string]cachedSearch, 32)
 	s.cacheMu.Unlock()
 }
 
@@ -952,6 +992,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		err := s.backend.SaveSettings(next)
+		s.clearDetailsCache()
 		saved := s.backend.LoadSettings()
 		if err != nil {
 			writeJSON(w, http.StatusOK, map[string]any{
@@ -993,6 +1034,7 @@ func (s *Server) handleSources(w http.ResponseWriter, r *http.Request) {
 		s.cacheMu.Lock()
 		s.detailsCache = make(map[string]cachedDetails, 32)
 		s.serverProbeCache = make(map[string]cachedServerProbe, 32)
+		s.searchCache = make(map[string]cachedSearch, 32)
 		s.cacheMu.Unlock()
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":      true,
