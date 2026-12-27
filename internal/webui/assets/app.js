@@ -64,6 +64,8 @@
       preferredProvider: "",
       serverProbeSeq: 0,
       probedAnimeKey: "",
+      sessionSeq: 0,
+      abortCtrl: null,
       skipTimes: {},
       markedCurrent: false,
       hasSubtitles: false,
@@ -73,6 +75,11 @@
       subFetchFailed: false,
       subFetchSeq: 0,
       hls: null,
+    },
+    entryModal: {
+      anime: null,
+      status: "CURRENT",
+      saving: false,
     },
     dlTimer: null,
   };
@@ -329,6 +336,12 @@
   }
 
   function navigateBack() {
+    // 0. Close Edit Library modal first if open.
+    const modal = $("#entry-modal");
+    if (modal && !modal.hidden) {
+      closeEntryEditor();
+      return "handled";
+    }
     // 1. Exit DOM fullscreen if active.
     const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
     if (fsEl) {
@@ -669,7 +682,7 @@
         <div class="card-title">${esc(title)}</div>
         <div class="card-meta">
           <span>${showProgress || a.Progress > 0 ? `Ep ${a.Progress || 0}/${a.TotalEpisodes || "?"}` : (a.Year || a.Status || "Anime")}</span>
-          ${showPlus ? `<button class="card-plus-btn" type="button" title="Increment progress">+1</button>` : ``}
+          ${showPlus ? `<span class="card-meta-actions"><button class="card-edit-btn" type="button" title="Edit status, rating &amp; dates">✎</button><button class="card-plus-btn" type="button" title="Increment progress">+1</button></span>` : ``}
         </div>
         ${showProgress || a.Progress > 0 ? `<div class="prog-track"><div class="prog-fill" style="width:${pct}%"></div></div>` : ``}
       </div>
@@ -681,9 +694,16 @@
       imgEl.addEventListener("error", () => imgEl.classList.remove("img-loading"), { once: true });
     }
     card.onclick = (e) => {
-      if (e.target.closest(".card-plus-btn")) return;
+      if (e.target.closest(".card-plus-btn, .card-edit-btn")) return;
       openWatch(a);
     };
+    const editBtn = card.querySelector(".card-edit-btn");
+    if (editBtn) {
+      editBtn.onclick = (e) => {
+        e.stopPropagation();
+        openEntryEditor(a);
+      };
+    }
     const plusBtn = card.querySelector(".card-plus-btn");
     if (plusBtn) {
       plusBtn.onclick = async (e) => {
@@ -882,6 +902,7 @@
         await loadEpisodeStream(resolvedEp);
       }
     } catch (err) {
+      if (seq !== state.watch.sessionSeq || state.view !== "watch") return;
       showPlayerOverlay(`Failed to load episodes: ${err.message}`);
     }
   }
@@ -964,26 +985,49 @@
   }
 
   function stopPlayer() {
+    state.watch.sessionSeq++;
+    state.watch.serverProbeSeq++;
+    state.watch.subFetchSeq++;
+    if (state.watch.abortCtrl) {
+      try { state.watch.abortCtrl.abort(); } catch {}
+      state.watch.abortCtrl = null;
+    }
     const video = $("#video-player");
     if (state.watch.hls) {
-      state.watch.hls.destroy();
+      try { state.watch.hls.stopLoad(); } catch {}
+      try { state.watch.hls.detachMedia(); } catch {}
+      try { state.watch.hls.destroy(); } catch {}
       state.watch.hls = null;
     }
-    video.pause();
-    video.removeAttribute("src");
-    video.innerHTML = "";
-    video.load();
+    if (video) {
+      video.onloadedmetadata = null;
+      video.onerror = null;
+      video.muted = true;
+      try { video.pause(); } catch {}
+      video.removeAttribute("src");
+      video.src = "";
+      video.innerHTML = "";
+      try { video.load(); } catch {}
+    }
     state.watch.cues = [];
     state.watch.lastSubKey = "";
     const subOv = $("#sub-overlay");
     if (subOv) { subOv.hidden = true; subOv.innerHTML = ""; }
-    $("#skip-btn").hidden = true;
+    const skipBtn = $("#skip-btn");
+    if (skipBtn) skipBtn.hidden = true;
     if (!state.isAndroid) {
       fetch("/api/presence", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ active: false }) }).catch(() => {});
     }
   }
 
   async function loadEpisodeStream(epNo, opts = {}) {
+    if (state.watch.abortCtrl) {
+      try { state.watch.abortCtrl.abort(); } catch {}
+    }
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    state.watch.abortCtrl = ctrl;
+    const seq = ++state.watch.sessionSeq;
+
     state.watch.episode = epNo;
     state.watch.markedCurrent = false;
     state.watch.skipTimes = {};
@@ -1003,6 +1047,7 @@
     const resolveWith = async (provName) => api("/api/stream/resolve", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal: ctrl ? ctrl.signal : undefined,
       body: JSON.stringify({
         anime: state.watch.anime,
         episode: epNo,
@@ -1013,12 +1058,14 @@
     });
 
     try {
-      const skipPromise = api(`/api/aniskip?malId=${state.watch.anime.MalID || 0}&anilistId=${state.watch.anime.AnilistID || 0}&episode=${epNo}`).catch(() => ({}));
+      const skipPromise = api(`/api/aniskip?malId=${state.watch.anime.MalID || 0}&anilistId=${state.watch.anime.AnilistID || 0}&episode=${epNo}`, {
+        signal: ctrl ? ctrl.signal : undefined,
+      }).catch(() => ({}));
       let streamRes;
       try {
         streamRes = await resolveWith(targetProvider);
       } catch (provErr) {
-        // If user's sticky preferred server lacks this episode, fall back to Auto Stack cleanly.
+        if (seq !== state.watch.sessionSeq || state.view !== "watch") return;
         if (targetProvider && opts.provider === undefined) {
           state.watch.preferredProvider = "";
           streamRes = await resolveWith("");
@@ -1026,7 +1073,9 @@
           throw provErr;
         }
       }
+      if (seq !== state.watch.sessionSeq || state.view !== "watch") return;
       const skipRes = await skipPromise;
+      if (seq !== state.watch.sessionSeq || state.view !== "watch") return;
 
       state.watch.streams = streamRes.streams || [];
       state.watch.streamIdx = streamRes.selectedIdx || 0;
@@ -1065,6 +1114,7 @@
         probeWorkingServers(epNo, state.watch.audio, state.watch.activeProvider, animeModeKey);
       }
     } catch (err) {
+      if (seq !== state.watch.sessionSeq || state.view !== "watch") return;
       showPlayerOverlay(
         state.isAndroid
           ? `Stream failed: ${err.message} — try another audio mode or Retry.`
@@ -1336,6 +1386,8 @@
   }
 
   function playSelectedStream(idx) {
+    if (state.view !== "watch") return;
+    const playSeq = state.watch.sessionSeq;
     state.watch.streamIdx = idx;
     renderServerPills();
     const st = state.watch.streams[idx];
@@ -1353,9 +1405,14 @@
 
     const video = $("#video-player");
     if (state.watch.hls) {
-      state.watch.hls.destroy();
+      try { state.watch.hls.stopLoad(); } catch {}
+      try { state.watch.hls.detachMedia(); } catch {}
+      try { state.watch.hls.destroy(); } catch {}
       state.watch.hls = null;
     }
+    video.onloadedmetadata = null;
+    video.onerror = null;
+    video.muted = false;
     video.innerHTML = "";
 
     const attachExternalTrack = () => {
@@ -1411,15 +1468,22 @@
       hls.attachMedia(video);
       attachExternalTrack();
       hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
+        if (playSeq !== state.watch.sessionSeq || state.view !== "watch") {
+          try { hls.destroy(); } catch {}
+          video.pause();
+          return;
+        }
         hidePlayerOverlay();
         restorePlayback();
         syncSubtitleTracks(video, hls);
         video.play().catch(() => {});
       });
       hls.on(window.Hls.Events.SUBTITLE_TRACKS_UPDATED, () => {
+        if (playSeq !== state.watch.sessionSeq || state.view !== "watch") return;
         syncSubtitleTracks(video, hls);
       });
       hls.on(window.Hls.Events.ERROR, (_, data) => {
+        if (playSeq !== state.watch.sessionSeq || state.view !== "watch") return;
         if (data.fatal) {
           showPlayerOverlay(
             state.isAndroid
@@ -1433,17 +1497,24 @@
       video.src = st.streamUrl;
       attachExternalTrack();
       video.onloadedmetadata = () => {
+        if (playSeq !== state.watch.sessionSeq || state.view !== "watch") {
+          video.pause();
+          return;
+        }
         hidePlayerOverlay();
         restorePlayback();
         syncSubtitleTracks(video, null);
         video.play().catch(() => {});
       };
-      video.onerror = () => showPlayerOverlay(
-        state.isAndroid
-          ? "Could not decode this stream — switch Server below or tap Retry."
-          : "Browser cannot decode this stream — click Open in MPV.",
-        true
-      );
+      video.onerror = () => {
+        if (playSeq !== state.watch.sessionSeq || state.view !== "watch") return;
+        showPlayerOverlay(
+          state.isAndroid
+            ? "Could not decode this stream — switch Server below or tap Retry."
+            : "Browser cannot decode this stream — click Open in MPV.",
+          true
+        );
+      };
     }
 
     if (!state.isAndroid) {
@@ -1519,6 +1590,186 @@
       showToast(`Launching ${res.player || "mpv"} for Ep ${ep}...`);
     } catch (err) {
       showToast(`External player error: ${err.message}`);
+    }
+  }
+
+  function fmtDateInput(d) {
+    if (!d || !d.Year) return "";
+    const y = String(d.Year).padStart(4, "0");
+    const m = String(d.Month || 1).padStart(2, "0");
+    const day = String(d.Day || 1).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+  }
+
+  function parseDateInput(val) {
+    const s = String(val || "").trim();
+    const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return { Year: 0, Month: 0, Day: 0 };
+    return { Year: Number(m[1]), Month: Number(m[2]), Day: Number(m[3]) };
+  }
+
+  function todayISO() {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  }
+
+  function findLibraryMatch(animeItem) {
+    if (!animeItem) return null;
+    const cats = ["Watching", "Planning", "Completed", "Paused", "Dropped", "Rewatching"];
+    for (const c of cats) {
+      const list = state.library[c] || [];
+      const hit = list.find((x) =>
+        (animeItem.AnilistID > 0 && x.AnilistID === animeItem.AnilistID) ||
+        (animeItem.MalID > 0 && x.MalID === animeItem.MalID)
+      );
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  function updateEntryScoreLabel(val) {
+    const el = $("#entry-score-val");
+    if (!el) return;
+    const num = Number(val) || 0;
+    el.textContent = num > 0 ? `★ ${num.toFixed(num % 1 === 0 ? 0 : 1)} / 10` : "Unrated";
+  }
+
+  function setEntryModalStatus(status) {
+    const st = String(status || "CURRENT").toUpperCase();
+    state.entryModal.status = st;
+    document.querySelectorAll("[data-entry-status]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.entryStatus === st);
+    });
+  }
+
+  function openEntryEditor(rawAnime) {
+    if (!rawAnime) return;
+    if (state.privateMode) {
+      showToast("Tracker editing is disabled in Private (-nh) mode");
+      return;
+    }
+    const libHit = findLibraryMatch(rawAnime);
+    const a = libHit ? { ...rawAnime, ...libHit } : { ...rawAnime };
+    if ((a.AnilistID || 0) <= 0 && (a.MalID || 0) <= 0) {
+      showToast("This anime has no AniList or MyAnimeList ID to track");
+      return;
+    }
+
+    state.entryModal.anime = a;
+    state.entryModal.saving = false;
+    $("#entry-modal-title").textContent = animeTitle(a);
+    $("#entry-modal-poster").src = a.CoverURL || "./kaidy.png";
+    const trkLabel = (state.tracker && state.tracker.displayName) || "Local only";
+    $("#entry-modal-tracker").textContent = `Sync: ${trkLabel}`;
+
+    const status = (a.ListStatus || (a.ListCategory ? ({
+      Watching: "CURRENT",
+      Planning: "PLANNING",
+      Completed: "COMPLETED",
+      Paused: "PAUSED",
+      Dropped: "DROPPED",
+      Rewatching: "REPEATING",
+    }[a.ListCategory] || "CURRENT") : "CURRENT")).toUpperCase();
+    setEntryModalStatus(status);
+
+    const total = Number(a.TotalEpisodes) || 0;
+    $("#entry-total-hint").textContent = total > 0 ? `/ ${total}` : "";
+    const progInput = $("#entry-prog-input");
+    progInput.value = String(a.Progress || 0);
+    if (total > 0) progInput.max = String(total);
+    else progInput.removeAttribute("max");
+    $("#entry-prog-max").hidden = total <= 0;
+
+    $("#entry-rep-input").value = String(a.Repeat || 0);
+
+    const score = Math.max(0, Math.min(10, Number(a.Score) || 0));
+    $("#entry-score-slider").value = String(score);
+    updateEntryScoreLabel(score);
+
+    $("#entry-start-date").value = fmtDateInput(a.StartedAt);
+    $("#entry-end-date").value = fmtDateInput(a.CompletedAt);
+
+    const saveBtn = $("#entry-modal-save");
+    saveBtn.disabled = false;
+    saveBtn.textContent = "✓ Save Changes";
+
+    $("#entry-modal").hidden = false;
+  }
+
+  function closeEntryEditor() {
+    const modal = $("#entry-modal");
+    if (modal) modal.hidden = true;
+    state.entryModal.anime = null;
+    state.entryModal.saving = false;
+  }
+
+  async function saveEntryEditor() {
+    const a = state.entryModal.anime;
+    if (!a || state.entryModal.saving) return;
+    state.entryModal.saving = true;
+    const saveBtn = $("#entry-modal-save");
+    saveBtn.disabled = true;
+    saveBtn.textContent = "Saving…";
+
+    const total = Number(a.TotalEpisodes) || 0;
+    let progress = Math.max(0, parseInt($("#entry-prog-input").value || "0", 10) || 0);
+    if (total > 0 && progress > total) progress = total;
+    const repeat = Math.max(0, parseInt($("#entry-rep-input").value || "0", 10) || 0);
+    const score = Math.max(0, Math.min(10, parseFloat($("#entry-score-slider").value || "0") || 0));
+    const status = state.entryModal.status || "CURRENT";
+    const startedAt = parseDateInput($("#entry-start-date").value);
+    const completedAt = parseDateInput($("#entry-end-date").value);
+
+    try {
+      await api("/api/tracker/entry", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          AnilistID: a.AnilistID || 0,
+          MalID: a.MalID || 0,
+          Title: animeTitle(a),
+          Status: status,
+          Progress: progress,
+          TotalEpisodes: total,
+          Score: score,
+          Repeat: repeat,
+          StartedAt: startedAt,
+          CompletedAt: completedAt,
+        }),
+      });
+      if (state.watch.anime && (
+        (a.AnilistID > 0 && state.watch.anime.AnilistID === a.AnilistID) ||
+        (a.MalID > 0 && state.watch.anime.MalID === a.MalID)
+      )) {
+        state.watch.anime.ListStatus = status;
+        state.watch.anime.Progress = progress;
+        state.watch.anime.Score = score;
+        state.watch.anime.Repeat = repeat;
+        state.watch.anime.StartedAt = startedAt;
+        state.watch.anime.CompletedAt = completedAt;
+        if (state.view === "watch") renderEpisodePanel();
+      }
+      const statusLabels = {
+        CURRENT: "Watching",
+        PLANNING: "Plan to Watch",
+        COMPLETED: "Completed",
+        PAUSED: "Paused",
+        DROPPED: "Dropped",
+        REPEATING: "Rewatching",
+      };
+      showToast(`Saved: ${statusLabels[status] || status}${score > 0 ? ` · ★ ${score}` : ""} · Ep ${progress}`);
+      closeEntryEditor();
+      state.lastLibraryFetchAt = 0;
+      await refreshAfterTrackerChange();
+      if (state.view === "library") {
+        renderLibraryPills();
+        renderLibraryGrid();
+      }
+    } catch (err) {
+      showToast(`Save failed: ${err.message}`);
+      saveBtn.disabled = false;
+      saveBtn.textContent = "✓ Save Changes";
+      state.entryModal.saving = false;
     }
   }
 
@@ -2901,6 +3152,59 @@
         showToast(err.message);
       }
     };
+    const editListBtn = $("#edit-list-btn");
+    if (editListBtn) {
+      editListBtn.onclick = () => {
+        if (state.watch.anime) openEntryEditor(state.watch.anime);
+      };
+    }
+
+    const entryModal = $("#entry-modal");
+    if (entryModal) {
+      entryModal.onclick = (e) => { if (e.target === entryModal) closeEntryEditor(); };
+      $("#entry-modal-close").onclick = () => closeEntryEditor();
+      $("#entry-modal-cancel").onclick = () => closeEntryEditor();
+      $("#entry-modal-save").onclick = () => saveEntryEditor();
+      document.querySelectorAll("[data-entry-status]").forEach((btn) => {
+        btn.onclick = () => {
+          const st = btn.dataset.entryStatus;
+          setEntryModalStatus(st);
+          const a = state.entryModal.anime;
+          if (st === "COMPLETED" && a) {
+            if (a.TotalEpisodes > 0) $("#entry-prog-input").value = String(a.TotalEpisodes);
+            if (!$("#entry-end-date").value) $("#entry-end-date").value = todayISO();
+          } else if (st === "CURRENT" && !$("#entry-start-date").value) {
+            $("#entry-start-date").value = todayISO();
+          }
+        };
+      });
+      $("#entry-prog-dec").onclick = () => {
+        const inp = $("#entry-prog-input");
+        inp.value = String(Math.max(0, (parseInt(inp.value || "0", 10) || 0) - 1));
+      };
+      $("#entry-prog-inc").onclick = () => {
+        const inp = $("#entry-prog-input");
+        const max = state.entryModal.anime && state.entryModal.anime.TotalEpisodes > 0 ? state.entryModal.anime.TotalEpisodes : 99999;
+        inp.value = String(Math.min(max, (parseInt(inp.value || "0", 10) || 0) + 1));
+      };
+      $("#entry-prog-max").onclick = () => {
+        if (state.entryModal.anime && state.entryModal.anime.TotalEpisodes > 0) {
+          $("#entry-prog-input").value = String(state.entryModal.anime.TotalEpisodes);
+        }
+      };
+      $("#entry-rep-dec").onclick = () => {
+        const inp = $("#entry-rep-input");
+        inp.value = String(Math.max(0, (parseInt(inp.value || "0", 10) || 0) - 1));
+      };
+      $("#entry-rep-inc").onclick = () => {
+        const inp = $("#entry-rep-input");
+        inp.value = String((parseInt(inp.value || "0", 10) || 0) + 1);
+      };
+      $("#entry-score-slider").oninput = (e) => updateEntryScoreLabel(e.target.value);
+      $("#entry-start-today").onclick = () => { $("#entry-start-date").value = todayISO(); };
+      $("#entry-end-today").onclick = () => { $("#entry-end-date").value = todayISO(); };
+    }
+
     $("#mark-watched-btn").onclick = async () => {
       if (!state.watch.anime) return;
       try {
@@ -2926,6 +3230,12 @@
 
     // AniSkip button + Auto-Skip + Auto-Progress at 85% + Auto-Next
     const video = $("#video-player");
+    video.addEventListener("play", () => {
+      if (state.view !== "watch") {
+        video.pause();
+        stopPlayer();
+      }
+    });
     const skipBtn = $("#skip-btn");
     let activeSkipEnd = 0;
     skipBtn.onclick = () => { if (activeSkipEnd > 0) video.currentTime = activeSkipEnd; skipBtn.hidden = true; };

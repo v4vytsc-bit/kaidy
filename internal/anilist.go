@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -565,7 +566,7 @@ func GetUserData(token string, userID int) (map[string]interface{}, error) {
 						}
 					}
 					status
-					score
+					score(format: POINT_10_DECIMAL)
 					progress
 					repeat
 					updatedAt
@@ -634,7 +635,7 @@ func GetUserDataPreview(token string, userID int) (map[string]interface{}, error
 						}
 					}
 					status
-					score
+					score(format: POINT_10_DECIMAL)
 					progress
 					repeat
 					updatedAt
@@ -815,7 +816,7 @@ func SaveAniListAnimeListEntry(token string, mediaID int, status *string, progre
 		$status: MediaListStatus
 		$progress: Int
 		$repeat: Int
-		$score: Float
+		$scoreRaw: Int
 		$startedAt: FuzzyDateInput
 		$completedAt: FuzzyDateInput
 	) {
@@ -824,7 +825,7 @@ func SaveAniListAnimeListEntry(token string, mediaID int, status *string, progre
 			status: $status
 			progress: $progress
 			repeat: $repeat
-			score: $score
+			scoreRaw: $scoreRaw
 			startedAt: $startedAt
 			completedAt: $completedAt
 		) {
@@ -858,7 +859,14 @@ func SaveAniListAnimeListEntry(token string, mediaID int, status *string, progre
 		variables["repeat"] = *repeat
 	}
 	if score != nil {
-		variables["score"] = *score
+		raw := int(math.Round(*score * 10))
+		if raw < 0 {
+			raw = 0
+		}
+		if raw > 100 {
+			raw = 100
+		}
+		variables["scoreRaw"] = raw
 	}
 	if startedAt != nil {
 		if startedAt.Year == 0 && startedAt.Month == 0 && startedAt.Day == 0 {

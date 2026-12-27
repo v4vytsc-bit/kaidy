@@ -1780,16 +1780,26 @@ func SaveTrackedEntry(config *KaidyConfig, token string, entry Entry) error {
 	}
 }
 
-// UpsertEntryInAnimeList removes any existing copy of updated.Media.ID across all
-// category slices and places updated into the slice matching updated.Status.
+// UpsertEntryInAnimeList removes any existing copy of updated (matched by
+// AniList ID or MyAnimeList ID) across all category slices and places updated
+// into the slice matching updated.Status.
 func UpsertEntryInAnimeList(list *AnimeList, updated Entry) {
-	if list == nil || updated.Media.ID <= 0 {
+	if list == nil || (updated.Media.ID <= 0 && updated.Media.MalID <= 0) {
 		return
+	}
+	sameEntry := func(e Entry) bool {
+		if updated.Media.ID > 0 && e.Media.ID == updated.Media.ID {
+			return true
+		}
+		if updated.Media.MalID > 0 && e.Media.MalID == updated.Media.MalID {
+			return true
+		}
+		return false
 	}
 	removeByID := func(slice []Entry) []Entry {
 		out := make([]Entry, 0, len(slice))
 		for _, e := range slice {
-			if e.Media.ID != updated.Media.ID {
+			if !sameEntry(e) {
 				out = append(out, e)
 			}
 		}

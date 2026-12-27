@@ -741,6 +741,71 @@ video::cue {
 }
 .toast[hidden] { display: none; }
 
+.card-meta-actions { display: inline-flex; align-items: center; gap: 0.28rem; }
+.card-edit-btn {
+  background: var(--surface-2); color: var(--text); border: 1px solid var(--border-soft);
+  border-radius: 7px; padding: 0.14rem 0.42rem; font-size: 0.72rem; font-weight: 700; cursor: pointer;
+}
+.card-edit-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+/* Edit Library / Tracker Entry Modal */
+.modal-backdrop {
+  position: fixed; inset: 0; z-index: 90;
+  display: flex; align-items: center; justify-content: center; padding: 16px;
+  background: rgba(6, 8, 14, 0.72);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  animation: modalFadeIn 0.22s var(--ease-silk) both;
+}
+.modal-backdrop[hidden] { display: none !important; }
+.modal-sheet {
+  width: min(540px, 100%);
+  max-height: min(88vh, 720px);
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--accent) 36%, var(--border));
+  border-radius: 22px;
+  padding: 1.25rem;
+  box-shadow: 0 28px 70px rgba(0, 0, 0, 0.58);
+  display: flex; flex-direction: column; gap: 1rem;
+  animation: modalPopIn 0.32s var(--ease-silk) both;
+}
+.modal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; }
+.modal-anime-info { display: flex; align-items: center; gap: 0.78rem; min-width: 0; }
+.modal-poster {
+  width: 48px; height: 68px; object-fit: cover; flex: 0 0 48px;
+  border-radius: 9px; border: 1px solid var(--border-soft);
+}
+.modal-anime-info h3 {
+  font-size: 1.05rem; font-weight: 800; line-height: 1.25; margin: 0 0 0.3rem;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.modal-section { display: flex; flex-direction: column; gap: 0.42rem; }
+.modal-status-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.42rem; }
+.modal-status-grid .pill { justify-content: center; text-align: center; padding: 0.48rem 0.5rem; font-size: 0.8rem; }
+.modal-row-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
+.stepper-row { display: flex; align-items: center; gap: 0.32rem; }
+.stepper-input { width: 64px; min-width: 0; flex: 1; text-align: center; font-family: var(--font-mono); font-weight: 700; }
+.modal-score-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.modal-score-val { font-family: var(--font-mono); font-size: 0.9rem; color: var(--badge-new, var(--accent)); }
+.score-slider { width: 100%; accent-color: var(--accent); cursor: pointer; height: 6px; }
+.modal-foot { display: flex; align-items: center; justify-content: flex-end; gap: 0.55rem; padding-top: 0.4rem; border-top: 1px solid var(--border-soft); }
+@keyframes modalFadeIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes modalPopIn {
+  from { opacity: 0; transform: translate3d(0, 26px, 0) scale(0.95); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@media (max-width: 600px) {
+  .modal-backdrop { align-items: flex-end; padding: 0; }
+  .modal-sheet {
+    border-radius: 22px 22px 0 0;
+    padding: 1.15rem 1rem calc(1.15rem + env(safe-area-inset-bottom));
+    max-height: 90vh;
+  }
+  .modal-row-2 { grid-template-columns: 1fr; }
+  .modal-status-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 /* Rich GPU-accelerated animations & micro-interactions */
 @keyframes viewIn {
   from { opacity: 0; transform: translate3d(0, 24px, 0) scale(0.978); }

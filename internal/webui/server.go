@@ -794,6 +794,7 @@ func (s *Server) handleSaveTrackerEntry(w http.ResponseWriter, r *http.Request) 
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.clearDetailsCache()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 

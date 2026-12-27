@@ -1613,6 +1613,14 @@ func (b *TUIBridge) SaveTrackerEntry(ctx context.Context, upd tui.TrackerEntryUp
 	if IsPrivateSession() {
 		return fmt.Errorf("private session (-nh): AniList/MAL updates are disabled")
 	}
+	if upd.AnilistID <= 0 && upd.MalID > 0 {
+		if media, _, err := lookupAniListMediaByMalID(upd.MalID); err == nil && media.ID > 0 {
+			upd.AnilistID = media.ID
+			if upd.TotalEpisodes <= 0 && media.Episodes > 0 {
+				upd.TotalEpisodes = media.Episodes
+			}
+		}
+	}
 	if upd.AnilistID <= 0 && upd.MalID <= 0 {
 		return fmt.Errorf("anime has no AniList or MyAnimeList ID")
 	}
@@ -1634,8 +1642,31 @@ func (b *TUIBridge) SaveTrackerEntry(ctx context.Context, upd tui.TrackerEntryUp
 	}
 
 	var existing *Entry
-	if b.user != nil && upd.AnilistID > 0 {
-		existing, _ = FindAnimeByAnilistID(b.user.AnimeList, strconv.Itoa(upd.AnilistID))
+	if b.user != nil {
+		if upd.AnilistID > 0 {
+			existing, _ = FindAnimeByAnilistID(b.user.AnimeList, strconv.Itoa(upd.AnilistID))
+		}
+		if existing == nil && upd.MalID > 0 {
+			for _, cat := range [][]Entry{
+				b.user.AnimeList.Watching,
+				b.user.AnimeList.Planning,
+				b.user.AnimeList.Completed,
+				b.user.AnimeList.Paused,
+				b.user.AnimeList.Dropped,
+				b.user.AnimeList.Rewatching,
+			} {
+				for i := range cat {
+					if cat[i].Media.MalID == upd.MalID {
+						e := cat[i]
+						existing = &e
+						break
+					}
+				}
+				if existing != nil {
+					break
+				}
+			}
+		}
 	}
 
 	entry := Entry{
@@ -1650,6 +1681,15 @@ func (b *TUIBridge) SaveTrackerEntry(ctx context.Context, upd tui.TrackerEntryUp
 		entry.ListID = existing.ListID
 		entry.Media = existing.Media
 		entry.CoverImage = existing.CoverImage
+		if entry.Media.ID == 0 && upd.AnilistID > 0 {
+			entry.Media.ID = upd.AnilistID
+		}
+		if entry.Media.MalID == 0 && upd.MalID > 0 {
+			entry.Media.MalID = upd.MalID
+		}
+		if entry.Media.Episodes == 0 && upd.TotalEpisodes > 0 {
+			entry.Media.Episodes = upd.TotalEpisodes
+		}
 	} else {
 		entry.Media = Media{
 			ID:       upd.AnilistID,

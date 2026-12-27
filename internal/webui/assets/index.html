@@ -125,6 +125,7 @@
               <label class="toggle-chip"><input type="checkbox" id="opt-autonext" checked /><span class="toggle-dot"></span>Auto Next</label>
               <label class="toggle-chip"><input type="checkbox" id="opt-autoskip" checked /><span class="toggle-dot"></span>Auto Skip</label>
               <button class="tb-btn accent desktop-only" id="open-mpv-btn" type="button">▶ Open in MPV</button>
+              <button class="tb-btn" id="edit-list-btn" type="button" title="Edit status, rating, progress &amp; dates">✎ Edit List</button>
               <button class="tb-btn" id="download-ep-btn" type="button">⬇ Download</button>
               <button class="tb-btn" id="mark-watched-btn" type="button">✓ Watched</button>
             </div>
@@ -233,6 +234,85 @@
     <button class="dock-btn" data-view="downloads" type="button">Downloads</button>
     <button class="dock-btn" data-view="settings" type="button">Settings</button>
   </nav>
+
+  <div class="modal-backdrop" id="entry-modal" hidden>
+    <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="entry-modal-title">
+      <div class="modal-head">
+        <div class="modal-anime-info">
+          <img class="modal-poster" id="entry-modal-poster" src="./kaidy.png" alt="" />
+          <div>
+            <h3 id="entry-modal-title">Edit Library Entry</h3>
+            <span class="status-badge muted" id="entry-modal-tracker">Tracker</span>
+          </div>
+        </div>
+        <button class="tb-btn" id="entry-modal-close" type="button" aria-label="Close">✕</button>
+      </div>
+
+      <div class="modal-section">
+        <span class="tracker-label">List Status</span>
+        <div class="modal-status-grid" id="entry-status-grid">
+          <button class="pill" data-entry-status="CURRENT" type="button">Watching</button>
+          <button class="pill" data-entry-status="PLANNING" type="button">Plan to Watch</button>
+          <button class="pill" data-entry-status="COMPLETED" type="button">Completed</button>
+          <button class="pill" data-entry-status="PAUSED" type="button">Paused</button>
+          <button class="pill" data-entry-status="DROPPED" type="button">Dropped</button>
+          <button class="pill" data-entry-status="REPEATING" type="button">Rewatching</button>
+        </div>
+      </div>
+
+      <div class="modal-row-2">
+        <div class="modal-section">
+          <span class="tracker-label">Episodes Watched <span id="entry-total-hint" class="muted"></span></span>
+          <div class="stepper-row">
+            <button class="tb-btn" id="entry-prog-dec" type="button">−</button>
+            <input class="tracker-input stepper-input" id="entry-prog-input" type="number" min="0" value="0" />
+            <button class="tb-btn" id="entry-prog-inc" type="button">+</button>
+            <button class="tb-btn" id="entry-prog-max" type="button">Max</button>
+          </div>
+        </div>
+
+        <div class="modal-section">
+          <span class="tracker-label">Rewatches</span>
+          <div class="stepper-row">
+            <button class="tb-btn" id="entry-rep-dec" type="button">−</button>
+            <input class="tracker-input stepper-input" id="entry-rep-input" type="number" min="0" value="0" />
+            <button class="tb-btn" id="entry-rep-inc" type="button">+</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-section">
+        <div class="modal-score-head">
+          <span class="tracker-label">Your Rating (0–10)</span>
+          <strong class="modal-score-val" id="entry-score-val">Unrated</strong>
+        </div>
+        <input class="score-slider" id="entry-score-slider" type="range" min="0" max="10" step="0.5" value="0" />
+      </div>
+
+      <div class="modal-row-2">
+        <div class="modal-section">
+          <div class="modal-score-head">
+            <span class="tracker-label">Start Date</span>
+            <button class="link-btn" id="entry-start-today" type="button">Today</button>
+          </div>
+          <input class="tracker-input" id="entry-start-date" type="date" />
+        </div>
+
+        <div class="modal-section">
+          <div class="modal-score-head">
+            <span class="tracker-label">Finish Date</span>
+            <button class="link-btn" id="entry-end-today" type="button">Today</button>
+          </div>
+          <input class="tracker-input" id="entry-end-date" type="date" />
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <button class="tb-btn" id="entry-modal-cancel" type="button">Cancel</button>
+        <button class="cta-btn" id="entry-modal-save" type="button">✓ Save Changes</button>
+      </div>
+    </div>
+  </div>
 
   <div class="toast" id="toast" hidden></div>
 
