@@ -117,14 +117,25 @@ code { font-family: var(--font-mono); font-size: 0.85em; background: var(--surfa
   padding: 0.15rem 0.5rem; border-radius: 999px;
   background: var(--accent-soft); color: var(--accent); border: 1px solid var(--border-soft);
 }
-.main-nav { display: flex; gap: 0.25rem; margin-left: 0.5rem; }
+.main-nav { position: relative; display: flex; gap: 0.25rem; margin-left: 0.5rem; }
+.main-nav .nav-indicator {
+  position: absolute; top: 0; bottom: 0; left: 0; z-index: 0;
+  border-radius: 999px; background: var(--accent);
+  box-shadow: 0 4px 16px var(--accent-glow);
+  pointer-events: none; opacity: 0;
+  transition: transform 0.38s cubic-bezier(0.34, 1.28, 0.64, 1), width 0.34s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+  will-change: transform, width;
+}
 .nav-pill {
+  position: relative; z-index: 1;
   background: transparent; color: var(--muted); border: 1px solid transparent;
   border-radius: 999px; padding: 0.38rem 0.85rem; font-size: 0.88rem; font-weight: 600; cursor: pointer;
-  transition: background 0.15s, color 0.15s;
+  transition: background 0.18s ease, color 0.22s ease, transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
-.nav-pill:hover { color: var(--text); background: var(--surface-2); }
-.nav-pill.active { background: var(--accent); color: var(--accent-fg); }
+.nav-pill:hover { color: var(--text); background: color-mix(in srgb, var(--surface-2) 70%, transparent); }
+.nav-pill.active { background: transparent; color: var(--accent-fg); }
+:root[data-low-end="true"] .main-nav .nav-indicator { display: none; }
+:root[data-low-end="true"] .nav-pill.active { background: var(--accent); }
 
 .search-form {
   flex: 1;
@@ -169,8 +180,8 @@ code { font-family: var(--font-mono); font-size: 0.85em; background: var(--surfa
 /* Main Container */
 .shell { width: min(1420px, 96%); margin: 1.25rem auto 3rem; }
 .view { display: none; }
-.view.active { display: block; animation: viewIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) both; }
-.view.active.view-back { animation: viewBack 0.24s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.view.active { display: block; animation: viewIn 0.38s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.view.active.view-back { animation: viewBack 0.34s cubic-bezier(0.22, 1, 0.36, 1) both; }
 .shelf-actions { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
 .sort-select {
   background: var(--surface-2); color: var(--text); border: 1px solid var(--border-soft);
@@ -180,19 +191,67 @@ code { font-family: var(--font-mono); font-size: 0.85em; background: var(--surfa
 .sort-select:hover, .sort-select:focus { border-color: var(--accent); outline: none; }
 .sort-select[hidden] { display: none; }
 
-/* Anikoto Spotlight Hero */
+/* Anikoto Spotlight Hero (Live Finger-Tracking 3-Slot Carousel) */
 .spotlight {
   position: relative;
-  border-radius: 20px;
+  border-radius: 22px;
   overflow: hidden;
   border: 1px solid var(--border-soft);
   background: var(--surface);
   min-height: 330px;
   margin-bottom: 1.8rem;
-  box-shadow: 0 20px 54px var(--shadow);
+  box-shadow: 0 22px 58px var(--shadow);
   touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
 }
 .spotlight[hidden], .shelf-block[hidden] { display: none !important; }
+.spot-viewport {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+}
+.spot-track {
+  display: flex;
+  width: 100%;
+  transform: translate3d(-100%, 0, 0);
+  will-change: transform;
+}
+.spot-track.animating {
+  transition: transform 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.spot-track.snapping {
+  transition: transform 0.36s cubic-bezier(0.34, 1.38, 0.64, 1);
+}
+.spot-slide {
+  flex: 0 0 100%;
+  width: 100%;
+  min-width: 100%;
+  position: relative;
+  overflow: hidden;
+  will-change: transform, opacity;
+}
+.spot-slide.slide-anim {
+  transition: transform 0.42s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.38s ease;
+}
+.spot-drag-rail {
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  height: 3px;
+  z-index: 5;
+  background: color-mix(in srgb, var(--border) 35%, transparent);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+.spotlight.dragging .spot-drag-rail { opacity: 1; }
+.spot-drag-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, var(--accent), var(--accent-2, var(--accent)));
+  border-radius: 999px;
+  box-shadow: 0 0 12px var(--accent-glow);
+}
 .spotlight-skeleton {
   height: 330px;
   background: linear-gradient(100deg, var(--surface) 25%, var(--surface-2) 50%, var(--surface) 75%);
@@ -214,9 +273,13 @@ code { font-family: var(--font-mono); font-size: 0.85em; background: var(--surfa
 .spot-bg {
   position: absolute; inset: 0;
   background-size: cover; background-position: center 22%;
-  filter: blur(18px) saturate(1.2);
-  transform: scale(1.1);
-  opacity: 0.28;
+  filter: blur(16px) saturate(1.25);
+  transform: scale(1.08);
+  opacity: 0.3;
+  will-change: transform;
+}
+.spot-slide[data-slot="curr"] .spot-bg {
+  animation: kenBurns 12s ease-in-out infinite alternate;
 }
 .spot-scrim {
   position: absolute; inset: 0;
@@ -265,13 +328,27 @@ code { font-family: var(--font-mono); font-size: 0.85em; background: var(--surfa
 }
 .spot-arrows-row { display: flex; align-items: center; gap: 0.45rem; }
 .mobile-spot-watch { display: none; }
-.spot-dots { display: flex; gap: 0.35rem; }
+.spot-dots { display: flex; gap: 0.38rem; align-items: center; }
 .spot-dot {
+  position: relative; overflow: hidden;
   width: 8px; height: 8px; border-radius: 999px; border: none;
-  background: color-mix(in srgb, var(--muted) 45%, transparent); cursor: pointer; padding: 0;
-  transition: width 0.2s, background 0.2s;
+  background: color-mix(in srgb, var(--muted) 40%, transparent); cursor: pointer; padding: 0;
+  transition: width 0.34s cubic-bezier(0.34, 1.35, 0.64, 1), background 0.22s ease;
 }
-.spot-dot.active { width: 22px; background: var(--accent); }
+.spot-dot.active {
+  width: 36px;
+  background: color-mix(in srgb, var(--accent) 26%, var(--surface-2));
+}
+.spot-dot-fill {
+  position: absolute; inset: 0;
+  background: var(--accent);
+  border-radius: 999px;
+  transform-origin: left center;
+  transform: scaleX(0);
+  animation: spotProgress 4.5s linear forwards;
+}
+.spotlight.dragging .spot-dot-fill,
+.spotlight.paused .spot-dot-fill { animation-play-state: paused; }
 .spot-arrow {
   width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--border-soft);
   background: var(--surface-2); color: var(--text); font-size: 1rem; cursor: pointer;
@@ -303,15 +380,29 @@ code { font-family: var(--font-mono); font-size: 0.85em; background: var(--surfa
 .poster-grid.wide { grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); }
 
 .anime-card {
+  position: relative;
   background: var(--surface); border: 1px solid var(--border-soft);
   border-radius: 14px; overflow: hidden; cursor: pointer;
   display: flex; flex-direction: column;
   contain: layout style paint;
   content-visibility: auto;
   contain-intrinsic-size: 0 280px;
-  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.16s ease, box-shadow 0.18s ease;
-  animation: cardIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
-  animation-delay: calc(min(var(--i, 0), 8) * 14ms);
+  transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease, box-shadow 0.26s ease, opacity 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: cardIn 0.44s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(min(var(--i, 0), 10) * 32ms);
+}
+.anime-card.reveal-pending {
+  animation: none;
+  opacity: 0;
+  transform: translate3d(0, 28px, 0) scale(0.935);
+}
+.anime-card.reveal-shown {
+  animation: none;
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  transition: opacity 0.48s cubic-bezier(0.22, 1, 0.36, 1) calc(var(--col, 0) * 55ms),
+              transform 0.52s cubic-bezier(0.22, 1, 0.36, 1) calc(var(--col, 0) * 55ms),
+              border-color 0.2s ease, box-shadow 0.26s ease;
 }
 @media (hover: hover) {
   .anime-card:hover { transform: translateY(-4px); border-color: var(--accent); box-shadow: 0 14px 32px var(--shadow); }
@@ -587,74 +678,106 @@ video::cue {
 }
 .toast[hidden] { display: none; }
 
-/* Lightweight GPU-accelerated animations & micro-interactions */
+/* Rich GPU-accelerated animations & micro-interactions */
 @keyframes viewIn {
-  from { opacity: 0; transform: translate3d(0, 14px, 0) scale(0.99); }
+  from { opacity: 0; transform: translate3d(0, 24px, 0) scale(0.978); }
   to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
 }
 @keyframes viewBack {
-  from { opacity: 0; transform: translate3d(-16px, 0, 0); }
-  to { opacity: 1; transform: translate3d(0, 0, 0); }
-}
-@keyframes cardIn {
-  from { opacity: 0; transform: translate3d(0, 14px, 0) scale(0.965); }
+  from { opacity: 0; transform: translate3d(-30px, 0, 0) scale(0.985); }
   to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
 }
-@keyframes spotIn {
-  from { opacity: 0; transform: translate3d(14px, 0, 0); }
-  to { opacity: 1; transform: translate3d(0, 0, 0); }
+@keyframes cardIn {
+  from { opacity: 0; transform: translate3d(0, 26px, 0) scale(0.935); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
 }
-@keyframes spotPosterIn {
-  from { opacity: 0; transform: scale(0.93) translate3d(0, 6px, 0); }
-  to { opacity: 1; transform: scale(1) translate3d(0, 0, 0); }
+@keyframes kenBurns {
+  0% { transform: scale(1.06) translate3d(0, 0, 0); }
+  100% { transform: scale(1.16) translate3d(-1.5%, -1%, 0); }
 }
-@keyframes spotBgIn {
-  from { opacity: 0; transform: scale(1.14); }
-  to { opacity: 0.28; transform: scale(1.1); }
+@keyframes spotProgress {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
 }
 @keyframes fadeRise {
-  from { opacity: 0; transform: translate3d(0, 12px, 0); }
-  to { opacity: 1; transform: translate3d(0, 0, 0); }
+  from { opacity: 0; transform: translate3d(0, 18px, 0) scale(0.985); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes epIn {
+  from { opacity: 0; transform: translate3d(0, 10px, 0) scale(0.9); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
 }
 @keyframes pillPop {
-  0% { transform: scale(0.92); }
-  65% { transform: scale(1.045); }
+  0% { transform: scale(0.9); }
+  60% { transform: scale(1.06); }
   100% { transform: scale(1); }
 }
 @keyframes epPulse {
-  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 42%, transparent); }
-  50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 0%, transparent); }
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 46%, transparent); }
+  50% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--accent) 0%, transparent); }
 }
 @keyframes toastIn {
-  0% { opacity: 0; transform: translate3d(0, 16px, 0) scale(0.94); }
-  70% { opacity: 1; transform: translate3d(0, -2px, 0) scale(1.01); }
+  0% { opacity: 0; transform: translate3d(0, 22px, 0) scale(0.9); }
+  65% { opacity: 1; transform: translate3d(0, -3px, 0) scale(1.02); }
   100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
 }
 @keyframes seekPop {
-  from { opacity: 0; transform: translateY(-50%) scale(0.8); }
-  to { opacity: 1; transform: translateY(-50%) scale(1); }
+  0% { opacity: 0; transform: translateY(-50%) scale(0.72); }
+  70% { opacity: 1; transform: translateY(-50%) scale(1.06); }
+  100% { opacity: 1; transform: translateY(-50%) scale(1); }
 }
-@keyframes cueIn {
-  from { opacity: 0; transform: translateY(3px); }
-  to { opacity: 1; transform: translateY(0); }
+@keyframes rippleWave {
+  0% { transform: translate(-50%, -50%) scale(0); opacity: 0.42; }
+  100% { transform: translate(-50%, -50%) scale(1); opacity: 0; }
 }
-.spot-content { animation: spotIn 0.34s cubic-bezier(0.22, 1, 0.36, 1) both; }
-.spot-poster { animation: spotPosterIn 0.38s cubic-bezier(0.22, 1, 0.36, 1) both; }
-.spot-bg { animation: spotBgIn 0.45s cubic-bezier(0.22, 1, 0.36, 1) both; }
-.seek-badge { animation: seekPop 0.18s cubic-bezier(0.34, 1.56, 0.64, 1) both; }
-.nav-pill.active, .dock-btn.active, .pill.active { animation: pillPop 0.26s cubic-bezier(0.34, 1.56, 0.64, 1) both; }
-.ep-tile.active { animation: pillPop 0.24s cubic-bezier(0.34, 1.56, 0.64, 1) both, epPulse 2.4s ease-in-out 0.3s infinite; }
-.watch-theater .player-stage { animation: fadeRise 0.28s cubic-bezier(0.22, 1, 0.36, 1) both; }
-.watch-theater .player-toolbar { animation: fadeRise 0.3s cubic-bezier(0.22, 1, 0.36, 1) 0.04s both; }
-.watch-theater .server-bar { animation: fadeRise 0.32s cubic-bezier(0.22, 1, 0.36, 1) 0.07s both; }
-.watch-theater .episode-panel { animation: fadeRise 0.34s cubic-bezier(0.22, 1, 0.36, 1) 0.1s both; }
-.watch-details-card { animation: fadeRise 0.36s cubic-bezier(0.22, 1, 0.36, 1) 0.12s both; }
-.settings-panel { animation: fadeRise 0.28s cubic-bezier(0.22, 1, 0.36, 1) both; }
-.brand-btn { transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1); }
-.brand-btn:active { transform: scale(0.95); }
+.kaidy-ripple {
+  position: absolute;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 48%, #ffffff);
+  pointer-events: none;
+  z-index: 8;
+  animation: rippleWave 0.52s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
 .cta-btn, .tb-btn, .pill, .chip-btn, .dock-btn, .ep-tile, .spot-arrow, .nav-pill, .mini-pill, .swatch, .src-icon-btn {
-  transition: transform 0.16s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.18s ease, filter 0.16s ease;
+  position: relative;
+  overflow: hidden;
+  transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.18s ease, border-color 0.18s ease, color 0.18s ease, box-shadow 0.2s ease, filter 0.18s ease;
 }
+.seek-badge { animation: seekPop 0.24s cubic-bezier(0.34, 1.56, 0.64, 1) both; }
+.pill.active { animation: pillPop 0.3s cubic-bezier(0.34, 1.56, 0.64, 1) both; }
+.ep-tile { animation: epIn 0.3s cubic-bezier(0.22, 1, 0.36, 1) both; animation-delay: calc(min(var(--i, 0), 20) * 16ms); }
+.ep-tile.active { animation: pillPop 0.28s cubic-bezier(0.34, 1.56, 0.64, 1) both, epPulse 2.2s ease-in-out 0.3s infinite; }
+.watch-theater .player-stage { animation: fadeRise 0.36s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.watch-theater .player-toolbar { animation: fadeRise 0.38s cubic-bezier(0.22, 1, 0.36, 1) 0.06s both; }
+.watch-theater .server-bar { animation: fadeRise 0.4s cubic-bezier(0.22, 1, 0.36, 1) 0.1s both; }
+.watch-theater .episode-panel { animation: fadeRise 0.42s cubic-bezier(0.22, 1, 0.36, 1) 0.14s both; }
+.watch-details-card { animation: fadeRise 0.44s cubic-bezier(0.22, 1, 0.36, 1) 0.18s both; }
+.settings-panel { animation: fadeRise 0.38s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.brand-btn { transition: transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1); }
+.brand-btn:active { transform: scale(0.93); }
+
+/* Low-End Device Mode (lightweight instant animations) */
+:root[data-low-end="true"] .view.active { animation-duration: 0.16s; }
+:root[data-low-end="true"] .view.active.view-back { animation-duration: 0.14s; }
+:root[data-low-end="true"] .anime-card,
+:root[data-low-end="true"] .ep-tile,
+:root[data-low-end="true"] .spot-bg,
+:root[data-low-end="true"] .settings-panel,
+:root[data-low-end="true"] .watch-theater .player-stage,
+:root[data-low-end="true"] .watch-theater .player-toolbar,
+:root[data-low-end="true"] .watch-theater .server-bar,
+:root[data-low-end="true"] .watch-theater .episode-panel,
+:root[data-low-end="true"] .watch-details-card {
+  animation: none !important;
+  opacity: 1 !important;
+  transform: none !important;
+}
+:root[data-low-end="true"] .ep-tile.active { animation: none !important; }
+:root[data-low-end="true"] .spot-track.animating,
+:root[data-low-end="true"] .spot-track.snapping { transition-duration: 0.18s; }
+:root[data-low-end="true"] .kaidy-ripple { display: none !important; }
+:root[data-low-end="true"] .topbar,
+:root[data-low-end="true"] .mobile-dock { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
 .cta-btn:active, .tb-btn:active, .pill:active, .chip-btn:active, .dock-btn:active, .ep-tile:active, .spot-arrow:active, .mini-pill:active, .swatch:active, .src-icon-btn:active {
   transform: scale(0.95);
 }
@@ -818,14 +941,25 @@ video::cue {
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 4px;
     padding: 5px;
-    border-radius: 16px;
-    background: color-mix(in srgb, var(--surface) 96%, transparent);
+    border-radius: 18px;
+    background: color-mix(in srgb, var(--surface) 95%, transparent);
     border: 1px solid var(--border-soft);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
-    box-shadow: 0 10px 26px var(--shadow);
-    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    box-shadow: 0 12px 30px var(--shadow);
+    transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease;
     will-change: transform, opacity;
+  }
+  .mobile-dock .nav-indicator {
+    position: absolute;
+    top: 5px; bottom: 5px; left: 0; z-index: 0;
+    border-radius: 13px;
+    background: var(--accent);
+    box-shadow: 0 4px 16px var(--accent-glow);
+    pointer-events: none;
+    opacity: 0;
+    transition: transform 0.38s cubic-bezier(0.34, 1.28, 0.64, 1), width 0.32s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+    will-change: transform, width;
   }
   .mobile-dock.dock-hidden {
     transform: translateY(calc(100% + 28px));
@@ -835,15 +969,20 @@ video::cue {
   body.dock-is-hidden { padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
   body.dock-is-hidden .toast { bottom: calc(18px + env(safe-area-inset-bottom)); }
   .dock-btn {
+    position: relative;
+    z-index: 1;
     border: none;
-    border-radius: 11px;
+    border-radius: 13px;
     min-height: 44px;
     background: transparent;
     color: var(--muted);
     font-size: 0.78rem;
     font-weight: 700;
     cursor: pointer;
+    transition: color 0.24s ease, transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1);
   }
-  .dock-btn.active { background: var(--accent); color: var(--accent-fg); }
+  .dock-btn.active { background: transparent; color: var(--accent-fg); }
+  :root[data-low-end="true"] .mobile-dock .nav-indicator { display: none; }
+  :root[data-low-end="true"] .dock-btn.active { background: var(--accent); }
   .toast { left: 12px; right: 12px; bottom: calc(74px + env(safe-area-inset-bottom)); text-align: center; }
 }

@@ -24,6 +24,10 @@
     })(),
     privateMode: false,
     isAndroid: false,
+    lowEndMode: (() => {
+      try { return localStorage.getItem("kaidy-low-end-mode") === "1"; } catch { return false; }
+    })(),
+    spotlightAnimating: false,
     playbackRate: 1,
     subtitlesEnabled: true,
     searchBackend: (() => {
@@ -175,6 +179,80 @@
     document.querySelectorAll(".swatch").forEach((s) => s.classList.toggle("selected", s.dataset.theme === t.name));
   }
 
+  function applyLowEndMode(flag) {
+    state.lowEndMode = !!flag;
+    document.documentElement.dataset.lowEnd = state.lowEndMode ? "true" : "false";
+    try { localStorage.setItem("kaidy-low-end-mode", state.lowEndMode ? "1" : "0"); } catch {}
+    syncNavIndicators();
+  }
+
+  let cardRevealObserver = null;
+  function observeRevealCards(container) {
+    if (!container) return;
+    const cards = Array.from(container.querySelectorAll(".anime-card"));
+    if (!cards.length) return;
+    if (state.lowEndMode || typeof IntersectionObserver === "undefined") {
+      cards.forEach((c) => {
+        c.classList.remove("reveal-pending");
+        c.classList.add("reveal-shown");
+      });
+      return;
+    }
+    if (!cardRevealObserver) {
+      cardRevealObserver = new IntersectionObserver((entries) => {
+        let batchIdx = 0;
+        entries.forEach((entry) => {
+          if (!entry.isIntersecting) return;
+          const el = entry.target;
+          el.style.setProperty("--col", String(batchIdx % 4));
+          batchIdx++;
+          el.classList.remove("reveal-pending");
+          el.classList.add("reveal-shown");
+          cardRevealObserver.unobserve(el);
+        });
+      }, { rootMargin: "40px 0px -10px 0px", threshold: 0.04 });
+    }
+    const vh = window.innerHeight || 800;
+    cards.forEach((card, idx) => {
+      const rect = card.getBoundingClientRect();
+      if (rect.top < vh + 60 && idx < 8) {
+        card.classList.remove("reveal-pending", "reveal-shown");
+      } else {
+        card.classList.add("reveal-pending");
+        cardRevealObserver.observe(card);
+      }
+    });
+  }
+
+  function ensureNavIndicator(navEl) {
+    if (!navEl) return null;
+    let ind = navEl.querySelector(":scope > .nav-indicator");
+    if (!ind) {
+      ind = document.createElement("span");
+      ind.className = "nav-indicator";
+      ind.setAttribute("aria-hidden", "true");
+      navEl.prepend(ind);
+    }
+    return ind;
+  }
+
+  function syncNavIndicators() {
+    [".main-nav", ".mobile-dock"].forEach((sel) => {
+      const nav = $(sel);
+      if (!nav) return;
+      const ind = ensureNavIndicator(nav);
+      if (!ind) return;
+      const activeBtn = nav.querySelector(".nav-pill.active, .dock-btn.active");
+      if (!activeBtn || activeBtn.offsetWidth === 0 || state.lowEndMode) {
+        ind.style.opacity = "0";
+        return;
+      }
+      ind.style.width = `${activeBtn.offsetWidth}px`;
+      ind.style.transform = `translate3d(${activeBtn.offsetLeft}px, 0, 0)`;
+      ind.style.opacity = "1";
+    });
+  }
+
   function setMobileDockHidden(hidden) {
     const dock = $(".mobile-dock");
     if (!dock) return;
@@ -225,6 +303,7 @@
       v.classList.toggle("view-back", active && !!opts.fromBack);
     });
     document.querySelectorAll(".nav-pill, .dock-btn").forEach((b) => b.classList.toggle("active", b.dataset.view === next));
+    requestAnimationFrame(syncNavIndicators);
     setMobileDockHidden(next === "watch");
     if (next === "library") {
       renderLibraryPills();
@@ -299,14 +378,7 @@
 
   window.__kaidyHandleBack = navigateBack;
 
-  function renderSpotlight() {
-    const wrap = $("#spotlight-wrap");
-    if (!state.spotlight.length) {
-      wrap.innerHTML = `<div class="spotlight-skeleton">No trending spotlight titles available right now. Use Search above!</div>`;
-      return;
-    }
-    const idx = ((state.spotlightIdx % state.spotlight.length) + state.spotlight.length) % state.spotlight.length;
-    const a = state.spotlight[idx];
+  function buildSpotlightSlideHTML(a, idx, slot) {
     const title = animeTitle(a);
     const cover = a.CoverURL || "./kaidy.png";
     const meta = [];
@@ -317,22 +389,55 @@
     if (Array.isArray(a.Genres)) {
       a.Genres.slice(0, 3).forEach((g) => meta.push(`<span class="meta-pill">${esc(g)}</span>`));
     }
-    const dots = state.spotlight.map((_, i) => `<button class="spot-dot ${i === idx ? "active" : ""}" data-spot="${i}" type="button" aria-label="Slide ${i + 1}"></button>`).join("");
-
-    wrap.innerHTML = `
-      <div class="spot-bg" style="background-image:url('${esc(cover)}')"></div>
-      <div class="spot-scrim"></div>
-      <div class="spot-content">
-        <img class="spot-poster" src="${esc(cover)}" alt="${esc(title)}" />
-        <div>
-          <span class="spot-rank">#${idx + 1} Spotlight</span>
-          <h1 class="spot-title">${esc(title)}</h1>
-          <div class="spot-meta">${meta.join("")}</div>
-          <p class="spot-syn">${esc(cleanSynopsis(a.Description) || (state.isAndroid ? "Stream right in Kaidy with AniSkip and AniList/MAL sync." : "Stream in-page or via MPV with AniSkip, Discord RPC, and AniList/MAL sync."))}</p>
-          <div class="spot-actions desktop-spot-actions">
-            <button class="cta-btn" id="spot-watch-btn" type="button">▶ Watch Now</button>
-            ${state.isAndroid ? "" : `<button class="cta-btn secondary desktop-only" id="spot-mpv-btn" type="button">Open in MPV</button>`}
+    return `
+      <div class="spot-slide" data-slot="${slot}" data-spot-idx="${idx}">
+        <div class="spot-bg" style="background-image:url('${esc(cover)}')"></div>
+        <div class="spot-scrim"></div>
+        <div class="spot-content">
+          <img class="spot-poster" src="${esc(cover)}" alt="${esc(title)}" draggable="false" />
+          <div>
+            <span class="spot-rank">#${idx + 1} Spotlight</span>
+            <h1 class="spot-title">${esc(title)}</h1>
+            <div class="spot-meta">${meta.join("")}</div>
+            <p class="spot-syn">${esc(cleanSynopsis(a.Description) || (state.isAndroid ? "Stream right in Kaidy with AniSkip and AniList/MAL sync." : "Stream in-page or via MPV with AniSkip, Discord RPC, and AniList/MAL sync."))}</p>
+            <div class="spot-actions desktop-spot-actions">
+              <button class="cta-btn" data-spot-watch="${idx}" type="button">▶ Watch Now</button>
+              ${state.isAndroid ? "" : `<button class="cta-btn secondary desktop-only" data-spot-mpv="${idx}" type="button">Open in MPV</button>`}
+            </div>
           </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderSpotlight() {
+    const wrap = $("#spotlight-wrap");
+    if (!wrap) return;
+    if (!state.spotlight.length) {
+      wrap.innerHTML = `<div class="spotlight-skeleton">No trending spotlight titles available right now. Use Search above!</div>`;
+      return;
+    }
+    const len = state.spotlight.length;
+    const idx = ((state.spotlightIdx % len) + len) % len;
+    const prevIdx = (idx - 1 + len) % len;
+    const nextIdx = (idx + 1) % len;
+    state.spotlightIdx = idx;
+    state.spotlightAnimating = false;
+
+    const a = state.spotlight[idx];
+    const dots = state.spotlight.map((_, i) => `
+      <button class="spot-dot ${i === idx ? "active" : ""}" data-spot="${i}" type="button" aria-label="Slide ${i + 1}">
+        ${i === idx ? `<i class="spot-dot-fill"></i>` : ""}
+      </button>
+    `).join("");
+
+    wrap.classList.remove("dragging");
+    wrap.innerHTML = `
+      <div class="spot-viewport">
+        <div class="spot-track" id="spot-track">
+          ${buildSpotlightSlideHTML(state.spotlight[prevIdx], prevIdx, "prev")}
+          ${buildSpotlightSlideHTML(a, idx, "curr")}
+          ${buildSpotlightSlideHTML(state.spotlight[nextIdx], nextIdx, "next")}
         </div>
       </div>
       <div class="spot-nav">
@@ -343,29 +448,101 @@
           <button class="spot-arrow" id="spot-next" type="button" aria-label="Next">›</button>
         </div>
       </div>
+      <div class="spot-drag-rail"><div class="spot-drag-fill" id="spot-drag-fill"></div></div>
     `;
 
-    $("#spot-watch-btn").onclick = () => openWatch(a);
+    wrap.querySelectorAll("[data-spot-watch]").forEach((btn) => {
+      btn.onclick = () => {
+        const i = Number(btn.dataset.spotWatch);
+        if (state.spotlight[i]) openWatch(state.spotlight[i]);
+      };
+    });
+    wrap.querySelectorAll("[data-spot-mpv]").forEach((btn) => {
+      btn.onclick = () => {
+        const i = Number(btn.dataset.spotMpv);
+        const item = state.spotlight[i];
+        if (item) launchExternal(item, Math.max(1, (item.Progress || 0) + 1), state.watch.audio);
+      };
+    });
     const mobWatch = $("#spot-watch-btn-mobile");
     if (mobWatch) mobWatch.onclick = () => openWatch(a);
-    const mpvBtn = $("#spot-mpv-btn");
-    if (mpvBtn) mpvBtn.onclick = () => launchExternal(a, Math.max(1, (a.Progress || 0) + 1), state.watch.audio);
-    $("#spot-prev").onclick = () => { state.spotlightIdx--; renderSpotlight(); resetSpotlightTimer(); };
-    $("#spot-next").onclick = () => { state.spotlightIdx++; renderSpotlight(); resetSpotlightTimer(); };
+    $("#spot-prev").onclick = () => animateSpotlightStep(-1);
+    $("#spot-next").onclick = () => animateSpotlightStep(1);
     wrap.querySelectorAll(".spot-dot").forEach((d) => {
-      d.onclick = () => { state.spotlightIdx = Number(d.dataset.spot); renderSpotlight(); resetSpotlightTimer(); };
+      d.onclick = () => {
+        const target = Number(d.dataset.spot);
+        if (target === idx) return;
+        const dir = target > idx ? 1 : -1;
+        state.spotlightIdx = (target - dir + len) % len;
+        animateSpotlightStep(dir, target);
+      };
     });
+  }
+
+  function animateSpotlightStep(dir, explicitTargetIdx) {
+    const len = state.spotlight.length;
+    if (len < 2 || state.spotlightAnimating) return;
+    const wrap = $("#spotlight-wrap");
+    const track = $("#spot-track");
+    if (!wrap || !track) {
+      state.spotlightIdx = explicitTargetIdx !== undefined ? explicitTargetIdx : (state.spotlightIdx + dir + len) % len;
+      renderSpotlight();
+      resetSpotlightTimer();
+      return;
+    }
+
+    if (explicitTargetIdx !== undefined) {
+      const slotName = dir > 0 ? "next" : "prev";
+      const slotEl = track.querySelector(`.spot-slide[data-slot="${slotName}"]`);
+      if (slotEl) {
+        const tmp = document.createElement("div");
+        tmp.innerHTML = buildSpotlightSlideHTML(state.spotlight[explicitTargetIdx], explicitTargetIdx, slotName);
+        if (tmp.firstElementChild) slotEl.replaceWith(tmp.firstElementChild);
+      }
+    }
+
+    state.spotlightAnimating = true;
+    const targetPct = dir > 0 ? -200 : 0;
+    const currSlide = track.querySelector('.spot-slide[data-slot="curr"]');
+    const inSlide = track.querySelector(`.spot-slide[data-slot="${dir > 0 ? "next" : "prev"}"]`);
+    if (currSlide && !state.lowEndMode) {
+      currSlide.classList.add("slide-anim");
+      currSlide.style.transform = "scale(0.94)";
+      currSlide.style.opacity = "0.55";
+    }
+    if (inSlide && !state.lowEndMode) {
+      inSlide.classList.add("slide-anim");
+      inSlide.style.transform = "scale(1)";
+      inSlide.style.opacity = "1";
+    }
+    track.classList.remove("snapping");
+    track.classList.add("animating");
+    track.style.transform = `translate3d(${targetPct}%, 0, 0)`;
+
+    let finished = false;
+    const done = () => {
+      if (finished) return;
+      finished = true;
+      state.spotlightIdx = explicitTargetIdx !== undefined
+        ? ((explicitTargetIdx % len) + len) % len
+        : ((state.spotlightIdx + dir) % len + len) % len;
+      state.spotlightAnimating = false;
+      renderSpotlight();
+      resetSpotlightTimer();
+    };
+    track.addEventListener("transitionend", done, { once: true });
+    setTimeout(done, state.lowEndMode ? 220 : 450);
   }
 
   function resetSpotlightTimer() {
     clearInterval(state.spotlightTimer);
     if (state.spotlight.length > 1) {
       state.spotlightTimer = setInterval(() => {
-        if (state.view === "home") {
-          state.spotlightIdx = (state.spotlightIdx + 1) % state.spotlight.length;
-          renderSpotlight();
+        const wrap = $("#spotlight-wrap");
+        if (state.view === "home" && !state.spotlightAnimating && (!wrap || !wrap.classList.contains("dragging"))) {
+          animateSpotlightStep(1);
         }
-      }, 4000);
+      }, 4500);
     }
   }
 
@@ -526,6 +703,7 @@
         card.style.setProperty("--i", String(idx));
         grid.appendChild(card);
       });
+      observeRevealCards(grid);
     }
   }
 
@@ -655,8 +833,9 @@
       return;
     }
     const prog = state.watch.anime ? state.watch.anime.Progress || 0 : 0;
-    slice.forEach((ep) => {
+    slice.forEach((ep, idx) => {
       const btn = document.createElement("button");
+      btn.style.setProperty("--i", String(idx));
       btn.type = "button";
       btn.className = "ep-tile";
       if (ep.Number <= prog) btn.classList.add("watched");
@@ -1277,6 +1456,7 @@
       card.style.setProperty("--i", String(idx));
       grid.appendChild(card);
     });
+    observeRevealCards(grid);
   }
 
   async function refreshDownloads() {
@@ -2015,6 +2195,15 @@
       if (state.searchItems !== null) renderHome();
     };
     form.appendChild(sortRow);
+
+    const lowEndRow = document.createElement("div");
+    lowEndRow.className = "pref-row";
+    lowEndRow.innerHTML = `<label>Low-End Device Mode (Lighter Animations)</label><input type="checkbox" ${state.lowEndMode ? "checked" : ""} />`;
+    lowEndRow.querySelector("input").onchange = (e) => {
+      applyLowEndMode(e.target.checked);
+      showToast(e.target.checked ? "Low-End Device Mode: ON (lightweight animations)" : "Rich Smooth Animations: ON");
+    };
+    form.appendChild(lowEndRow);
   }
 
   function wireEvents() {
@@ -2164,45 +2353,153 @@
       };
     }
 
-    // Touch & mouse swipe left/right on Spotlight carousel
     const spotWrap = $("#spotlight-wrap");
     if (spotWrap) {
-      let swX = 0, swY = 0, swActive = false;
-      spotWrap.addEventListener("touchstart", (e) => {
-        if (!e.touches || !e.touches.length) return;
-        swX = e.touches[0].clientX;
-        swY = e.touches[0].clientY;
-        swActive = true;
-      }, { passive: true });
-      spotWrap.addEventListener("touchend", (e) => {
-        if (!swActive || !e.changedTouches || !e.changedTouches.length) return;
-        swActive = false;
-        const dx = e.changedTouches[0].clientX - swX;
-        const dy = e.changedTouches[0].clientY - swY;
-        if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.2 && state.spotlight.length > 1) {
-          state.spotlightIdx += dx < 0 ? 1 : -1;
-          renderSpotlight();
+      let dragStartX = 0, dragStartY = 0, dragLastX = 0, dragStartTime = 0;
+      let dragActive = false, dragLockedHoriz = false, dragLockedVert = false;
+
+      const startDrag = (x, y) => {
+        if (state.spotlight.length < 2 || state.spotlightAnimating) return;
+        dragStartX = x;
+        dragLastX = x;
+        dragStartY = y;
+        dragStartTime = performance.now();
+        dragActive = true;
+        dragLockedHoriz = false;
+        dragLockedVert = false;
+        clearInterval(state.spotlightTimer);
+      };
+
+      const moveDrag = (x, y, preventDefaultFn) => {
+        if (!dragActive) return;
+        const dx = x - dragStartX;
+        const dy = y - dragStartY;
+        if (!dragLockedHoriz && !dragLockedVert) {
+          if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy) * 1.1) {
+            dragLockedHoriz = true;
+            spotWrap.classList.add("dragging");
+            const track = $("#spot-track");
+            if (track) track.classList.remove("animating", "snapping");
+          } else if (Math.abs(dy) > 10) {
+            dragLockedVert = true;
+            dragActive = false;
+            resetSpotlightTimer();
+            return;
+          } else {
+            return;
+          }
+        }
+        if (preventDefaultFn) preventDefaultFn();
+        dragLastX = x;
+        const width = spotWrap.clientWidth || 360;
+        const clampedDx = Math.max(-width * 0.95, Math.min(width * 0.95, dx));
+        const progress = Math.min(1, Math.abs(clampedDx) / width);
+        const track = $("#spot-track");
+        if (track) {
+          track.style.transform = `translate3d(calc(-100% + ${clampedDx}px), 0, 0)`;
+          if (!state.lowEndMode) {
+            const currSlide = track.querySelector('.spot-slide[data-slot="curr"]');
+            const inSlide = track.querySelector(`.spot-slide[data-slot="${clampedDx < 0 ? "next" : "prev"}"]`);
+            const otherSlide = track.querySelector(`.spot-slide[data-slot="${clampedDx < 0 ? "prev" : "next"}"]`);
+            if (currSlide) {
+              currSlide.classList.remove("slide-anim");
+              currSlide.style.transform = `scale(${(1 - progress * 0.055).toFixed(4)})`;
+              currSlide.style.opacity = `${(1 - progress * 0.35).toFixed(3)}`;
+            }
+            if (inSlide) {
+              inSlide.classList.remove("slide-anim");
+              inSlide.style.transform = `scale(${(0.93 + progress * 0.07).toFixed(4)})`;
+              inSlide.style.opacity = `${(0.55 + progress * 0.45).toFixed(3)}`;
+            }
+            if (otherSlide) {
+              otherSlide.style.transform = "";
+              otherSlide.style.opacity = "";
+            }
+          }
+        }
+        const fill = $("#spot-drag-fill");
+        if (fill) {
+          fill.style.width = `${Math.round(progress * 100)}%`;
+        }
+      };
+
+      const endDrag = () => {
+        if (!dragActive) return;
+        dragActive = false;
+        const dx = dragLastX - dragStartX;
+        const dt = Math.max(16, performance.now() - dragStartTime);
+        const velocity = Math.abs(dx) / dt;
+        const width = spotWrap.clientWidth || 360;
+        spotWrap.classList.remove("dragging");
+        const fill = $("#spot-drag-fill");
+        if (fill) fill.style.width = "0%";
+
+        if (!dragLockedHoriz) {
+          resetSpotlightTimer();
+          return;
+        }
+        if (Math.abs(dx) > width * 0.2 || (Math.abs(dx) > 32 && velocity > 0.34)) {
+          animateSpotlightStep(dx < 0 ? 1 : -1);
+        } else {
+          const track = $("#spot-track");
+          if (track) {
+            track.classList.remove("animating");
+            track.classList.add("snapping");
+            track.style.transform = "translate3d(-100%, 0, 0)";
+            track.querySelectorAll(".spot-slide").forEach((sl) => {
+              sl.classList.add("slide-anim");
+              sl.style.transform = "scale(1)";
+              sl.style.opacity = "1";
+            });
+          }
           resetSpotlightTimer();
         }
+      };
+
+      spotWrap.addEventListener("touchstart", (e) => {
+        if (!e.touches || !e.touches.length || e.target.closest("button")) return;
+        startDrag(e.touches[0].clientX, e.touches[0].clientY);
       }, { passive: true });
+      spotWrap.addEventListener("touchmove", (e) => {
+        if (!dragActive || !e.touches || !e.touches.length) return;
+        moveDrag(e.touches[0].clientX, e.touches[0].clientY, () => e.preventDefault());
+      }, { passive: false });
+      spotWrap.addEventListener("touchend", endDrag, { passive: true });
+      spotWrap.addEventListener("touchcancel", endDrag, { passive: true });
+
       spotWrap.addEventListener("pointerdown", (e) => {
         if (e.pointerType !== "mouse" || e.target.closest("button")) return;
-        swX = e.clientX;
-        swY = e.clientY;
-        swActive = true;
+        startDrag(e.clientX, e.clientY);
       });
-      spotWrap.addEventListener("pointerup", (e) => {
-        if (!swActive || e.pointerType !== "mouse") return;
-        swActive = false;
-        const dx = e.clientX - swX;
-        const dy = e.clientY - swY;
-        if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.2 && state.spotlight.length > 1) {
-          state.spotlightIdx += dx < 0 ? 1 : -1;
-          renderSpotlight();
-          resetSpotlightTimer();
-        }
+      window.addEventListener("pointermove", (e) => {
+        if (!dragActive || e.pointerType !== "mouse") return;
+        moveDrag(e.clientX, e.clientY);
+      });
+      window.addEventListener("pointerup", (e) => {
+        if (!dragActive || e.pointerType !== "mouse") return;
+        endDrag();
       });
     }
+
+    document.addEventListener("pointerdown", (e) => {
+      if (state.lowEndMode) return;
+      const target = e.target.closest(".anime-card, .cta-btn, .tb-btn, .ep-tile, .dock-btn, .pill, .chip-btn, .spot-arrow");
+      if (!target || target.disabled) return;
+      const rect = target.getBoundingClientRect();
+      if (rect.width < 10 || rect.height < 10) return;
+      const size = Math.max(rect.width, rect.height) * 1.9;
+      const ripple = document.createElement("span");
+      ripple.className = "kaidy-ripple";
+      ripple.style.width = `${size}px`;
+      ripple.style.height = `${size}px`;
+      ripple.style.left = `${e.clientX - rect.left}px`;
+      ripple.style.top = `${e.clientY - rect.top}px`;
+      target.appendChild(ripple);
+      ripple.addEventListener("animationend", () => ripple.remove(), { once: true });
+      setTimeout(() => ripple.remove(), 600);
+    }, { passive: true });
+
+    window.addEventListener("resize", () => requestAnimationFrame(syncNavIndicators), { passive: true });
     $("#download-ep-btn").onclick = async () => {
       const a = state.watch.anime;
       if (!a) return;
@@ -2362,7 +2659,9 @@
   }
 
   async function init() {
+    applyLowEndMode(state.lowEndMode);
     wireEvents();
+    requestAnimationFrame(syncNavIndicators);
     try {
       const savedSpeed = Number(localStorage.getItem("kaidy-web-speed") || "1");
       applyPlaybackRate(savedSpeed);
