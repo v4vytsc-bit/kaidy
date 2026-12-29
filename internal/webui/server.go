@@ -188,6 +188,19 @@ func decodeJSONBody(r *http.Request, dst any) error {
 	return dec.Decode(dst)
 }
 
+// SupportEmail can be injected at build time via
+// -ldflags "-X github.com/v4vytsc-bit/kaidy/internal/webui.SupportEmail=..."
+// (or overridden via KAIDY_SUPPORT_EMAIL) so private builds keep admin contact
+// addresses out of the public repository.
+var SupportEmail = ""
+
+func resolvedSupportEmail() string {
+	if env := strings.TrimSpace(os.Getenv("KAIDY_SUPPORT_EMAIL")); env != "" {
+		return env
+	}
+	return strings.TrimSpace(SupportEmail)
+}
+
 func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	settings := s.backend.LoadSettings()
 	contItem, contEp, hasCont := s.backend.ContinueLast()
@@ -203,6 +216,7 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		"availableUpdate": s.backend.AvailableUpdate(),
 		"privateMode":     s.backend.PrivateMode(),
 		"isAndroid":       runtime.GOOS == "android" || os.Getenv("KAIDY_ANDROID") == "1",
+		"supportEmail":    resolvedSupportEmail(),
 		"settings":        settings,
 		"tracker":         s.backend.LoadTrackerStatus(),
 		"themes":          s.backend.AllThemes(),

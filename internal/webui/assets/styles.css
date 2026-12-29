@@ -250,6 +250,56 @@ code { font-family: var(--font-mono); font-size: 0.85em; background: var(--surfa
   margin: 1rem 0 0.9rem;
   background: var(--border-soft);
 }
+.support-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.72rem;
+  margin-top: 0.8rem;
+}
+.support-row-2 {
+  display: grid;
+  grid-template-columns: minmax(150px, 220px) minmax(0, 1fr);
+  gap: 0.65rem;
+}
+.support-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+.support-textarea {
+  width: 100%;
+  min-height: 92px;
+  resize: vertical;
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border-soft);
+  border-radius: 12px;
+  padding: 0.65rem 0.78rem;
+  font-family: inherit;
+  font-size: 0.88rem;
+  line-height: 1.45;
+  outline: none;
+}
+.support-textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.support-diag-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+  cursor: pointer;
+}
+.support-diag-toggle input {
+  accent-color: var(--accent);
+  width: 16px;
+  height: 16px;
+}
+@media (max-width: 760px) {
+  .support-row-2 { grid-template-columns: 1fr; }
+}
 .apk-progress-wrap {
   margin-top: 0.7rem;
   display: flex;

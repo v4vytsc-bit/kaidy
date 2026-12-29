@@ -36,6 +36,9 @@
     })(),
     privateMode: false,
     isAndroid: false,
+    appVersion: "",
+    supportEmail: "",
+    supportDraft: { topic: "Bug Report", subject: "", message: "", includeDiag: true },
     lowEndMode: (() => {
       try { return localStorage.getItem("kaidy-low-end-mode") === "1"; } catch { return false; }
     })(),
@@ -3261,10 +3264,147 @@
     }
   }
 
+  function buildSupportDiagnostics() {
+    const enabledSources = ((state.sources && state.sources.Sources) || [])
+      .filter((s) => s && s.Enabled)
+      .map((s) => (s.Custom ? `${s.Name} (custom)` : s.Name));
+    const lines = [
+      "--- Kaidy Diagnostics (no tokens or passwords) ---",
+      `App Version: ${state.appVersion ? "v" + state.appVersion : "unknown"}`,
+      `Platform: ${state.isAndroid ? "Android APK" : "Desktop Web UI"}`,
+    ];
+    if (state.ota && state.ota.active && state.ota.currentShort) {
+      lines.push(`UI Hot Update: ${state.ota.currentShort}`);
+    }
+    lines.push(`Theme: ${(state.settings && state.settings.Theme) || "kaidy"}`);
+    lines.push(`Low-End Mode: ${state.lowEndMode ? "ON" : "OFF"}`);
+    lines.push(`Enabled Sources: ${enabledSources.length ? enabledSources.join(", ") : "none"}`);
+    return lines.join("\n");
+  }
+
+  function renderSupportPanel() {
+    const panel = $("#support-panel");
+    if (!panel) return;
+    const email = (state.supportEmail || "").trim();
+    const draft = state.supportDraft || { topic: "Bug Report", subject: "", message: "", includeDiag: true };
+
+    if (!email) {
+      panel.innerHTML = `
+        <div class="shelf-head wrap" style="margin-bottom:0.35rem">
+          <div>
+            <h2>Support &amp; Feedback</h2>
+            <p class="muted small">Found a bug or want to suggest a feature? Report it on GitHub Issues.</p>
+          </div>
+        </div>
+        <div class="tracker-acct-actions" style="margin-top:0.6rem">
+          <a class="tb-btn accent" href="https://github.com/v4vytsc-bit/kaidy/issues/new" target="_blank" rel="noopener noreferrer">↗ Open GitHub Support</a>
+        </div>
+      `;
+      return;
+    }
+
+    const topics = ["Bug Report", "Stream / Source Issue", "Feature Request", "Account / Sync Help", "General Support"];
+    panel.innerHTML = `
+      <div class="shelf-head wrap" style="margin-bottom:0.25rem">
+        <div>
+          <h2>Support &amp; Contact Admin</h2>
+          <p class="muted small">Send a support email directly from your mail app with optional app diagnostics attached.</p>
+        </div>
+      </div>
+      <div class="support-form">
+        <div class="support-row-2">
+          <label class="support-field">
+            <span class="tracker-label">Topic</span>
+            <select class="tracker-input" id="support-topic">
+              ${topics.map((t) => `<option value="${esc(t)}" ${t === draft.topic ? "selected" : ""}>${esc(t)}</option>`).join("")}
+            </select>
+          </label>
+          <label class="support-field">
+            <span class="tracker-label">Subject</span>
+            <input class="tracker-input" id="support-subject" type="text" placeholder="Short summary (optional)" value="${esc(draft.subject || "")}" />
+          </label>
+        </div>
+        <label class="support-field">
+          <span class="tracker-label">Message</span>
+          <textarea class="support-textarea" id="support-message" placeholder="Describe the issue or request...">${esc(draft.message || "")}</textarea>
+        </label>
+        <label class="support-diag-toggle">
+          <input type="checkbox" id="support-diag" ${draft.includeDiag !== false ? "checked" : ""} />
+          <span>Attach app version &amp; source diagnostics (no tokens or passwords)</span>
+        </label>
+        <div class="tracker-acct-actions" style="margin-top:0.2rem">
+          <button class="tb-btn accent" id="support-mail-btn" type="button">✉ Mail Admin</button>
+          <button class="tb-btn" id="support-copy-btn" type="button">📋 Copy Support Email</button>
+        </div>
+      </div>
+    `;
+
+    const topicEl = $("#support-topic");
+    const subjEl = $("#support-subject");
+    const msgEl = $("#support-message");
+    const diagEl = $("#support-diag");
+    if (topicEl) topicEl.onchange = () => { state.supportDraft.topic = topicEl.value; };
+    if (subjEl) subjEl.oninput = () => { state.supportDraft.subject = subjEl.value; };
+    if (msgEl) msgEl.oninput = () => { state.supportDraft.message = msgEl.value; };
+    if (diagEl) diagEl.onchange = () => { state.supportDraft.includeDiag = !!diagEl.checked; };
+
+    const mailBtn = $("#support-mail-btn");
+    if (mailBtn) {
+      mailBtn.onclick = () => {
+        const topic = (topicEl && topicEl.value) || "Support";
+        const rawSubj = ((subjEl && subjEl.value) || "").trim();
+        const rawMsg = ((msgEl && msgEl.value) || "").trim();
+        const includeDiag = !diagEl || diagEl.checked;
+        const subject = `[Kaidy ${topic}] ${rawSubj || "Support Request"}`;
+        const bodyParts = [];
+        bodyParts.push(rawMsg || "Hi Admin,\n\nI need help with:");
+        if (includeDiag) {
+          bodyParts.push("");
+          bodyParts.push(buildSupportDiagnostics());
+        }
+        const href = `mailto:${email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(bodyParts.join("\n"))}`;
+        const a = document.createElement("a");
+        a.href = href;
+        a.style.display = "none";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        showToast("Opening your mail app…");
+      };
+    }
+
+    const copyBtn = $("#support-copy-btn");
+    if (copyBtn) {
+      copyBtn.onclick = async () => {
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(email);
+            showToast(`Copied ${email}`);
+            return;
+          }
+        } catch {}
+        try {
+          const ta = document.createElement("textarea");
+          ta.value = email;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          ta.remove();
+          showToast(`Copied ${email}`);
+        } catch {
+          showToast(email);
+        }
+      };
+    }
+  }
+
   function renderSettings() {
     renderTrackerPanel();
     renderSourcesPanel();
     renderUpdatesPanel();
+    renderSupportPanel();
     if (!state.ota) {
       api("/api/ota/status").then((res) => {
         if (res && res.ota) {
@@ -4107,6 +4247,8 @@
       if (boot.sources) state.sources = boot.sources;
       state.privateMode = !!boot.privateMode;
       state.isAndroid = !!boot.isAndroid;
+      state.appVersion = boot.version || "";
+      state.supportEmail = (boot.supportEmail || "").trim();
       document.documentElement.dataset.android = state.isAndroid ? "true" : "false";
       if (typeof state.settings.LowEndMode === "boolean") {
         applyLowEndMode(state.settings.LowEndMode);
